@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 """Check source headers and that every package carries the license files."""
 
+import itertools
 import pathlib
 import subprocess
 import sys
@@ -22,7 +23,10 @@ def main() -> int:
         path = ROOT / name
         if path.suffix not in {".rs", ".py"} or not path.exists():
             continue
-        head = "\n".join(path.read_text().splitlines()[:25])
+        lines = itertools.takewhile(
+            lambda line: line.startswith(("//", "#")), path.read_text().splitlines()
+        )
+        head = "\n".join(lines)
         if SPDX not in head:
             errors.append(f"{name}: missing SPDX line")
         if path.suffix == ".rs" and not any(o in head for o in ORIGINS):
