@@ -1,7 +1,55 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Original to oxi-ito.
 
-//! A Rust port of QuantLib for parallel, Python-driven pricing.
+//! Fast, thread-safe derivatives pricing: a Rust port of
+//! [QuantLib](https://github.com/lballabio/QuantLib), independent of and not
+//! endorsed by the QuantLib project.
+//!
+//! # Summary
+//!
+//! - **Markets are immutable.** A [`Market`] holds the evaluation date, curves
+//!   and fixings. Changing a quote returns a new market, so any number of
+//!   scenarios can exist side by side and be used from any thread.
+//! - **Sensitivities are exact.** Curve code runs on dual numbers, so quote
+//!   sensitivities need no bumping.
+//! - **Results are checked against QuantLib 1.44.1**, within stated tolerances.
+//!
+//! Version 0.1 covers one instrument, the €STR overnight indexed swap.
+//!
+//! # Usage
+//!
+//! ```
+//! use oxi_ito::{Date, Market, OvernightIndex::Estr, OvernightSwap};
+//!
+//! let today = Date::new(2009, 2, 5)?;
+//! let market = Market::new(today)
+//!     .with_ois_curve(Estr, &[("1Y", 0.0115), ("5Y", 0.0252), ("10Y", 0.0338)])?;
+//! let swap = OvernightSwap::new(Estr, today, "10Y".parse()?)?.with_fixed_rate(0.03)?;
+//!
+//! let value = swap.price(&market)?;
+//! println!("{} {:?}", value.npv, value.fair_rate);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! # Guides
+//!
+//! - [Getting started](guide::getting_started)
+//! - [Scenarios and sensitivities](guide::risk)
+//! - [Best practices](guide::best_practices)
+//!
+//! # Features
+//!
+//! - `parallel`: run [`price_many`] and [`scenarios`] on several threads.
+
+/// Tutorials and advice.
+pub mod guide {
+    #[doc = include_str!("../guides/getting_started.md")]
+    pub mod getting_started {}
+    #[doc = include_str!("../guides/risk.md")]
+    pub mod risk {}
+    #[doc = include_str!("../guides/best_practices.md")]
+    pub mod best_practices {}
+}
 
 mod batch;
 mod bootstrap;

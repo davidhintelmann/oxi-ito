@@ -9,6 +9,10 @@ license.workspace = true
 keywords = ["finance", "quantlib", "pricing", "derivatives"]
 categories = ["finance", "mathematics"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--html-in-header", "katex-header.html"]
+
 [features]
 default = []
 # Run batch pricing on several threads.
