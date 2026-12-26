@@ -32,3 +32,43 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: EmbarkStudios/cargo-deny-action@v2
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo doc --no-deps --all-features
+        env:
+          RUSTDOCFLAGS: -D warnings --html-in-header ${{ github.workspace }}/crates/oxi-ito/katex-header.html
+  python:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.14", "3.14t", "3.15"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install "maturin>=1.17,<2" pytest numpy
+      - run: maturin build --release --interpreter python --out dist
+        working-directory: crates/oxi-ito-py
+      - run: pip install --no-index --find-links crates/oxi-ito-py/dist oxi-ito
+      - run: pytest -s crates/oxi-ito-py/tests
+  python-api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - run: pip install "maturin==1.17.1" mypy "pdoc==16.0.0" numpy ./crates/oxi-ito-py
+      - run: python tools/update_stubs.py --check
+      - run: python tools/update_dependency_licenses.py --check
+      - run: python -m mypy.stubtest oxi_ito
+      - run: pdoc -o site oxi_ito tools/python_docs/tutorial.py tools/python_docs/from_quantlib.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-docs
+          path: site

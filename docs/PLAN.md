@@ -86,9 +86,9 @@ handle.linkTo(curve)
 quote.setValue(0.0340)
 swap.NPV()
 
-# oxi-ito (proposed)
+# oxi-ito
 market = oi.Market(date(2009, 2, 5)).with_ois_curve("ESTR", {"1Y": 0.01153, "10Y": 0.0338})
-swap = oi.OvernightSwap.from_tenor("10Y", index="ESTR", fixed_rate=0.03, notional=1e6)
+swap = oi.OvernightSwap.from_tenor("10Y", trade_date=date(2009, 2, 5), fixed_rate=0.03, notional=1e6)
 swap.price(market).npv
 swap.price(market.with_quote("ESTR", "10Y", 0.0340)).npv
 oi.price_many(swaps, market)                       # NumPy array out
@@ -201,13 +201,18 @@ Left out of M1: arithmetic averaging, lookback, lockout and observation shift. T
 - QuantLib's breadth pulls scope outward. The 1.0 list is the limit.
 - Copied code slips in from a restricted source. Headers and review are the control.
 
+**Measured during milestone 1** (8-thread Linux machine, 2026-12-26)
+
+- Exact sensitivities agree with central differences within 1e-6, and all 33 quoted swaps reprice within 1e-8.
+- Four Python threads price 3.4 times faster than one, against the required 2.5.
+- One quote change and reprice on a 13-quote curve takes about 76 microseconds in Rust. All 13 sensitivities as well: about 124 microseconds.
+
 **Not verified**
 
-- Compile-time and speed costs of generic code. Nothing in oxi-ito exists to measure yet.
-- Whether QuantLib-Python releases the GIL.
-- Fast `datetime.date` conversion under the stable ABI, and `pdoc` and `cargo-semver-checks` versions. Check in tasks 14, 16 and M6.
-- Whether CI runners offer enough cores for the scaling test.
-- One informal timing only: QuantLib-Python took about 0.37 ms per quote change and reprice with 13 curve inputs on this machine. It is a reference point, not a benchmark.
+- Whether QuantLib-Python releases the GIL, and any like-for-like speed comparison with it.
+- The GitHub workflows, which have not run yet, and whether hosted runners offer enough cores for the scaling test.
+- Behaviour on macOS, Windows and ARM.
+- `cargo-semver-checks`, planned for M6.
 - Licensing choices are cautious engineering policy, not legal advice.
 
 **Sources:** the five repositories at the commits in the brief; [libitofin issue 42](https://github.com/bitbrew-dev/libitofin/issues/42); [PyO3 changelog](https://github.com/PyO3/pyo3/blob/main/CHANGELOG.md); [maturin changelog](https://github.com/PyO3/maturin/blob/main/Changelog.md); [rust-numpy changelog](https://github.com/PyO3/rust-numpy/blob/main/CHANGELOG.md); [Python abi3t guide](https://docs.python.org/3.15/howto/abi3t-migration.html); crates.io and PyPI metadata.
