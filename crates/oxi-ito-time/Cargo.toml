@@ -9,5 +9,12 @@ license.workspace = true
 keywords = ["finance", "quantlib", "pricing", "derivatives"]
 categories = ["finance", "mathematics"]
 
+[dependencies]
+thiserror = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+serde_json = { workspace = true }
+
 [lints]
 workspace = true
