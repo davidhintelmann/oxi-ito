@@ -139,7 +139,7 @@ Every milestone ships its Python surface, guide pages, fixtures and notices. "Su
 - **M1, OIS slice (0.1).** Section 9 gives scope. Exit criteria:
   - The cached NPV matches within 1e-11, and all 33 €STR swap quotes in QuantLib's bootstrap test reprice within 1e-8.
   - Quote sensitivities match central differences within 1e-6 relative.
-  - A test pricing from 4 Python threads runs at least 2.5 times faster than from 1, on a runner with 4 or more cores.
+  - A test pricing from 4 Python threads runs at least 2.5 times faster than from 1, on a machine with 4 or more physical cores. Hosted CI runners have only 2, so there the test requires 1.5.
   - Compile-time assertions show that public types are `Send + Sync`.
   - A clean environment installs the wheel and runs the tutorial.
   - Risk: generic code proves too awkward. Response: narrow `Real` to curves and closed forms.
@@ -210,7 +210,7 @@ Left out of M1: arithmetic averaging, lookback, lockout and observation shift. T
 **Not verified**
 
 - Whether QuantLib-Python releases the GIL, and any like-for-like speed comparison with it.
-- The GitHub workflows, which have not run yet, and whether hosted runners offer enough cores for the scaling test.
+- The nightly and release workflows, which have not run yet.
 - Behaviour on macOS, Windows and ARM.
 - `cargo-semver-checks`, planned for M6.
 - Licensing choices are cautious engineering policy, not legal advice.
