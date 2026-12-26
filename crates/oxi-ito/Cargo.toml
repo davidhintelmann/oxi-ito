@@ -9,5 +9,25 @@ license.workspace = true
 keywords = ["finance", "quantlib", "pricing", "derivatives"]
 categories = ["finance", "mathematics"]
 
+[features]
+default = []
+# Run batch pricing on several threads.
+parallel = ["dep:rayon"]
+
+[dependencies]
+oxi-ito-math = { workspace = true }
+oxi-ito-time = { workspace = true }
+rayon = { workspace = true, optional = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+criterion = { workspace = true }
+proptest = { workspace = true }
+serde_json = { workspace = true }
+
 [lints]
 workspace = true
+
+[[bench]]
+name = "ois"
+harness = false

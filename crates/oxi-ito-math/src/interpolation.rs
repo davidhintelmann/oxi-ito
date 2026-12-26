@@ -54,6 +54,43 @@ impl<T: Real> LogLinear<T> {
         Ok(Self { times, logs })
     }
 
+    /// Starts an interpolation from one node, to be extended with
+    /// [`push_log`](Self::push_log). With one node the value is constant.
+    pub fn start(time: f64, value: T) -> Result<Self, InterpolationError> {
+        if !time.is_finite() {
+            return Err(InterpolationError::Order);
+        }
+        if !(value.value() > 0.0 && value.value().is_finite()) {
+            return Err(InterpolationError::Value);
+        }
+        Ok(Self {
+            times: vec![time],
+            logs: vec![value.ln()],
+        })
+    }
+
+    /// Adds a node after the last one, given the logarithm of its value.
+    pub fn push_log(&mut self, time: f64, log: T) -> Result<(), InterpolationError> {
+        if !time.is_finite() || self.times.last().is_some_and(|&last| time <= last) {
+            return Err(InterpolationError::Order);
+        }
+        self.times.push(time);
+        self.logs.push(log);
+        Ok(())
+    }
+
+    /// Replaces the logarithm of the last node's value.
+    pub fn set_last_log(&mut self, log: T) {
+        if let Some(last) = self.logs.last_mut() {
+            *last = log;
+        }
+    }
+
+    /// Logarithms of the node values.
+    pub fn logs(&self) -> &[T] {
+        &self.logs
+    }
+
     /// Node times.
     pub fn times(&self) -> &[f64] {
         &self.times
@@ -66,6 +103,9 @@ impl<T: Real> LogLinear<T> {
 
     /// Logarithm of the interpolated value at `t`.
     pub fn log_value(&self, t: f64) -> T {
+        if self.times.len() == 1 {
+            return self.logs[0];
+        }
         // First node after `t`, kept inside the available segments.
         let hi = self
             .times
