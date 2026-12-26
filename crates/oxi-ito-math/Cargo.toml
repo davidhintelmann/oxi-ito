@@ -9,5 +9,8 @@ license.workspace = true
 keywords = ["finance", "quantlib", "pricing", "derivatives"]
 categories = ["finance", "mathematics"]
 
+[dev-dependencies]
+proptest = { workspace = true }
+
 [lints]
 workspace = true
