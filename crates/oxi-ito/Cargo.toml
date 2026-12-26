@@ -1,0 +1,13 @@
+[package]
+name = "oxi-ito"
+description = "A Rust port of QuantLib for parallel, Python-driven pricing. Not affiliated with QuantLib."
+readme = "../../README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+keywords = ["finance", "quantlib", "pricing", "derivatives"]
+categories = ["finance", "mathematics"]
+
+[lints]
+workspace = true

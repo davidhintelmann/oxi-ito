@@ -5,3 +5,11 @@ version = 4
 [[package]]
 name = "oxi-ito"
 version = "0.1.0"
+
+[[package]]
+name = "oxi-ito-math"
+version = "0.1.0"
+
+[[package]]
+name = "oxi-ito-time"
+version = "0.1.0"
