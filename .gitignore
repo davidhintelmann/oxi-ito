@@ -1,2 +1,6 @@
 /target
 /prompts
+__pycache__/
+*.so
+*.pyd
+/dist

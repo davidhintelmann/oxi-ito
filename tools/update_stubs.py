@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: BSD-3-Clause
+"""Regenerate the Python type stubs from the Rust source.
+
+Usage: python tools/update_stubs.py [--check]
+
+maturin writes the stubs. It cannot yet describe NumPy arrays or dictionary
+contents, so those types are filled in here. Every replacement must match the
+stated number of times, which catches changes in maturin's output.
+"""
+
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+CRATE = ROOT / "crates/oxi-ito-py"
+STUB = CRATE / "python/oxi_ito/_native.pyi"
+
+NUMBERS = "SupportsGetItem[int, SupportsFloat | SupportsIndex]"
+REPLACEMENTS = [
+    ("from _typeshed import Incomplete, SupportsGetItem\n",
+     "import numpy as np\nimport numpy.typing as npt\nfrom collections.abc import Sequence\n", 1),
+    ("from typing import Any, Final,", "from typing import Final,", 1),
+    (") -> Incomplete:", ") -> npt.NDArray[np.float64]:", 3),
+    ("quotes: Incomplete", "quotes: npt.ArrayLike", 1),
+    ("dates: Any", "dates: npt.ArrayLike", 1),
+    ("rates: dict", "rates: dict[date, float]", 1),
+    ("quotes: dict", "quotes: dict[str, float]", 1),
+    (") -> dict:", ") -> dict[str, float]:", 2),
+    (f"rates: {NUMBERS}", "rates: Sequence[float] | npt.NDArray[np.float64]", 1),
+    ("swaps: SupportsGetItem[int, OvernightSwap]", "swaps: Sequence[OvernightSwap]", 1),
+]
+
+
+def generate() -> str:
+    """Return the finished stub text."""
+    with tempfile.TemporaryDirectory() as out:
+        subprocess.run(
+            [sys.executable, "-m", "maturin", "generate-stubs", "--out", out,
+             "--interpreter", sys.executable, "--features", "stubs,stable-abi"],
+            cwd=CRATE, check=True,
+        )
+        text = (pathlib.Path(out) / "oxi_ito/_native.pyi").read_text()
+    for old, new, count in REPLACEMENTS:
+        if text.count(old) != count:
+            sys.exit(f"expected {count} of {old!r} in the generated stub, found {text.count(old)}")
+        text = text.replace(old, new)
+    return text
+
+
+def main():
+    """Write the stub, or compare it when asked to check."""
+    text = generate()
+    if "--check" not in sys.argv:
+        STUB.write_text(text)
+    elif text != STUB.read_text():
+        sys.exit("stubs are out of date: run tools/update_stubs.py")
+    print("stubs ok")
+
+
+if __name__ == "__main__":
+    main()
