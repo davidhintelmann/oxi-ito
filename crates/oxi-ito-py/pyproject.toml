@@ -22,6 +22,10 @@ classifiers = [
   "Typing :: Typed",
 ]
 
+[project.urls]
+Repository = "https://github.com/davidhintelmann/oxi-ito"
+Issues = "https://github.com/davidhintelmann/oxi-ito/issues"
+
 [tool.maturin]
 module-name = "oxi_ito._native"
 python-source = "python"
