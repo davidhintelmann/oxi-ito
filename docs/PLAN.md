@@ -1,0 +1,218 @@
+# oxi-ito: project plan
+
+Approved 2026-12-26. "Verified" means I read it in source or ran it today; "inferred" means judgment.
+
+## 1. Summary and positioning
+
+- oxi-ito is a Rust port of QuantLib for parallel, Python-driven pricing: immutable `Send + Sync` market snapshots, bindings that release the GIL and take NumPy arrays, and numeric code generic enough to differentiate.
+- Milestone 1 prices one €STR overnight indexed swap (OIS) on a bootstrapped curve, with quote sensitivities, from an installable wheel.
+
+**Why not contribute to libitofin?**
+
+- For instrument coverage alone, contributing there is the better choice. oxi-ito will trail it on breadth for a long time.
+- The case for a separate project is architectural. libitofin's issue #42 closed the `Rc` versus `Arc` question as "Locked" on `Rc`. A thread-safe, differentiable core would change nearly every type it has.
+- Verified in its source: 218 of 272 Python classes are `unsendable`, nothing releases the GIL, `Real` is `f64`, and there is no autodiff. Its design page describes frozen snapshots with `rayon`, but the code has no `rayon` use.
+- The gap could close: it has gone from nothing to 0.53 since June 2026, with nearly all commits by one contributor. Its last push was 23 November.
+- **Stop rule:** if milestone 1 misses its thread-scaling or sensitivity criteria, stop and offer the findings to libitofin.
+
+## 2. Licensing and attribution
+
+- BSD-3-Clause for every crate and the wheel. QuantLib is named only descriptively ("a Rust port of QuantLib; not affiliated").
+- `LICENSE` holds our copyright plus QuantLib's full notice list. `THIRD_PARTY_NOTICES.md` holds everything else. Both ship in each published crate and in the wheel through `license-files`.
+- Ported files start with an SPDX line, the QuantLib path and tag, and the original copyright holders. Independent files say "independent implementation" and cite the paper used.
+- **Numerical Recipes files (27 cite it):** never port. Implement from original papers without opening the QuantLib source, and test against its outputs. This affects milestone 1, because QuantLib's `brent.hpp` says it was inspired by that book; ours comes from Brent (1973).
+- **MINPACK:** do not port `lmdif.cpp`. Choose a permissive crate or write our own in milestone 4.
+- **Sun error function:** use the `libm` crate and carry its notices.
+- **Jäckel, Matsumoto-Nishimura, Joe-Kuo:** port with notices intact when milestone 4 needs them.
+- CI fails on a missing header, a missing wheel notice, or a dependency license outside the `cargo-deny` allowlist.
+
+## 3. Architecture
+
+**Crates**
+
+```
+oxi-ito-math   Real trait, dual numbers, solvers, interpolation, RNG
+oxi-ito-time   dates, calendars, day counts, schedules
+      \          /
+       oxi-ito        market, curves, instruments, engines, guides
+          |
+     oxi-ito-py       PyO3 module; PyPI only
+(later) oxi-ito-ffi   C ABI for Go
+```
+
+- Pricing stays in one crate because QuantLib's `instruments`, `pricingengines`, `termstructures`, `cashflows` and `indexes` include each other in cycles (verified from its includes).
+
+**Replacing observers, handles and lazy objects: immutable snapshots**
+
+- `Market` is an `Arc`-backed value holding the evaluation date, quotes, fixings, curve definitions and settings. `market.with_quote(id, x)` returns a new `Market`.
+- Each curve is built once, on first use, in a `OnceLock`. A new snapshot reuses every curve whose inputs did not change.
+
+One example, three designs: the 10Y quote moves and a swap is repriced.
+
+- **`Arc` observer graph:** the quote locks, notifies the curve, which notifies the swap; the next NPV call rebuilds. It is closest to QuantLib, but needs locks on every node and lets another thread see a half-updated market. Rejected.
+- **Version-numbered graph:** the quote's version rises; the swap compares versions on read and rebuilds. No callbacks, but state is still shared and mutable, so scenarios need copies or locks. Rejected.
+- **Snapshots (chosen):** `m2 = m1.with_quote("10Y", x)`; `engine.price(&swap, &m2)` rebuilds only the affected curve. `m1` stays valid, so a thousand scenarios are a thousand independent values. The cost is that callers must pass the new market explicitly.
+
+**Other decisions**
+
+- **Evaluation date and fixings:** always read from `Market`. There is no global and no fallback to the system clock. A missing past fixing is an error naming the index and date.
+- **Types:** instruments are plain data. Conventions, built-in curves and payoffs are enums, for speed and exhaustive checks. Engines implement `PricingEngine<I>`. Rejected: trait objects everywhere, which copies QuantLib's hierarchy.
+- **User extensions:** curves and payoffs have a `Custom(Arc<dyn …>)` variant. Python objects plug in there; they reacquire the GIL, so they are documented as slow and called with whole arrays where possible. They use bumped, not automatic, sensitivities.
+- **Number type:** curves, cash-flow maths and closed forms are generic over our own small `Real` trait. Dates, times, quotes and instruments stay `f64`. Python sees only `f64` values and gradient arrays.
+  - Bootstrapping solves in `f64`, then takes one dual-number Newton step per pillar. That yields exact derivatives without differentiating the solver.
+  - Costs: noisier signatures and more compile time, limited by instantiating only `f64` and one dual type. Milestone 1 measures both.
+  - Rejected: `f64` only, because retrofitting is expensive; exposing `num-dual`, because it would tie our API to a 0.x crate. Reverse mode waits for a measured need.
+- **Errors:** one `thiserror` enum (invalid input, missing market data, out of range, no convergence, unsupported). User input never panics; clippy denies `unwrap`, `expect` and `panic` in library code.
+- **Speed:** precomputed schedules and time fractions, no allocation in inner loops, parallel batches through an optional `rayon` feature. Hand-written SIMD only after a benchmark justifies it.
+- **`unsafe`:** forbidden everywhere except the binding crate, where each use needs a written reason.
+- **Minimum Rust 1.88:** the highest floor among the planned dependencies (`proptest`); PyO3 0.30 needs 1.85.
+- **Core dependencies:** `thiserror`, `libm`, optional `rayon`. Anything else needs a reason in its pull request.
+
+## 4. Python bindings
+
+- **Tools:** PyO3 0.30, `numpy` crate 0.30, maturin 1.17.
+- **Python 3.12 and later.** 3.10 is past end of life and current NumPy requires 3.12.
+- **Three wheels per platform:** `abi3` for 3.12+ standard builds, `cp314t` for free-threaded 3.14, and `abi3t` for 3.15+ on both builds. One stable-ABI wheel cannot cover free-threaded 3.14.
+- **Platforms:** Linux x86-64 and arm64 (manylinux), macOS arm64 and x86-64, Windows x86-64. musllinux on request.
+- **Style:** Pythonic names only, with a QuantLib-to-oxi-ito lookup page. No `ql`-compatible layer: it would bring back global state.
+
+```python
+# QuantLib-Python
+ql.Settings.instance().evaluationDate = ql.Date(5, 2, 2009)
+handle = ql.RelinkableYieldTermStructureHandle()
+swap = ql.MakeOIS(ql.Period("10Y"), ql.Estr(handle), 0.03,
+                  discountingTermStructure=handle)
+handle.linkTo(curve)
+quote.setValue(0.0340)
+swap.NPV()
+
+# oxi-ito
+market = oi.Market(date(2009, 2, 5)).with_ois_curve("ESTR", {"1Y": 0.01153, "10Y": 0.0338})
+swap = oi.OvernightSwap.from_tenor("10Y", trade_date=date(2009, 2, 5), fixed_rate=0.03, notional=1e6)
+swap.price(market).npv
+swap.price(market.with_quote("ESTR", "10Y", 0.0340)).npv
+oi.price_many(swaps, market)                       # NumPy array out
+oi.scenarios(swap, market, "ESTR", quote_matrix)   # one row per scenario
+```
+
+- All classes are frozen and `Sync`. Bootstrapping, pricing and batch calls release the GIL; simple getters do not.
+- Array inputs: quote matrices, strikes, dates (`datetime64[D]`) and curve query times. Scalars take `datetime.date`. pandas works through NumPy, with no pandas dependency.
+- Exceptions derive from `OxiItoError`. Invalid input is also a `ValueError`; missing market data is also a `LookupError`.
+- Stubs come from `maturin generate-stubs` and are committed; CI regenerates them, fails on a difference, and runs `stubtest`. PyO3 still calls this feature "in active development", so `pyo3-stub-gen` is the fallback.
+
+## 5. Correctness
+
+- **Pin v1.44.1** (17 December 2026), not the development commit in the brief. The two already differ in 45 files across the curve, cash-flow and OIS code I compared.
+- **Both sources of expected values:** ported C++ test cases, plus JSON fixtures from the `QuantLib==1.44.1` wheel. I ran that wheel: it reproduces QuantLib's cached €STR swap NPV (0.001730450147).
+- Each fixture records the QuantLib version, script and inputs. A CI job regenerates them and fails on drift. C++ generators only where Python lacks access.
+- **Tolerances:** use QuantLib's own when a test is ported. Otherwise:
+  - closed form: 1e-12 relative
+  - iterative: 1e-10 on rates and 1e-8 per 100 notional
+  - finite difference: 1e-6 relative on the same grid
+  - Monte Carlo: exact for a fixed seed, and within 3 standard errors of a reference
+- Loosening a tolerance needs a stated reason. Intentional differences go in `docs/DIVERGENCES.md`, each with a test.
+- **Property tests** for calendars, schedules, interpolation and bootstrap round trips. **Fuzzing** for date and tenor parsing. **Benchmarks** for bootstrap, reprice and batch pricing. No speed claim without a published benchmark.
+
+## 6. Documentation
+
+- rustdoc carries all four parts: the summary is the crate front page; usage, tutorials and best practices are `guide` modules built from Markdown with `include_str!`, so their examples run as doctests.
+- KaTeX, pinned by version, is loaded through `--html-in-header`, including on docs.rs. `missing_docs` is denied.
+- Each engine page has the same headings: model, assumptions, method, references, QuantLib counterpart, tolerance, example.
+- **Python API:** docstrings in the Rust source feed `help()`, the stubs and a small static site built by `pdoc`. Python examples run under pytest.
+
+## 7. Module map
+
+- `time`: `oxi-ito-time`. M1 for TARGET and two day counts; M2 for the rest.
+- `math`: `oxi-ito-math`. Each part arrives with its first user, from M1 to M5.
+- `patterns`, `handle`, `settings`, `indexmanager`: replaced by `Market`, M1.
+- `quotes`, `currencies`, `indexes`: `oxi-ito`, M1 for €STR; M2 for the main currencies and indexes.
+- `cashflows`, `termstructures/yield`, swaps and bonds: `oxi-ito`, M1 and M2.
+- `termstructures/volatility`, `processes`, `methods`, equity `pricingengines`: `oxi-ito`, M3 and M4.
+- `models`: Heston in M4; Hull-White and SABR in M5. Market models are excluded: large and specialised.
+- Credit and inflation: M6, limited to credit default swaps and zero-coupon inflation swaps.
+- `experimental`, `legacy`, deprecated features: excluded. Any exception needs its own proposal.
+
+## 8. Milestones
+
+Every milestone ships its Python surface, guide pages, fixtures and notices. "Suite" means Rust, Python, doctest and fixture jobs all pass.
+
+- **M1, OIS slice (0.1).** Section 9 gives scope. Exit criteria:
+  - The cached NPV matches within 1e-11, and all 33 €STR swap quotes in QuantLib's bootstrap test reprice within 1e-8.
+  - Quote sensitivities match central differences within 1e-6 relative.
+  - A test pricing from 4 Python threads runs at least 2.5 times faster than from 1, on a machine with 4 or more physical cores. Hosted CI runners have only 2, so there the test requires 1.5.
+  - Compile-time assertions show that public types are `Send + Sync`.
+  - A clean environment installs the wheel and runs the tutorial.
+  - Risk: generic code proves too awkward. Response: narrow `Real` to curves and closed forms.
+- **M2, rates core (0.2).** Term-rate swaps, deposits, forward rate agreements, futures, multi-curve, fixed and floating bonds, major calendars, more interpolations. Exit: suite passes on the ported swap, bond and piecewise-curve cases; calendars match fixtures for every day from 2000 to 2050. Risk: convention details; response is fixtures first.
+- **M3, equity and FX options (0.3).** Volatility surfaces, Black-Scholes, European, American, barrier, finite differences, implied volatility, Python-defined payoffs. Exit: suite passes; array pricing equals scalar pricing exactly; a Python payoff matches its built-in twin. Risk: callback overhead.
+- **M4, simulation and Heston (0.4).** Random numbers, Sobol, parallel Monte Carlo, Heston pricing and calibration. Exit: suite passes; results are identical on 1 and 8 threads; calibration recovers known parameters. Risk: optimizer licensing and quality.
+- **M5, rates volatility (0.5).** Caps, floors, swaptions, SABR, Hull-White, Bermudan swaptions. Exit: suite passes on the ported cases. Risk: tree and calibration differences.
+- **M6, credit, inflation and 1.0.** Section 7's limited credit and inflation, then API freeze. Exit: suite passes; `cargo-semver-checks` passes against the release candidate; no public item lacks docs.
+
+**1.0 covers** the M1 to M6 instruments and engines, not parity with QuantLib. **Out of scope:** Go bindings, GPU code, market data downloads, trade booking, energy and insurance products, and market models.
+
+## 9. Milestone 1, one pull request each
+
+1. Workspace, lints, license files, header check, CI skeleton.
+2. Fixture generator pinned to QuantLib 1.44.1, with the first OIS fixtures.
+3. Dates, tenors, Actual/360 and Actual/365 Fixed.
+4. TARGET calendar, business-day adjustment, schedules.
+5. `Real` trait and dual numbers, with property tests.
+6. Independent Brent solver; log-linear interpolation.
+7. Error type and `Market` snapshot: date, quotes, fixings, `with_quote`.
+8. Discount curves: flat, interpolated and `Custom`.
+9. €STR index; compounded overnight coupon with past, today's and future fixings.
+10. Fixed and overnight legs, `OvernightSwap`, discounting engine: NPV, fair rate, basis-point value. Matches the cached NPV on a flat curve.
+11. Deposit and OIS curve inputs; bootstrap; curve reuse between snapshots.
+12. Quote sensitivities through dual numbers.
+13. Parallel batch and scenario pricing, with benchmarks.
+14. Python module: dates, market, swap, results, exceptions, GIL release.
+15. NumPy batch calls, generated stubs, thread-scaling test.
+16. rustdoc guides and tutorial, Python site, QuantLib lookup page.
+17. Wheel builds, clean-install tests, release dry run. Publishing waits for your go-ahead.
+
+Left out of M1: arithmetic averaging, lookback, lockout and observation shift. They return "unsupported" errors until M2.
+
+## 10. CI and releases
+
+- **Each pull request:** format, clippy, tests on stable and 1.88, doctests, `cargo-deny`, header check, stub check, Python 3.12, 3.14, 3.14t and 3.15 on Linux. Independent jobs run in parallel.
+- **Nightly:** other platforms, fixture regeneration, short fuzz runs, benchmarks (reported, not gating).
+- **Release:** one version for all crates and the wheel. A tag builds everything, tests each wheel in a clean environment, then waits for manual approval before trusted publishing to PyPI and crates.io.
+
+## 11. Constraints kept for Go
+
+- Results and instruments stay plain data with no borrowed lifetimes in the public API, so they can cross a C ABI as opaque pointers.
+- Snapshots are thread-safe, which suits goroutines moving between threads.
+- Error variants have stable numeric codes, and no generic type is the only way to reach a feature.
+- Python types never appear outside `oxi-ito-py`. Custom curves and payoffs use object-safe traits, so C callbacks can implement them.
+
+## 12. Risks, questions and unverified assumptions
+
+**Decisions**
+
+1. **Go ahead as a separate project?** Decided: yes, with the stop rule in section 1.
+2. **Start with rates or options?** Decided: both are required, and the OIS comes first. Rates continue in M2, equity and FX options arrive in M3, and rate options in M5; none of these may be cut from 1.0. In an overnight indexed swap (OIS), one side pays a fixed rate, the other pays the compounded overnight rate, here €STR. It tests snapshots, bootstrapping and sensitivities together. A European option is easier but would prove little.
+3. **Pythonic API only, without QuantLib-style names?** Decided: yes, with the lookup page.
+4. **Reserve `oxi-ito` on crates.io and PyPI now?** Decided: yes, with a minimal placeholder release on each, which is public and permanent. It follows task 1, so the license files are in place, and needs your crates.io and PyPI accounts. Both names returned "not found" on 2026-12-26.
+
+**Main risks**
+
+- libitofin becomes thread-safe first. Recheck at each milestone.
+- QuantLib's breadth pulls scope outward. The 1.0 list is the limit.
+- Copied code slips in from a restricted source. Headers and review are the control.
+
+**Measured during milestone 1** (8-thread Linux machine, 2026-12-26)
+
+- Exact sensitivities agree with central differences within 1e-6, and all 33 quoted swaps reprice within 1e-8.
+- Four Python threads price 3.4 times faster than one, against the required 2.5.
+- One quote change and reprice on a 13-quote curve takes about 76 microseconds in Rust. All 13 sensitivities as well: about 124 microseconds.
+
+**Not verified**
+
+- Whether QuantLib-Python releases the GIL, and any like-for-like speed comparison with it.
+- The nightly and release workflows, which have not run yet.
+- Behaviour on macOS, Windows and ARM.
+- `cargo-semver-checks`, planned for M6.
+- Licensing choices are cautious engineering policy, not legal advice.
+
+**Sources:** the five repositories at the commits in the brief; [libitofin issue 42](https://github.com/bitbrew-dev/libitofin/issues/42); [PyO3 changelog](https://github.com/PyO3/pyo3/blob/main/CHANGELOG.md); [maturin changelog](https://github.com/PyO3/maturin/blob/main/Changelog.md); [rust-numpy changelog](https://github.com/PyO3/rust-numpy/blob/main/CHANGELOG.md); [Python abi3t guide](https://docs.python.org/3.15/howto/abi3t-migration.html); crates.io and PyPI metadata.

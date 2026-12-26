@@ -1,0 +1,21 @@
+{
+ "quantlib_version": "1.44.1",
+ "script": "tools/generate_fixtures.py",
+ "data": {
+  "as_of": "2009-02-05",
+  "reference": "2009-02-09",
+  "curve_rate": 0.05,
+  "fixed_rate": 0.05127109637602412,
+  "notional": 100.0,
+  "tenor": "1Y",
+  "result": {
+   "npv": 0.00173045014684714,
+   "fair_rate": 0.05128905136099186,
+   "fair_spread": -1.795498496774266e-05,
+   "fixed_leg_npv": -4.941361767347611,
+   "overnight_leg_npv": 4.943092217494458,
+   "fixed_leg_bps": -0.009637714261281813,
+   "overnight_leg_bps": 0.009637714261281813
+  }
+ }
+}

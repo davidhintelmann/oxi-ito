@@ -1,0 +1,38 @@
+[package]
+name = "oxi-ito"
+description = "A Rust port of QuantLib for parallel, Python-driven pricing. Not affiliated with QuantLib."
+readme = "../../README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["finance", "quantlib", "pricing", "derivatives"]
+categories = ["finance", "mathematics"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--html-in-header", "katex-header.html"]
+
+[features]
+default = []
+# Run batch pricing on several threads.
+parallel = ["dep:rayon"]
+
+[dependencies]
+oxi-ito-math = { workspace = true }
+oxi-ito-time = { workspace = true }
+rayon = { workspace = true, optional = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+criterion = { workspace = true }
+proptest = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true
+
+[[bench]]
+name = "ois"
+harness = false

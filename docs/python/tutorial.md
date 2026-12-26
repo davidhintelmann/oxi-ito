@@ -1,0 +1,86 @@
+# Tutorial
+
+This walks through one €STR overnight indexed swap: building the curve, pricing,
+scenarios and risk.
+
+## Build a market
+
+A `Market` holds the evaluation date, curves and past fixings. There is no
+global state, so the date is always given.
+
+```python
+from datetime import date
+
+import numpy as np
+import oxi_ito as oi
+
+today = date(2009, 2, 5)
+market = oi.Market(today).with_ois_curve(
+    "ESTR",
+    {"1Y": 0.01153, "2Y": 0.0151, "5Y": 0.02523, "10Y": 0.0338, "30Y": 0.03369},
+    payment_lag=1,
+)
+```
+
+Rates are decimals: `0.0338` is 3.38%. Read the curve one date at a time, or for
+a whole array of dates:
+
+```python
+print(market.discount("ESTR", date(2014, 2, 5)))
+print(market.discounts("ESTR", np.arange("2010", "2015", dtype="datetime64[Y]")))
+```
+
+## Price a swap
+
+```python
+swap = oi.OvernightSwap.from_tenor(
+    "10Y", trade_date=today, fixed_rate=0.03, notional=1_000_000, payment_lag=1
+)
+value = swap.price(market)
+print(value.npv, value.fair_rate)
+assert abs(value.fair_rate - 0.0338) < 1e-10
+```
+
+## Move the market
+
+Markets never change. Ask for a new one, and compare:
+
+```python
+moved = market.with_quote("ESTR", "10Y", 0.0339)
+print(swap.price(moved).npv - value.npv)
+```
+
+For many scenarios at once, pass one row per scenario:
+
+```python
+base = np.array(list(market.quotes("ESTR").values()))
+shifts = np.linspace(-0.01, 0.01, 201)
+npvs = oi.scenarios(swap, market, "ESTR", base + shifts[:, None])
+assert npvs.shape == (201,)
+```
+
+## Measure risk
+
+Sensitivities are exact derivatives, with no bump size to choose:
+
+```python
+slopes = swap.quote_sensitivities(market, "ESTR")
+for label, slope in slopes.items():
+    print(f"{label:>4} {slope * 1e-4:12.2f} per basis point")
+```
+
+## Price a book
+
+`price_many` uses every core and returns a NumPy array:
+
+```python
+book = [
+    oi.OvernightSwap.from_tenor(f"{years}Y", trade_date=today, fixed_rate=0.03)
+    for years in range(1, 31)
+]
+print(oi.price_many(book, market).sum())
+```
+
+Pricing releases the GIL, so your own threads also run in parallel. Set the
+environment variable `RAYON_NUM_THREADS` to limit the threads that `price_many`
+and `scenarios` use.

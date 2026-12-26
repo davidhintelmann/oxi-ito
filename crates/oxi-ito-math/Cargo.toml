@@ -1,0 +1,17 @@
+[package]
+name = "oxi-ito-math"
+description = "Numerical building blocks for oxi-ito: dual numbers, root finding and interpolation."
+readme = "../../README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["finance", "quantlib", "pricing", "derivatives"]
+categories = ["finance", "mathematics"]
+
+[dev-dependencies]
+proptest = { workspace = true }
+
+[lints]
+workspace = true

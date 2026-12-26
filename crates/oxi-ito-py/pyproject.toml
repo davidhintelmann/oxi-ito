@@ -1,0 +1,36 @@
+[build-system]
+requires = ["maturin>=1.14,<2"]
+build-backend = "maturin"
+
+[project]
+name = "oxi-ito"
+description = "Fast, thread-safe derivatives pricing in Rust. A port of QuantLib, not affiliated with it."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "BSD-3-Clause"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md", "RUST_DEPENDENCIES.md"]
+dependencies = ["numpy>=1.26"]
+dynamic = ["version"]
+keywords = ["quantlib", "finance", "derivatives", "pricing", "swaps"]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Intended Audience :: Financial and Insurance Industry",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: Free Threading :: 2 - Beta",
+  "Programming Language :: Rust",
+  "Topic :: Office/Business :: Financial",
+  "Typing :: Typed",
+]
+
+[project.urls]
+Repository = "https://github.com/davidhintelmann/oxi-ito"
+Issues = "https://github.com/davidhintelmann/oxi-ito/issues"
+
+[tool.maturin]
+module-name = "oxi_ito._native"
+python-source = "python"
+features = ["stable-abi"]
+exclude = ["**/__pycache__/**"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

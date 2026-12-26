@@ -1,0 +1,21 @@
+[package]
+name = "oxi-ito-time"
+description = "Dates, calendars, day counts and schedules for oxi-ito."
+readme = "../../README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["finance", "quantlib", "pricing", "derivatives"]
+categories = ["finance", "mathematics"]
+
+[dependencies]
+thiserror = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

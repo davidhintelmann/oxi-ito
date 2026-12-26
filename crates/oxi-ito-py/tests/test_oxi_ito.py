@@ -1,0 +1,137 @@
+# SPDX-License-Identifier: BSD-3-Clause
+"""Tests of the Python surface, including comparison with QuantLib."""
+
+import json
+import pathlib
+import re
+import subprocess
+import sys
+from datetime import date
+
+import numpy as np
+import pytest
+
+import oxi_ito as oi
+
+ROOT = pathlib.Path(__file__).resolve().parents[3]
+TODAY = date(2009, 2, 5)
+QUOTES = {"1Y": 0.01153, "2Y": 0.0151, "5Y": 0.02523, "10Y": 0.0338, "30Y": 0.03369}
+
+
+@pytest.fixture
+def market():
+    return oi.Market(TODAY).with_ois_curve("ESTR", QUOTES)
+
+
+@pytest.fixture
+def swap():
+    return oi.OvernightSwap.from_tenor("10Y", trade_date=TODAY, fixed_rate=0.03, notional=1e6)
+
+
+def test_matches_quantlib():
+    data = json.loads((ROOT / "fixtures/bootstrap.json").read_text())["data"]
+    quotes = dict(zip(["ON", "TN"], [d[2] for d in data["deposits"]])) | dict(data["swaps"])
+    fixings = {date.fromisoformat(d): r for d, r in data["fixings"]}
+    market = (
+        oi.Market(date.fromisoformat(data["as_of"]))
+        .with_ois_curve("ESTR", quotes, payment_lag=data["payment_lag"])
+        .with_fixings("ESTR", fixings)
+    )
+    keys = ("fixed_rate", "spread", "payment_lag", "receive_fixed", "notional")
+    for case in data["priced"]:
+        swap = oi.OvernightSwap.from_tenor(
+            case["tenor"], start=date.fromisoformat(case["start"]), **{k: case[k] for k in keys}
+        )
+        value = swap.price(market)
+        assert value.npv == pytest.approx(case["result"]["npv"], abs=1e-4, rel=0)
+        assert value.fair_rate == pytest.approx(case["result"]["fair_rate"], abs=1e-10, rel=0)
+    dates = [d for d, _ in data["nodes"]]
+    assert market.discounts("ESTR", dates) == pytest.approx([v for _, v in data["nodes"]], abs=1e-11)
+
+
+def test_markets_do_not_change(market, swap):
+    before = swap.price(market).npv
+    moved = market.with_quote("ESTR", "10Y", 0.034)
+    assert swap.price(moved).npv > before
+    assert swap.price(market).npv == before
+    assert market.quotes("ESTR") == QUOTES
+    assert list(market.quotes("ESTR")) == list(QUOTES)
+    with pytest.raises(AttributeError):
+        market.as_of = TODAY
+
+
+def test_sensitivities(market, swap):
+    slopes = swap.quote_sensitivities(market, "ESTR")
+    assert list(slopes) == list(QUOTES)
+    up = swap.price(market.with_quote("ESTR", "10Y", 0.0338 + 1e-6)).npv
+    down = swap.price(market.with_quote("ESTR", "10Y", 0.0338 - 1e-6)).npv
+    assert slopes["10Y"] == pytest.approx((up - down) / 2e-6, rel=1e-6)
+
+
+def test_arrays(market, swap):
+    book = [swap, oi.OvernightSwap.from_tenor("5Y", trade_date=TODAY)]
+    values = oi.price_many(book, market)
+    assert values.dtype == np.float64
+    assert values.tolist() == [s.price(market).npv for s in book]
+    assert oi.price_many([], market).shape == (0,)
+
+    base = np.array(list(QUOTES.values()))
+    quotes = np.vstack([base, base + 1e-3])
+    expected = [swap.price(market.with_quotes("ESTR", row)).npv for row in quotes]
+    assert oi.scenarios(swap, market, "ESTR", quotes).tolist() == expected
+    assert oi.scenarios(swap, market, "ESTR", np.asfortranarray(quotes)).tolist() == expected
+    with pytest.raises(oi.InvalidInputError, match="5 columns"):
+        oi.scenarios(swap, market, "ESTR", quotes[:, :4])
+
+
+def test_date_arrays(market):
+    days = [date(2010, 2, 5), date(2015, 6, 30)]
+    expected = [market.discount("ESTR", d) for d in days]
+    for form in (days, np.array(days, "datetime64[D]"), np.array(days, "datetime64[ns]")):
+        assert market.discounts("ESTR", form).tolist() == expected
+    with pytest.raises(oi.OxiItoError):
+        market.discounts("ESTR", np.array(["NaT"], "datetime64[D]"))
+
+
+@pytest.mark.parametrize(
+    ("error", "builtin", "call"),
+    [
+        (oi.MissingDataError, LookupError, lambda m, s: s.price(oi.Market(TODAY))),
+        (oi.MissingDataError, LookupError, lambda m, s: m.with_quote("ESTR", "7Y", 0.01)),
+        (oi.OutOfRangeError, ValueError, lambda m, s: m.discount("ESTR", date(2090, 1, 1))),
+        (oi.InvalidInputError, ValueError, lambda m, s: m.with_quote("ESTR", "1Y", float("nan"))),
+        (oi.InvalidInputError, ValueError, lambda m, s: oi.Market(date(1800, 1, 1))),
+        (oi.InvalidInputError, ValueError, lambda m, s: oi.OvernightSwap.from_tenor("1Y")),
+        (oi.UnsupportedError, NotImplementedError, lambda m, s: m.with_ois_curve("SOFR", QUOTES)),
+        (oi.ConvergenceError, ArithmeticError,
+         lambda m, s: s.price(m.with_quote("ESTR", "1Y", 1e6))),
+    ],
+)
+def test_errors(market, swap, error, builtin, call):
+    with pytest.raises(error) as caught:
+        call(market, swap)
+    assert isinstance(caught.value, (oi.OxiItoError, builtin))
+    assert issubclass(error, builtin)
+
+
+def test_wrong_types(market):
+    with pytest.raises(TypeError):
+        oi.Market("2009-02-05")
+    with pytest.raises(TypeError):
+        market.with_quote("ESTR", "1Y", "high")
+
+
+def test_everything_is_documented():
+    public = [getattr(oi, n) for n in oi.__all__ if n != "__version__"]
+    for item in public:
+        assert item.__doc__, item
+        for name in dir(item) if item.__module__ == "oxi_ito" else ():
+            if not name.startswith("_"):
+                assert getattr(item, name).__doc__, f"{item.__name__}.{name}"
+
+
+@pytest.mark.parametrize("page", ["crates/oxi-ito-py/README.md", "docs/python/tutorial.md"])
+def test_documented_examples_run(page):
+    code = "\n".join(re.findall(r"```python\n(.*?)```", (ROOT / page).read_text(), re.S))
+    assert code
+    subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True)

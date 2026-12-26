@@ -1,0 +1,25 @@
+# oxi-ito
+
+A Rust port of [QuantLib](https://github.com/lballabio/QuantLib) built for
+parallel, Python-driven pricing. It is independent of, and not endorsed by, the
+QuantLib project.
+
+Markets are immutable snapshots, so they can be shared between threads. Curve
+code is differentiable, so quote sensitivities need no bumping.
+
+**Status:** early. Version 0.1 covers one instrument, the €STR overnight indexed
+swap. See [the plan](docs/PLAN.md) for what comes next and
+[known differences from QuantLib](docs/DIVERGENCES.md).
+
+## Develop
+
+```sh
+cargo test --all-features                 # Rust tests and doc examples
+cargo bench -p oxi-ito                    # benchmarks
+cd crates/oxi-ito-py && maturin develop --release && pytest
+```
+
+`tools/` holds the scripts that regenerate fixtures, type stubs and dependency
+licenses. CI fails if their outputs are out of date.
+
+License: BSD-3-Clause. See [LICENSE](LICENSE), which includes QuantLib's notices.

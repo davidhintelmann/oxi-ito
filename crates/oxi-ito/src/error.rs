@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Original to oxi-ito.
+
+use oxi_ito_time::{Date, DateError};
+
+/// Anything that can go wrong while building a market or pricing.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    /// An argument is malformed or contradicts another.
+    #[error("{0}")]
+    InvalidInput(String),
+    /// The market has no curve with this name.
+    #[error("the market has no {0:?} curve")]
+    MissingCurve(String),
+    /// The curve has no quote with this label.
+    #[error("the {curve:?} curve has no {quote:?} quote")]
+    MissingQuote {
+        /// Curve name.
+        curve: String,
+        /// Quote label.
+        quote: String,
+    },
+    /// A past fixing is needed but was not supplied.
+    #[error("missing {index} fixing for {date}")]
+    MissingFixing {
+        /// Index name.
+        index: String,
+        /// Fixing date.
+        date: Date,
+    },
+    /// A date or time lies outside what a curve covers.
+    #[error("{0}")]
+    OutOfRange(String),
+    /// A numerical method did not reach an answer.
+    #[error("{0}")]
+    NoConvergence(String),
+    /// The combination asked for is not implemented.
+    #[error("{0}")]
+    Unsupported(String),
+}
+
+/// Shorthand for results in this crate.
+pub type Result<T> = std::result::Result<T, Error>;
+
+impl Error {
+    /// A number for this kind of error that will not change between versions.
+    pub fn code(&self) -> i32 {
+        match self {
+            Self::InvalidInput(_) => 1,
+            Self::MissingCurve(_) => 2,
+            Self::MissingQuote { .. } => 3,
+            Self::MissingFixing { .. } => 4,
+            Self::OutOfRange(_) => 5,
+            Self::NoConvergence(_) => 6,
+            Self::Unsupported(_) => 7,
+        }
+    }
+
+    pub(crate) fn invalid(text: impl ToString) -> Self {
+        Self::InvalidInput(text.to_string())
+    }
+}
+
+impl From<DateError> for Error {
+    fn from(e: DateError) -> Self {
+        Self::invalid(e)
+    }
+}
+
+/// Rejects NaN and infinities in user input.
+pub(crate) fn finite(name: &str, x: f64) -> Result<f64> {
+    if x.is_finite() {
+        Ok(x)
+    } else {
+        Err(Error::invalid(format!("{name} must be finite, got {x}")))
+    }
+}

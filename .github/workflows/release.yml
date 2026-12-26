@@ -1,0 +1,82 @@
+# Builds and tests every package for a version tag. The publish jobs then wait
+# for approval in the "release" environment, which must be configured with
+# required reviewers and with trusted publishing on PyPI and crates.io.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch: # builds and tests only
+permissions:
+  contents: read
+jobs:
+  wheels:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
+        python: ["3.12", "3.14t", "3.15"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: PyO3/maturin-action@v1
+        with:
+          working-directory: crates/oxi-ito-py
+          manylinux: "2_28"
+          args: --release --out dist --interpreter ${{ matrix.python == '3.14t' && 'python3.14t' || format('python{0}', matrix.python) }}
+      - run: pip install pytest numpy
+      - run: pip install --no-index --find-links crates/oxi-ito-py/dist oxi-ito
+      - run: pytest crates/oxi-ito-py/tests
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.os }}-${{ matrix.python }}
+          path: crates/oxi-ito-py/dist
+  sdist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          working-directory: crates/oxi-ito-py
+          args: --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-sdist
+          path: crates/oxi-ito-py/dist
+  crates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo package -p oxi-ito-math -p oxi-ito-time -p oxi-ito
+  publish-pypi:
+    if: github.ref_type == 'tag'
+    needs: [wheels, sdist, crates]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@release/v1
+  publish-crates:
+    if: github.ref_type == 'tag'
+    needs: [wheels, sdist, crates]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+      - run: cargo publish -p oxi-ito-math -p oxi-ito-time -p oxi-ito
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
