@@ -58,6 +58,9 @@ def test_calendars():
         calendar = oi.Calendar(name.lower())
         assert calendar.name == name
         closed = calendar.holidays(date(2024, 1, 1), date(2024, 12, 31))
+        if name == "FR":  # corrected: Ascension and Whit Monday move with Easter
+            assert date(2024, 5, 9) in closed and date(2024, 5, 20) in closed
+            continue
         assert " ".join(f"{d:%m%d}" for d in closed) == years["2024"]
     uk = oi.Calendar("UK")
     assert uk == oi.Calendar("uk") != oi.Calendar("US")

@@ -33,6 +33,9 @@ fn calendars_match_every_day() {
     let data = data.as_object().unwrap();
     assert_eq!(data.len(), 18);
     for (name, years) in data {
+        if name == "FR" {
+            continue; // corrected: see french_holidays_are_the_official_ones
+        }
         let calendar: Calendar = name.parse().unwrap();
         assert_eq!(&calendar.to_string(), name);
         for (year, expected) in years.as_object().unwrap() {
@@ -50,6 +53,28 @@ fn calendars_match_every_day() {
             );
         }
     }
+}
+
+#[test]
+fn french_holidays_are_the_official_ones() {
+    let file: Value =
+        serde_json::from_str(include_str!("../../../fixtures/french_holidays.json")).unwrap();
+    let years = file["data"].as_object().unwrap();
+    assert_eq!(years.len(), 26);
+    for (year, expected) in years {
+        let year = year.parse().unwrap();
+        let closed: Vec<String> = Calendar::FranceSettlement
+            .holidays(
+                Date::new(year, 1, 1).unwrap(),
+                Date::new(year, 12, 31).unwrap(),
+            )
+            .map(|d| format!("{:02}{:02}", d.ymd().1, d.ymd().2))
+            .collect();
+        assert_eq!(closed.join(" "), expected.as_str().unwrap(), "{year}");
+    }
+    // 8 May was not a holiday from 1959 to 1981.
+    let open = |y| Calendar::FranceSettlement.is_business_day(Date::new(y, 5, 8).unwrap());
+    assert!(!open(1958) && open(1959) && open(1981) && !open(1984));
 }
 
 #[test]

@@ -110,7 +110,7 @@ oi.scenarios(swap, market, "ESTR", quote_matrix)   # one row per scenario
   - iterative: 1e-10 on rates and 1e-8 per 100 notional
   - finite difference: 1e-6 relative on the same grid
   - Monte Carlo: exact for a fixed seed, and within 3 standard errors of a reference
-- Loosening a tolerance needs a stated reason. Intentional differences go in `docs/DIVERGENCES.md`, each with a test.
+- Loosening a tolerance needs a stated reason. Intentional differences go in `docs/DIVERGENCES.md`, each with a test. Where QuantLib is wrong about the real world, follow the real world and test against an official source.
 - **Property tests** for calendars, schedules, interpolation and bootstrap round trips. **Fuzzing** for date and tenor parsing. **Benchmarks** for bootstrap, reprice and batch pricing. No speed claim without a published benchmark.
 
 ## 6. Documentation

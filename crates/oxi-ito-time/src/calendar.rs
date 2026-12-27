@@ -105,7 +105,8 @@ pub enum Calendar {
     Eurex,
     /// `EUWAX`: Euwax, Stuttgart.
     Euwax,
-    /// `FR`: general settlement in France.
+    /// `FR`: public holidays in France. Corrects QuantLib, whose Ascension and
+    /// Whit Monday do not move with Easter.
     FranceSettlement,
     /// `PARIS`: Paris stock exchange.
     Paris,

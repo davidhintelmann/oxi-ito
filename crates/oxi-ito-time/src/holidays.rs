@@ -302,14 +302,20 @@ pub(crate) fn euwax(x: Day) -> bool {
     frankfurt(x) || x.whit_monday()
 }
 
-/// QuantLib fixes Ascension on 10 May and Whit Monday on 21 May, although both
-/// move with Easter. Kept so that results agree; see docs/DIVERGENCES.md.
+/// French public holidays, not QuantLib's, which fix Ascension on 10 May and
+/// Whit Monday on 21 May. Good Friday is a holiday only in Alsace-Moselle.
 pub(crate) fn france(x: Day) -> bool {
+    let labour = x.y >= 1947 && x.on(5, 1);
+    // Victory in Europe: abolished in 1959 and restored by a law of 1981
+    let victory = (matches!(x.y, 1953..=1958) || x.y >= 1982) && x.on(5, 8);
+    let armistice = x.y >= 1922 && x.on(11, 11);
     x.easter_monday()
-        || matches!(
-            (x.m, x.d),
-            (1 | 5 | 11, 1) | (5, 8 | 10 | 21) | (7, 14) | (8, 15) | (11, 11) | (12, 25)
-        )
+        || x.ascension()
+        || x.whit_monday()
+        || labour
+        || victory
+        || armistice
+        || matches!((x.m, x.d), (1 | 11, 1) | (7, 14) | (8, 15) | (12, 25))
 }
 
 /// The same days as Eurex.
