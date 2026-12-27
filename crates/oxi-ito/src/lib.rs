@@ -54,6 +54,7 @@ pub mod guide {
 
 mod accrual;
 mod batch;
+mod bond;
 mod bootstrap;
 mod currency;
 mod curve;
@@ -61,6 +62,7 @@ mod engine;
 mod error;
 mod index;
 mod market;
+mod money_market;
 mod plan;
 mod spec;
 mod swap;
@@ -68,12 +70,14 @@ mod term_swap;
 
 pub use accrual::{Averaging, OvernightAccrual};
 pub use batch::{price_many, scenarios};
+pub use bond::{Bond, BondRisk, BondValue, Compounding, FloatingRateBond};
 pub use currency::Currency;
 pub use curve::{CustomCurve, DiscountCurve};
 pub use engine::{DiscountingEngine, PricingEngine, SwapValue};
 pub use error::{Error, Result};
 pub use index::{OvernightIndex, RateIndex, TermIndex};
 pub use market::Market;
+pub use money_market::{Deposit, DepositValue, Fra, FraValue, FutureValue, RateFuture};
 pub use spec::{CurveInput, CurveSpec, OisCurve, TermCurve};
 pub use swap::{OvernightSwap, Side};
 pub use term_swap::{TermSwap, TermSwapValue};
@@ -96,6 +100,12 @@ const _: () = {
     shared::<SwapValue>();
     shared::<TermSwapValue>();
     shared::<DiscountingEngine>();
+    shared::<Bond>();
+    shared::<FloatingRateBond>();
+    shared::<BondValue>();
+    shared::<Deposit>();
+    shared::<Fra>();
+    shared::<RateFuture>();
     shared::<Schedule>();
     shared::<Error>();
 };

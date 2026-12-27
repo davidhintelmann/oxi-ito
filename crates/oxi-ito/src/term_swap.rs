@@ -24,7 +24,7 @@ use crate::curve::View;
 use crate::engine::{DiscountingEngine, PricingEngine, clock, gradient};
 use crate::error::finite;
 use crate::market::Fixings;
-use crate::plan::{Clock, published};
+use crate::plan::{Clock, FloatingRate};
 use crate::{Error, Market, RateIndex, Result, Side, TermIndex};
 
 /// A swap of a fixed rate against a term rate such as EURIBOR.
@@ -294,12 +294,6 @@ struct Payment {
     accrual: f64,
 }
 
-#[derive(Debug, Clone, Copy)]
-enum FloatingRate {
-    Known(f64),
-    Forecast { from: f64, to: f64, years: f64 },
-}
-
 /// The unpaid cash flows of a swap, with all date arithmetic done.
 #[derive(Debug, Clone)]
 pub(crate) struct TermPlan {
@@ -337,20 +331,7 @@ impl TermPlan {
         let fixed = fixed.map(|p| payment(p, swap.fixed_day_count)).collect();
         let mut floating = Vec::with_capacity(swap.floating_schedule.dates().len());
         for period in swap.floating_schedule.periods().filter(unpaid) {
-            let calendar = index.calendar();
-            let fixing = calendar.add_business_days(period.0, -index.fixing_days())?;
-            let rate = match published(index, fixing, as_of, fixings)? {
-                Some(rate) => FloatingRate::Known(rate),
-                None => {
-                    let start = index.value_date(fixing)?;
-                    let end = index.maturity_date(start)?;
-                    FloatingRate::Forecast {
-                        from: forecast.time(start),
-                        to: forecast.time(end),
-                        years: index.day_count().year_fraction(start, end),
-                    }
-                }
-            };
+            let rate = FloatingRate::new(index, period.0, as_of, fixings, forecast)?;
             floating.push((payment(period, index.day_count()), rate));
         }
         Ok(Self { fixed, floating })
@@ -358,10 +339,7 @@ impl TermPlan {
 
     /// Latest time at which a floating rate reads the forecast curve.
     pub(crate) fn last_forecast(&self) -> f64 {
-        let ends = self.floating.iter().map(|(_, rate)| match *rate {
-            FloatingRate::Known(_) => 0.0,
-            FloatingRate::Forecast { to, .. } => to,
-        });
+        let ends = self.floating.iter().map(|(_, rate)| rate.last_time());
         ends.fold(0.0, f64::max)
     }
 
@@ -381,13 +359,7 @@ impl TermPlan {
         for (p, rate) in &self.floating {
             let weight = discount.discount(p.pay)? * p.accrual;
             legs.floating_annuity += weight;
-            legs.floating += match *rate {
-                FloatingRate::Known(rate) => weight * rate,
-                FloatingRate::Forecast { from, to, years } => {
-                    let growth = forecast.discount(from)? / forecast.discount(to)?;
-                    weight * ((growth - 1.0) / years)
-                }
-            };
+            legs.floating += weight * rate.value(forecast)?;
         }
         Ok(legs)
     }

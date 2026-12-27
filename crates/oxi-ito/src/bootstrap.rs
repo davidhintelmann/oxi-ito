@@ -26,8 +26,8 @@ use crate::plan::{Clock, Interest, SwapPlan, payment_date};
 use crate::spec::Common;
 use crate::term_swap::TermPlan;
 use crate::{
-    CurveInput, CurveSpec, DiscountCurve, Error, OisCurve, OvernightSwap, RateIndex, Result,
-    TermCurve, TermSwap,
+    CurveInput, CurveSpec, DiscountCurve, Error, OisCurve, OvernightAccrual, OvernightSwap,
+    RateIndex, Result, TermCurve, TermSwap,
 };
 
 /// Quote directions carried at once when differentiating.
@@ -340,21 +340,21 @@ impl Dates<'_> {
                 Ok(self.simple(start, self.index.maturity_date(start)?))
             }
             RateIndex::Overnight(index) => {
-                let (year, month) = if month > 9 {
-                    (year + 1, month - 9)
-                } else {
-                    (year, month + 3)
-                };
-                let end = third_wednesday(year, month)?;
+                let end = future_end(year, month)?;
                 if end <= self.as_of {
                     return Err(Error::invalid(format!(
                         "the {index} future of {start} has expired"
                     )));
                 }
-                let interest =
-                    Interest::compounded(index, start, end, self.as_of, self.fixings, self.clock)?;
+                let (interest, years) = Interest::single(
+                    index,
+                    (start, end, end),
+                    OvernightAccrual::default(),
+                    self.as_of,
+                    self.fixings,
+                    self.clock,
+                )?;
                 let last = index.calendar().adjust(end, Convention::Following)?;
-                let years = index.day_count().year_fraction(start, end);
                 Ok((self.clock.time(last), Rate::Overnight { interest, years }))
             }
         }
@@ -387,11 +387,20 @@ fn last_date(schedule: &Schedule) -> Result<Date> {
 }
 
 /// The usual start of the months covered by an interest rate future.
-fn third_wednesday(year: i32, month: u32) -> Result<Date> {
+pub(crate) fn third_wednesday(year: i32, month: u32) -> Result<Date> {
     let fifteenth = Date::new(year, month, 15)?;
     // Weekdays count from Monday, so Wednesday is 2.
     let wait = (2 + 7 - fifteenth.weekday()) % 7;
     Ok(fifteenth.add_days(wait as i32)?)
+}
+
+/// End of the three months covered by a future on an overnight rate.
+pub(crate) fn future_end(year: i32, month: u32) -> Result<Date> {
+    if month > 9 {
+        third_wednesday(year + 1, month - 9)
+    } else {
+        third_wednesday(year, month + 3)
+    }
 }
 
 /// A solved curve, with derivatives worked out on first use.

@@ -510,6 +510,215 @@ def curves():
             "markets": markets}
 
 
+NODES = {  # zero rates at 1, 2, 5, 10, 20 and 40 years
+    "ESTR": [0.0201, 0.0208, 0.0229, 0.0256, 0.0279, 0.0265],
+    "SOFR": [0.0359, 0.0351, 0.0358, 0.0383, 0.0402, 0.0391],
+    "SONIA": [0.0372, 0.0369, 0.0385, 0.0418, 0.0455, 0.0441],
+    "EURIBOR-3M": [0.0212, 0.0219, 0.0240, 0.0265, 0.0286, 0.0271],
+    "EURIBOR-6M": [0.0216, 0.0223, 0.0245, 0.0271, 0.0291, 0.0275],
+}
+
+
+def curve_market(today):
+    """Curves with known nodes, indexes that read them, and past fixings."""
+    ql.Settings.instance().evaluationDate = today
+    ql.IborCoupon.createIndexedCoupons()
+    families = {"ESTR": ql.Estr, "SOFR": ql.Sofr, "SONIA": ql.Sonia,
+                "EURIBOR-3M": ql.Euribor3M, "EURIBOR-6M": ql.Euribor6M}
+    nodes, fixings, handles, indexes = {}, {}, {}, {}
+    for name, rates in NODES.items():
+        dates = [today] + [today + ql.Period(y, ql.Years) for y in (1, 2, 5, 10, 20, 40)]
+        values = [1.0] + [math.exp(-r * (d - today) / 365) for r, d in zip(rates, dates[1:])]
+        nodes[name] = [[d.ISO(), v] for d, v in zip(dates, values)]
+        curve = ql.DiscountCurve(dates, values, ql.Actual365Fixed())
+        handles[name] = ql.YieldTermStructureHandle(curve)
+        index = indexes[name] = families[name](handles[name])
+        index.clearFixings()
+        days = list(index.fixingCalendar().businessDayList(ql.Date(1, 8, 2025), today - 1))
+        past = [round(rates[0] + 1e-4 * math.sin(i), 8) for i in range(len(days))]
+        index.addFixings(days, past)
+        fixings[name] = [[d.ISO(), r] for d, r in zip(days, past)]
+    return {"as_of": today.ISO(), "nodes": nodes, "fixings": fixings}, handles, indexes
+
+
+def money_market():
+    """Deposits, forward rate agreements and futures."""
+    today = ql.Date(16, 3, 2026)
+    data, handles, indexes = curve_market(today)
+    data |= {"deposits": [], "fras": [], "futures": []}
+    for name, start, tenor in (("ESTR", (18, 3, 2026), "1M"), ("ESTR", (2, 1, 2026), "6M"),
+                               ("SOFR", (31, 8, 2026), "18M"), ("SONIA", (31, 3, 2026), "1W"),
+                               ("EURIBOR-6M", (18, 3, 2026), "6M")):
+        index, start = indexes[name], ql.Date(*start)
+        monthly = tenor[-1] == "M"
+        end = index.fixingCalendar().advance(
+            start, ql.Period(tenor), ql.ModifiedFollowing if monthly else ql.Following, monthly)
+        years = index.dayCounter().yearFraction(start, end)
+        flows = [ql.SimpleCashFlow(-1e6, start), ql.SimpleCashFlow(1e6 * (1 + 0.03 * years), end)]
+        npv = ql.CashFlows.npv(flows, handles[name].currentLink(), False, today, today)
+        fair = (handles[name].discount(start) / handles[name].discount(end) - 1) / years \
+            if start > today else None
+        data["deposits"].append({"index": name, "start": start.ISO(), "tenor": tenor,
+                                 "end": end.ISO(), "rate": 0.03, "npv": npv, "fair_rate": fair})
+    for name, start in (("EURIBOR-3M", (18, 6, 2026)), ("EURIBOR-6M", (30, 11, 2026)),
+                        ("EURIBOR-6M", (17, 3, 2026)), ("EURIBOR-3M", (18, 3, 2026))):
+        for discount in (name, "ESTR"):
+            fra = ql.ForwardRateAgreement(indexes[name], ql.Date(*start), ql.Position.Long, 0.02,
+                                          1e6, handles[discount])
+            data["fras"].append({"index": name, "start": ql.Date(*start).ISO(), "rate": 0.02,
+                                 "discount_curve": discount, "npv": fra.NPV(),
+                                 "amount": fra.amount(), "fair_rate": fra.forwardRate().rate()})
+    for name, year, month in (("SOFR", 2026, 6), ("SOFR", 2025, 12), ("SONIA", 2027, 3),
+                              ("ESTR", 2026, 9), ("EURIBOR-3M", 2026, 6), ("EURIBOR-3M", 2028, 12)):
+        start = ql.Date.nthWeekday(3, ql.Wednesday, month, year)
+        end = start + ql.Period("3M")
+        end = ql.Date.nthWeekday(3, ql.Wednesday, end.month(), end.year())
+        convexity = ql.QuoteHandle(ql.SimpleQuote(0.0002))
+        if name.startswith("EURIBOR"):
+            rate = indexes[name].fixing(indexes[name].fixingDate(start))
+            price = 100 * (1 - rate - convexity.value())
+        else:
+            price = ql.OvernightIndexFuture(indexes[name], start, end, convexity).NPV()
+        data["futures"].append({"index": name, "year": year, "month": month, "convexity": 0.0002,
+                                "price": price})
+    return data
+
+
+COMPOUNDINGS = {
+    "simple": ql.Simple, "compounded": ql.Compounded, "continuous": ql.Continuous,
+    "simple_then_compounded": ql.SimpleThenCompounded,
+    "compounded_then_simple": ql.CompoundedThenSimple,
+}
+DAY_COUNTS = {
+    "ACT/ACT ISMA": lambda: ql.ActualActual(ql.ActualActual.ISMA),
+    "ACT/360": ql.Actual360, "ACT/365F": ql.Actual365Fixed,
+    "30/360 US": lambda: ql.Thirty360(ql.Thirty360.USA),
+    "30E/360": lambda: ql.Thirty360(ql.Thirty360.European),
+}
+# name, start, maturity, step, coupons, day count, calendar, settlement days,
+# ex-coupon business days, extra schedule and price terms, settlement dates for yields
+BONDS = [
+    ("treasury", "2024-11-15", "2034-11-15", "6M", [0.0425], "ACT/ACT ISMA", "US-GOVT", 1, 0, {},
+     ["2026-03-17", "2026-05-14", "2026-05-15", "2034-06-01"]),
+    ("gilt", "2025-06-07", "2035-12-07", "6M", [0.0475], "ACT/ACT ISMA", "UK", 1, 6, {},
+     ["2026-03-17", "2026-05-28", "2026-05-29", "2026-06-01", "2026-06-05", "2035-12-03"]),
+    ("bund", "2026-01-09", "2036-02-15", "1Y", [0.026], "ACT/ACT ISMA", "TARGET", 2, 0, {},
+     ["2026-01-09", "2026-03-18", "2027-02-15", "2030-07-01"]),
+    ("short first coupon", "2025-12-01", "2031-03-31", "6M", [0.031], "ACT/ACT ISMA", "TARGET", 2,
+     0, {"end_of_month": True}, ["2025-12-15", "2026-03-18"]),
+    ("long last coupon", "2025-05-20", "2030-09-20", "6M", [0.0375], "ACT/ACT ISMA", "US-GOVT", 1,
+     0, {"next_to_last_date": "2029-11-20"}, ["2026-03-17", "2030-01-10"]),
+    ("step-up", "2025-02-28", "2029-02-28", "1Y", [0.02, 0.025, 0.03], "30E/360", "CH", 2, 0,
+     {"redemption": 101.5}, ["2026-03-18", "2028-03-15"]),
+    ("corporate", "2025-08-31", "2032-08-31", "3M", [0.055], "30/360 US", "US", 1, 0, {},
+     ["2026-03-17", "2026-08-31"]),
+    ("not issued yet", "2026-04-15", "2029-04-15", "6M", [0.035], "ACT/365F", "UK", 1, 0,
+     {"issue_date": "2026-04-15"}, ["2026-04-15"]),
+    ("zero", None, "2033-05-14", None, [], "ACT/ACT ISMA", "TARGET", 2, 0, {}, ["2026-03-18"]),
+    ("zero, off par", None, "2027-01-30", None, [], "ACT/365F", "US-GOVT", 1, 0,
+     {"redemption": 98.0}, ["2026-03-17"]),
+]
+# index, start, maturity, step, spread, averaging, lookback, lockout, shift, ex-coupon days
+FLOATERS = [
+    ("EURIBOR-3M", "2025-11-20", "2030-11-20", "3M", 0.0045, None, 0, 0, False, 0),
+    ("EURIBOR-6M", "2025-09-30", "2028-09-30", "6M", -0.001, None, 0, 0, False, 10),
+    ("SOFR", "2026-01-15", "2029-01-15", "3M", 0.0062, "compounded", 5, 0, False, 0),
+    ("SOFR", "2026-01-15", "2028-01-15", "3M", 0.0, "compounded", 2, 0, True, 0),
+    ("SOFR", "2026-02-02", "2027-02-02", "3M", 0.003, "simple", 0, 0, False, 0),
+    ("SONIA", "2025-12-22", "2030-12-22", "3M", 0.004, "compounded", 5, 0, False, 0),
+    ("ESTR", "2026-03-19", "2028-03-19", "6M", 0.002, "compounded", 0, 2, False, 0),
+]
+
+
+def date_of(text):
+    """Read a date, or nothing."""
+    return ql.DateParser.parseISO(text) if text else ql.Date()
+
+
+def curve_result(bond, handle, z_spreads=True):
+    """A bond's value on a curve, and prices with a spread over it."""
+    bond.setPricingEngine(ql.DiscountingBondEngine(handle))
+    result = {"settlement": bond.settlementDate().ISO(), "npv": bond.NPV(),
+              "clean_price": bond.cleanPrice(), "dirty_price": bond.dirtyPrice(),
+              "accrued": bond.accruedAmount(), "z_spreads": []}
+    for frequency in (None, ql.Annual, ql.Semiannual) if z_spreads else ():
+        kind = ql.Compounded if frequency else ql.Continuous
+        price = ql.BondFunctions.cleanPrice(bond, handle.currentLink(), 0.0125, ql.Actual365Fixed(),
+                                            kind, frequency or ql.NoFrequency)
+        result["z_spreads"].append([frequency, 0.0125, price])
+    return result
+
+
+def bonds():
+    """Fixed, zero-coupon and floating-rate bonds."""
+    today = ql.Date(16, 3, 2026)
+    data, handles, indexes = curve_market(today)
+    data |= {"face": 1e6, "bonds": [], "floaters": []}
+    mf, none = ql.ModifiedFollowing, ql.NullCalendar()
+    for (name, start, maturity, step, coupons, day_count, calendar, days, ex, terms,
+         settlements) in BONDS:
+        dc, cal = DAY_COUNTS[day_count](), CALENDARS[calendar]
+        redemption, issue = terms.get("redemption", 100.0), date_of(terms.get("issue_date"))
+
+        def build(convention):
+            if not start:
+                return ql.ZeroCouponBond(days, cal, 1e6, date_of(maturity), convention, redemption,
+                                         issue)
+            schedule = ql.Schedule(date_of(start), date_of(maturity), ql.Period(step), none,
+                                   ql.Unadjusted, ql.Unadjusted, ql.DateGeneration.Backward,
+                                   terms.get("end_of_month", False), ql.Date(),
+                                   date_of(terms.get("next_to_last_date")))
+            return ql.FixedRateBond(days, 1e6, schedule, coupons, dc, convention, redemption, issue,
+                                    cal, ql.Period(ex, ql.Days), cal)
+
+        frequency = 12 // ql.Period(step or "1Y").length() if (step or "1Y")[-1] == "M" else 1
+        moved, plain = build(mf), build(ql.Unadjusted)
+        yields = []
+        for settlement in map(date_of, settlements):
+            for kind, compounding in COMPOUNDINGS.items():
+                for bond, payment_dates in ((moved, True), (plain, False)):
+                    args = (0.041, dc, compounding, frequency)
+                    rate = ql.InterestRate(*args)
+                    price = ql.BondFunctions.cleanPrice(bond, *args, settlement)
+                    f = ql.BondFunctions
+                    macaulay = f.duration(bond, rate, ql.Duration.Macaulay, settlement) \
+                        if kind == "compounded" else None
+                    yields.append({
+                        "settlement": settlement.ISO(), "compounding": kind, "yield": 0.041,
+                        "to_payment_dates": payment_dates, "clean_price": price,
+                        "accrued": bond.accruedAmount(settlement),
+                        "modified_duration": f.duration(bond, rate, ql.Duration.Modified,
+                                                        settlement),
+                        "macaulay_duration": macaulay,
+                        "convexity": f.convexity(bond, rate, settlement),
+                        "basis_point_value": f.basisPointValue(bond, rate, settlement)})
+        data["bonds"].append({
+            "name": name, "start": start, "maturity": maturity, "step": step, "coupons": coupons,
+            "day_count": day_count, "calendar": calendar, "settlement_days": days,
+            "ex_coupon_days": ex, "terms": terms, "frequency": frequency,
+            "curve": curve_result(moved, handles["ESTR"]), "yields": yields})
+    for index, start, maturity, step, spread, averaging, lookback, lockout, shift, ex in FLOATERS:
+        ibor, cal = indexes[index], indexes[index].fixingCalendar()
+        schedule = ql.Schedule(date_of(start), date_of(maturity), ql.Period(step), cal, mf, mf,
+                               ql.DateGeneration.Backward, False)
+        if averaging is None:
+            bond = ql.FloatingRateBond(2, 1e6, schedule, ibor, ibor.dayCounter(), mf, 2, [1.0],
+                                       [spread], [], [], False, 100.0, ql.Date(),
+                                       ql.Period(ex, ql.Days), cal)
+        else:
+            kind = ql.RateAveraging.Simple if averaging == "simple" else ql.RateAveraging.Compound
+            leg = ql.OvernightLeg([1e6], schedule, ibor, ibor.dayCounter(), mf, [1.0], [spread],
+                                  False, kind, cal, 0, lookback, lockout, shift)
+            bond = ql.Bond(2, cal, ql.Date(), leg)
+        for discount in (index, "ESTR"):
+            data["floaters"].append({
+                "index": index, "start": start, "maturity": maturity, "step": step,
+                "spread": spread, "averaging": averaging, "lookback": lookback, "lockout": lockout,
+                "observation_shift": shift, "ex_coupon_days": ex, "discount_curve": discount,
+                "curve": curve_result(bond, handles[discount])})
+    return data
+
+
 def close(a, b):
     """Compare nested JSON values, allowing tiny numeric noise."""
     if isinstance(a, dict) and isinstance(b, dict):
@@ -527,7 +736,7 @@ def main():
         sys.exit(f"need QuantLib {PINNED}, found {ql.__version__}")
     stale = []
     for build in (calendars, day_counts, advances, schedules, general_schedules, flat, bootstrap,
-                  indexes, overnight, curves):
+                  indexes, overnight, curves, money_market, bonds):
         path = OUT / f"{build.__name__}.json"
         data = {"quantlib_version": ql.__version__, "script": "tools/generate_fixtures.py",
                 "data": build()}
