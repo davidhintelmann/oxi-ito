@@ -118,6 +118,32 @@ The rules are in [`future`](../crates/oxi-ito/src/bootstrap.rs#L331) and
 - [ ] **EURIBOR swaps** are assumed to pay fixed once a year and not to keep to month
   ends. Both come from QuantLib; no public source was found.
 
+## Bonds and money market instruments
+
+The rules are in [`Bond`](../crates/oxi-ito/src/bond.rs#L677) and
+[`Deposit`](../crates/oxi-ito/src/money_market.rs#L38).
+
+| Convention | Source |
+|---|---|
+| US Treasury prices from yields: simple interest for part of a period, then half-yearly compounding. [`treasury_examples`](../crates/oxi-ito/tests/bonds.rs#L673) checks all seven worked examples | [31 CFR part 356, appendix B, section II](https://www.law.cornell.edu/cfr/text/31/appendix-B_to_part_356) |
+| UK gilt prices from yields: half-yearly periods counted back from maturity, with payments not moved off holidays | [Debt Management Office formulas](https://www.dmo.gov.uk/media/1sljygul/yldeqns.pdf) |
+| Gilts settling after the ex-dividend date, seven business days before a payment, go without the coupon. That is `ex_coupon_days=6`: the first day without it is the sixth | [Debt Management Office](https://dmo.gov.uk/responsibilities/gilt-market/about-gilts) |
+| Settlement one business day after the trade: gilts and Japanese government bonds | [UK taskforce report](https://assets.publishing.service.gov.uk/media/6603f31bc34a860011be762c/Accelerated_Settlement_Taskforce_Report.pdf), [Japan Securities Clearing Corporation](https://www.jpx.co.jp/jscc/en/cash/jgbcc/jgb_settlement_t1.html) |
+| Settlement two business days after the trade: other bonds in Europe | [ICMA paper of December 2023](https://www.icmagroup.org/assets/ICMA-briefing-paper-Trading-bonds-with-different-settlement-cycles-Dec-2023.pdf) |
+| Three-month SOFR and EURIBOR futures: each contract is worth 2,500 per point | [CME filing with its regulator](https://cftc.gov/filings/ptc/ptc041918cmedcm002.pdf), [ICE contract page](https://www.ice.com/products/38527986/Three-Month-Euribor-Futures) |
+
+### Please check by hand
+
+- [ ] **Settlement in Canada and the United States:** assumed to be one business day.
+  The Bank of Canada's [notice](https://www.bankofcanada.ca/2024/05/move-t1-settlement-government-canada-securities-auctions/)
+  was seen only as a search result, and no official page was read for US Treasuries.
+- [ ] **Settlement in Europe** is planned to shorten to one business day. Bonds take
+  `settlement_days` from the user, so only the tutorial's advice would change.
+- [ ] **Futures on €STR, SONIA, TONA, SARON and CORRA:** compare the value of a point
+  with each exchange's contract page.
+- [ ] **Forward rate agreements** settle at the start of the period, discounted at the
+  index rate. This comes from QuantLib; no public source was found.
+
 ## QuantLib
 
 Ported from [release 1.44.1](https://github.com/lballabio/QuantLib/tree/v1.44.1). Each
@@ -128,15 +154,18 @@ source file names its originals and their authors.
 | [holidays.rs](../crates/oxi-ito-time/src/holidays.rs) | [target.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/time/calendars/target.cpp), [unitedstates.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/time/calendars/unitedstates.cpp), [canada.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/time/calendars/canada.cpp), [unitedkingdom.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/time/calendars/unitedkingdom.cpp), [germany.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/time/calendars/germany.cpp), [france.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/time/calendars/france.cpp), [japan.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/time/calendars/japan.cpp), [switzerland.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/time/calendars/switzerland.cpp) |
 | [calendar.rs](../crates/oxi-ito-time/src/calendar.rs) | [calendar.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/time/calendar.cpp), [jointcalendar.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/time/calendars/jointcalendar.cpp) |
 | [daycount.rs](../crates/oxi-ito-time/src/daycount.rs) | [actual360.hpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/time/daycounters/actual360.hpp), [actual365fixed.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/time/daycounters/actual365fixed.cpp), [actualactual.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/time/daycounters/actualactual.cpp), [thirty360.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/time/daycounters/thirty360.cpp) |
-| [schedule.rs](../crates/oxi-ito-time/src/schedule.rs) | [schedule.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/time/schedule.cpp) |
+| [schedule.rs](../crates/oxi-ito-time/src/schedule.rs) | [schedule.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/time/schedule.cpp), [fixedratecoupon.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/cashflows/fixedratecoupon.cpp) |
 | [index.rs](../crates/oxi-ito/src/index.rs) | [iborindex.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/indexes/iborindex.cpp), [estr.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/indexes/ibor/estr.cpp), [sofr.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/indexes/ibor/sofr.cpp), [sonia.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/indexes/ibor/sonia.cpp), [tonar.hpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/indexes/ibor/tonar.hpp), [saron.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/indexes/ibor/saron.cpp), [corra.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/indexes/ibor/corra.cpp), [euribor.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/indexes/ibor/euribor.cpp) |
 | [swap.rs](../crates/oxi-ito/src/swap.rs) | [makeois.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/instruments/makeois.cpp), [overnightindexedswap.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/instruments/overnightindexedswap.cpp) |
 | [plan.rs](../crates/oxi-ito/src/plan.rs) | [overnightindexedcoupon.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/cashflows/overnightindexedcoupon.cpp), [overnightindexedcouponpricer.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/cashflows/overnightindexedcouponpricer.cpp), [cashflows.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/cashflows/cashflows.cpp) |
 | [bootstrap.rs](../crates/oxi-ito/src/bootstrap.rs) | [oisratehelper.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/termstructures/yield/oisratehelper.cpp), [ratehelpers.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/termstructures/yield/ratehelpers.cpp), [overnightindexfutureratehelper.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/termstructures/yield/overnightindexfutureratehelper.cpp) |
 | [term_swap.rs](../crates/oxi-ito/src/term_swap.rs) | [makevanillaswap.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/instruments/makevanillaswap.cpp), [fixedvsfloatingswap.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/instruments/fixedvsfloatingswap.cpp), [vanillaswap.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/instruments/vanillaswap.cpp), [iborcoupon.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/cashflows/iborcoupon.cpp) |
+| [bond.rs](../crates/oxi-ito/src/bond.rs) | [bond.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/instruments/bond.cpp), [fixedratebond.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/instruments/bonds/fixedratebond.cpp), [zerocouponbond.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/instruments/bonds/zerocouponbond.cpp), [floatingratebond.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/instruments/bonds/floatingratebond.cpp), [bondfunctions.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/pricingengines/bond/bondfunctions.cpp), [discountingbondengine.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/pricingengines/bond/discountingbondengine.cpp), [cashflows.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/cashflows/cashflows.cpp), [fixedratecoupon.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/cashflows/fixedratecoupon.cpp), [floatingratecoupon.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/cashflows/floatingratecoupon.cpp), [interestrate.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/interestrate.cpp), [zerospreadedtermstructure.hpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/termstructures/yield/zerospreadedtermstructure.hpp) |
+| [money_market.rs](../crates/oxi-ito/src/money_market.rs) | [forwardrateagreement.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/instruments/forwardrateagreement.cpp), [overnightindexfuture.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/instruments/overnightindexfuture.cpp) |
 | [interpolation.rs](../crates/oxi-ito-math/src/interpolation.rs) | [cubicinterpolation.hpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/math/interpolations/cubicinterpolation.hpp) |
 | [engine.rs](../crates/oxi-ito/src/engine.rs) | [discountingswapengine.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/pricingengines/swap/discountingswapengine.cpp) |
 | [quantlib.rs](../crates/oxi-ito/tests/quantlib.rs) | [overnightindexedswap.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/overnightindexedswap.cpp) |
+| [bonds.rs](../crates/oxi-ito/tests/bonds.rs) | [bonds.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/bonds.cpp) |
 
 ## Yearly maintenance
 

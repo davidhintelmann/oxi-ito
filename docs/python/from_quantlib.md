@@ -35,6 +35,21 @@ oxi-ito uses its own names. Two ideas differ most:
 | `curve.discount(d)` | `market.discount("ESTR", d)` |
 | `ql.MakeOIS(ql.Period("10Y"), index, k)` | `OvernightSwap.from_tenor("10Y", trade_date=today, fixed_rate=k)` |
 | `ql.VanillaSwap(...)`, `ql.MakeVanillaSwap(...)` | `TermSwap.from_tenor("10Y", index="EURIBOR-6M", trade_date=today, fixed_rate=k)` |
+| `ql.Schedule(dates)` | `Schedule.from_dates(dates, step="6M")` |
+| `ql.FixedRateBond(days, 100, schedule, [0.04], dc)` | `Bond.fixed_rate(0.04, schedule, settlement_days=days)` |
+| `ql.ZeroCouponBond(...)` | `Bond.zero_coupon(maturity)` |
+| `ql.FloatingRateBond(...)` | `FloatingRateBond("EURIBOR-6M", schedule, spread=s)` |
+| `exCouponPeriod=ql.Period(6, ql.Days)` | `ex_coupon_days=6` |
+| `ql.DiscountingBondEngine(handle)` | `discount_curve="ESTR"` when creating the bond |
+| `bond.cleanPrice()`, `bond.dirtyPrice()` | `bond.price(market).clean_price`, `.dirty_price` |
+| `bond.accruedAmount(d)` | `bond.accrued(d)` |
+| `ql.BondFunctions.cleanPrice(bond, y, ...)` | `bond.clean_price_at(y, settlement)` |
+| `ql.BondFunctions.bondYield(...)`, `bond.bondYield(...)` | `bond.yield_at(clean_price, settlement)` |
+| `ql.BondFunctions.duration(...)`, `.convexity(...)`, `.basisPointValue(...)` | `bond.risk_at(y, settlement)` |
+| `ql.SimpleThenCompounded` | `compounding="simple_then_compounded"` |
+| `ql.BondFunctions.zSpread(...)` | `bond.z_spread(market, clean_price, frequency=2)` |
+| `ql.ForwardRateAgreement(...)` | `Fra("EURIBOR-6M", start=d, fixed_rate=k)` |
+| `ql.OvernightIndexFuture(...)` | `RateFuture("SOFR", "2026-06")` |
 | `averagingMethod=ql.RateAveraging.Simple` | `averaging="simple"` |
 | `lookbackDays=5, applyObservationShift=True` | `lookback=5, observation_shift=True` |
 | `lockoutDays=2` | `lockout=2` |
@@ -62,6 +77,8 @@ swap.price(market.with_quote("ESTR", "10Y", 0.0340)).npv
 
 ## Not available yet
 
-Swaps are the only priced instruments so far. Deposits, forward rate agreements and
-futures can define curves but not yet be priced. Bonds and options come later. So do caps, floors and spreads
-inside the compounding of overnight rates.
+- Options.
+- Caps and floors, on bonds or swaps, and spreads inside the compounding of overnight
+  rates.
+- Amortizing, callable and inflation bonds.
+- Yields of floating-rate bonds.

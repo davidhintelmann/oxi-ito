@@ -65,7 +65,7 @@ use crate::{Error, Market, OvernightAccrual, RateIndex, Result};
 /// let bond = Bond::fixed_rate(0.0425, schedule)?
 ///     .with_compounding(Compounding::SimpleThenPeriodic(2))?;
 /// let price = bond.clean_price_at(0.041, Date::new(2026, 3, 17)?)?;
-/// assert!((price - 101.078).abs() < 1e-3);
+/// assert!((price - 101.075116).abs() < 1e-6);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -803,7 +803,8 @@ impl Bond {
     }
 
     /// Interest accrued on a settlement date, per 100 of face value. A buyer pays
-    /// it on top of the clean price.
+    /// it on top of the clean price. It is negative if the seller keeps the next
+    /// coupon, and zero after maturity.
     pub fn accrued(&self, settlement: Date) -> Result<f64> {
         let coupons = self.coupons()?;
         match coupons.iter().position(|c| c.pay > settlement) {

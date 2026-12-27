@@ -28,9 +28,12 @@ REPLACEMENTS = [
     ("rates: dict", "rates: dict[date, float]", 1),
     ("quotes: dict", "quotes: dict[str, float]", 2),
     ("convexity: dict", "convexity: dict[str, float]", 2),
-    (") -> dict:", ") -> dict[str, float]:", 3),
+    (") -> dict:", ") -> dict[str, float]:", 8),
     (f"rates: {NUMBERS}", "rates: Sequence[float] | npt.NDArray[np.float64]", 1),
     ("swaps: SupportsGetItem[int, OvernightSwap]", "swaps: Sequence[OvernightSwap]", 1),
+    (f" | {NUMBERS},", " | Sequence[float],", 1),
+    ("dates: SupportsGetItem[int, date]", "dates: Sequence[date]", 1),
+    ("regular: SupportsGetItem[int, bool]", "regular: Sequence[bool]", 1),
 ]
 
 

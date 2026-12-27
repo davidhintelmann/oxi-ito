@@ -142,7 +142,13 @@ def test_year_fractions():
             assert years == pytest.approx(expected, abs=1e-14)
     for *days, expected in data["referenced"]:
         start, end, *period = map(date.fromisoformat, days)
-        if expected is None:
+        if expected is None and start < period[0] and end > period[1]:
+            # QuantLib refuses dates on both sides of the period; here they add up.
+            parts = [oi.year_fraction(a, b, "ACT/ACT ISMA", period=tuple(period))
+                     for a, b in ((start, period[0]), (period[0], end))]
+            years = oi.year_fraction(start, end, "ACT/ACT ISMA", period=tuple(period))
+            assert years == sum(parts)
+        elif expected is None:
             with pytest.raises(oi.InvalidInputError):
                 oi.year_fraction(start, end, "ACT/ACT ISMA", period=tuple(period))
         else:
@@ -228,6 +234,196 @@ def test_term_swap_details():
     assert repr(swap) == (
         "TermSwap(EURIBOR-6M 2026-03-18 to 2028-03-20, receive fixed, fixed_rate=0.02, notional=5)"
     )
+
+
+COMPOUNDINGS = {
+    "simple", "compounded", "continuous", "simple_then_compounded", "compounded_then_simple"
+}
+
+
+def day(text):
+    return date.fromisoformat(text)
+
+
+def fixture_bond(b, **choices):
+    terms = b["terms"]
+    choices |= {
+        "face": 1e6, "redemption": terms.get("redemption", 100.0), "calendar": b["calendar"],
+        "convention": "modified_following", "settlement_days": b["settlement_days"],
+        "issue_date": day(terms["issue_date"]) if "issue_date" in terms else None,
+    }
+    if b["start"] is None:
+        return oi.Bond.zero_coupon(day(b["maturity"]), yield_day_count=b["day_count"], **choices)
+    last = terms.get("next_to_last_date")
+    schedule = oi.Schedule(
+        day(b["start"]), day(b["maturity"]), b["step"],
+        end_of_month=terms.get("end_of_month", False),
+        next_to_last_date=day(last) if last else None,
+    )
+    return oi.Bond.fixed_rate(
+        b["coupons"], schedule, day_count=b["day_count"], ex_coupon_days=b["ex_coupon_days"],
+        **choices,
+    )
+
+
+def test_bond_yields_match_quantlib():
+    seen = set()
+    for b in fixture("bonds")["bonds"]:
+        for y in b["yields"]:
+            kind, settlement = y["compounding"], day(y["settlement"])
+            # The US Treasury's rule differs here from QuantLib's; see DIVERGENCES.md.
+            if kind == "simple_then_compounded" and b["name"] in ("long last coupon", "zero"):
+                continue
+            seen.add(kind)
+            bond = fixture_bond(
+                b, compounding=kind, yield_to_payment_dates=y["to_payment_dates"]
+            )
+            what = (b["name"], y)
+            price = bond.clean_price_at(y["yield"], settlement)
+            assert price == pytest.approx(y["clean_price"], abs=1e-10), what
+            assert bond.accrued(settlement) == pytest.approx(y["accrued"], abs=1e-11), what
+            risk = bond.risk_at(y["yield"], settlement)
+            for key in ("modified_duration", "convexity", "basis_point_value"):
+                assert getattr(risk, key) == pytest.approx(y[key], abs=1e-8), (key, what)
+            assert bond.yield_at(price, settlement) == pytest.approx(y["yield"], abs=1e-8), what
+    assert seen == COMPOUNDINGS
+
+
+def test_bonds_on_a_curve():
+    today = date(2026, 3, 16)
+    market = (
+        oi.Market(today)
+        .with_ois_curve("SOFR", {"1Y": 0.036, "5Y": 0.034, "10Y": 0.037})
+        .with_fixings("SOFR", {date(2026, 3, d): 0.036 for d in (2, 3, 4, 5, 6, 9, 10, 11, 12, 13)})
+    )
+    terms = {"calendar": "US-GOVT", "face": 1e6}
+    zero = oi.Bond.zero_coupon(date(2030, 5, 15), discount_curve="SOFR", **terms)
+    value = zero.price(market)
+    assert value.settlement == zero.settlement_date(today) == date(2026, 3, 17)
+    paid, settled = market.discounts("SOFR", [date(2030, 5, 15), value.settlement])
+    assert value.npv == pytest.approx(1e6 * paid, rel=1e-13)
+    assert value.clean_price == pytest.approx(100 * paid / settled, rel=1e-13)
+
+    schedule = oi.Schedule(date(2024, 5, 15), date(2034, 5, 15), "6M")
+    fixed = oi.Bond.fixed_rate(0.04, schedule, discount_curve="SOFR", **terms)
+    quarters = oi.Schedule(date(2026, 3, 2), date(2028, 3, 2), "3M", calendar="US-GOVT")
+    floater = oi.FloatingRateBond("SOFR", quarters, spread=0.004, **terms)
+    assert (fixed.face, floater.face, fixed.maturity) == (1e6, 1e6, date(2034, 5, 15))
+    for bond in (zero, fixed, floater):
+        value = bond.price(market)
+        assert value.dirty_price == pytest.approx(value.clean_price + value.accrued)
+        for frequency in (None, 2):
+            spread = bond.z_spread(market, value.clean_price - 2, frequency=frequency)
+            assert spread > 0
+            moved = bond.with_z_spread(spread, frequency=frequency).price(market)
+            assert moved.clean_price == pytest.approx(value.clean_price - 2, abs=1e-9)
+        slopes = bond.quote_sensitivities(market, "SOFR")
+        up, down = (bond.price(market.with_quote("SOFR", "5Y", 0.034 + h)).npv
+                    for h in (1e-6, -1e-6))
+        scale = max(map(abs, slopes.values()))
+        assert slopes["5Y"] == pytest.approx((up - down) / 2e-6, abs=1e-6 * scale)
+
+
+def test_bond_details():
+    regular = oi.Schedule(date(2025, 6, 7), date(2035, 12, 7), "6M")
+    given = oi.Schedule.from_dates(regular.dates, step="6M")
+    gilts = [
+        oi.Bond.fixed_rate(0.0475, s, calendar="UK", ex_coupon_days=6) for s in (regular, given)
+    ]
+    settlement = date(2026, 5, 29)
+    assert gilts[0].accrued(settlement) < 0  # the seller keeps the coupon
+    assert gilts[0].accrued(date(2026, 5, 28)) > 0
+    prices = [gilt.clean_price_at(0.045, settlement) for gilt in gilts]
+    assert prices[0] == prices[1]
+    assert repr(gilts[0]) == "Bond(2035-12-07 coupon=0.0475, face=100)"
+
+    # Without a step, only yields need more information.
+    loose = oi.Bond.fixed_rate(
+        [0.02, 0.03], oi.Schedule.from_dates([date(2025, 1, 10), date(2026, 1, 10),
+                                              date(2027, 1, 10)]), day_count="30/360",
+    )
+    assert loose.accrued(date(2026, 7, 10)) == pytest.approx(1.5)
+    assert repr(loose) == "Bond(2027-01-10 coupon=[0.02, 0.03], face=100)"
+    with pytest.raises(oi.InvalidInputError):
+        loose.clean_price_at(0.03, date(2026, 7, 10))
+
+
+def test_deposits_and_fras():
+    today = date(2026, 3, 16)
+    market = (
+        oi.Market(today)
+        .with_flat_curve("ESTR", 0.02)
+        .with_flat_curve("EURIBOR-6M", 0.024)
+    )
+    deposit = oi.Deposit.from_tenor(
+        "3M", index="ESTR", trade_date=today, fixed_rate=0.03, notional=1e6
+    )
+    assert (deposit.start, deposit.end) == (date(2026, 3, 18), date(2026, 6, 18))
+    value = deposit.price(market)
+    years = 92 / 360
+    start, end = market.discounts("ESTR", [deposit.start, deposit.end])
+    assert value.npv == pytest.approx(1e6 * (end * (1 + 0.03 * years) - start), abs=1e-6)
+    assert value.fair_rate == pytest.approx((start / end - 1) / years, abs=1e-13)
+    borrowed = oi.Deposit.from_tenor(
+        "3M", index="ESTR", start=deposit.start, fixed_rate=0.03, notional=1e6,
+        receive_fixed=False,
+    )
+    assert borrowed.price(market).npv == -value.npv
+
+    fra = oi.Fra("EURIBOR-6M", trade_date=today, months=3, fixed_rate=0.02, notional=1e6,
+                 discount_curve="ESTR")
+    assert fra.start == date(2026, 6, 18)
+    value = fra.price(market)
+    forward = market.rate("EURIBOR-6M", date(2026, 6, 16))
+    assert value.fair_rate == pytest.approx(forward, abs=1e-13)
+    years = (fra.end - fra.start).days / 360
+    paid = 1e6 * (forward - 0.02) * years / (1 + forward * years)
+    assert value.settlement_amount == pytest.approx(paid, abs=1e-6)
+    assert value.npv == pytest.approx(paid * market.discount("ESTR", fra.start), abs=1e-6)
+    received = oi.Fra("EURIBOR-6M", start=fra.start, fixed_rate=0.02, notional=1e6,
+                      receive_fixed=True, discount_curve="ESTR")
+    assert received.price(market).npv == -value.npv
+
+
+def test_futures():
+    today = date(2026, 3, 16)
+    market = oi.Market(today).with_ois_curve("SOFR", {"1Y": 0.036, "2Y": 0.034})
+    # Ten contracts sold, of 1,000,000 each.
+    future = oi.RateFuture("SOFR", "2026-06", notional=-10e6, traded_price=96.0, convexity=1e-4)
+    assert (future.start, future.end) == (date(2026, 6, 17), date(2026, 9, 16))
+    value = future.price(market)
+    assert value.price == pytest.approx(100 * (1 - value.forward_rate - 1e-4), abs=1e-10)
+    assert value.npv == pytest.approx(-10 * 2500 * (value.price - 96.0), abs=1e-6)
+    slopes = future.quote_sensitivities(market, "SOFR")
+    up, down = (future.price(market.with_quote("SOFR", "1Y", 0.036 + h)).npv
+                for h in (1e-6, -1e-6))
+    assert slopes["1Y"] == pytest.approx((up - down) / 2e-6, rel=1e-6)
+    assert repr(future) == "RateFuture(SOFR 2026-06, traded_price=96, notional=-10000000)"
+
+
+def test_instrument_errors():
+    schedule = oi.Schedule(date(2025, 1, 15), date(2030, 1, 15), "6M")
+    market = oi.Market(date(2026, 3, 16))
+    bond = oi.Bond.fixed_rate(0.03, schedule)
+    calls = [
+        (oi.InvalidInputError, lambda: bond.price(market)),  # no discount curve
+        (oi.MissingDataError,
+         lambda: oi.Bond.fixed_rate(0.03, schedule, discount_curve="ESTR").price(market)),
+        (oi.InvalidInputError, lambda: oi.Bond.fixed_rate([], schedule)),
+        (oi.InvalidInputError, lambda: oi.Bond.fixed_rate(0.03, schedule, compounding="daily")),
+        (oi.InvalidInputError, lambda: oi.Bond.fixed_rate(0.03, schedule, frequency=0)),
+        (oi.OutOfRangeError, lambda: bond.clean_price_at(0.03, date(2031, 1, 15))),
+        (oi.InvalidInputError, lambda: oi.Deposit.from_tenor("3M", index="ESTR")),
+        (oi.InvalidInputError, lambda: oi.Fra("EURIBOR-6M", months=3)),
+        (oi.InvalidInputError, lambda: oi.RateFuture("SOFR", "June 2026")),
+        (oi.InvalidInputError, lambda: oi.Schedule.from_dates(schedule.dates, regular=[True])),
+        (oi.InvalidInputError,
+         lambda: oi.FloatingRateBond("EURIBOR-6M", schedule, lookback=5)),
+    ]
+    for number, (error, call) in enumerate(calls):
+        with pytest.raises(error):
+            call()
+            pytest.fail(f"case {number} did not fail")
 
 
 def test_date_arrays(market):

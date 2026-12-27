@@ -14,8 +14,9 @@
 //!   sensitivities need no bumping.
 //! - **Results are checked against QuantLib 1.44.1**, within stated tolerances.
 //!
-//! It prices overnight indexed swaps in EUR, USD, GBP, JPY, CHF and CAD, and
-//! EURIBOR swaps on one or several curves.
+//! It prices overnight indexed swaps in EUR, USD, GBP, JPY, CHF and CAD,
+//! EURIBOR swaps, bonds, deposits, forward rate agreements and futures, on one or
+//! several curves.
 //!
 //! # Usage
 //!

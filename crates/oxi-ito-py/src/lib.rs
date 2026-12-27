@@ -4,6 +4,8 @@
 //! Python bindings. Every class is frozen, and anything that may solve a curve
 //! or price an instrument releases the GIL.
 
+mod instruments;
+
 use std::str::FromStr;
 
 use numpy::datetime::{Datetime, units::Days};
@@ -138,6 +140,11 @@ fn write_dates<'py>(
 /// Python bindings for oxi-ito.
 #[pymodule]
 mod _native {
+    #[pymodule_export]
+    use super::instruments::{
+        Bond, BondRisk, BondValue, Deposit, DepositValue, FloatingRateBond, Fra, FraValue,
+        FutureValue, RateFuture,
+    };
     #[pymodule_export]
     use super::{
         Calendar, Index, Market, OvernightSwap, Schedule, SwapValue, TermSwap, TermSwapValue,
@@ -286,6 +293,20 @@ impl Schedule {
             builder = builder.with_next_to_last_date(read_date(date)?);
         }
         builder.build().map(Self).map_err(|e| raise(e.into()))
+    }
+
+    /// Create a schedule from dates already known.
+    ///
+    /// Bonds also need the `step` between full coupons to work out yields. All
+    /// periods count as full ones unless `regular` says otherwise for each.
+    #[staticmethod]
+    #[pyo3(signature = (dates, *, step=None, regular=None))]
+    fn from_dates(
+        dates: Vec<Bound<'_, PyDate>>,
+        step: Option<&str>,
+        regular: Option<Vec<bool>>,
+    ) -> PyResult<Self> {
+        instruments::given_dates(&dates, step, regular).map(Self)
     }
 
     /// Accrual dates, first to last.

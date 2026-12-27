@@ -1,7 +1,8 @@
 # Tutorial
 
 This walks through one €STR overnight indexed swap: building the curve, pricing,
-scenarios and risk. Later sections cover other currencies and several curves.
+scenarios and risk. Later sections cover other currencies, several curves, bonds
+and money market instruments.
 
 ## Build a market
 
@@ -153,6 +154,78 @@ Both kinds of curve accept `interpolation`:
   quote has a local effect.
 - `"linear_zero"`: zero rates on straight lines. Forward rates jump at quotes.
 - `"monotone_cubic"`: smooth forward rates, but every quote moves the whole curve.
+
+## Price a bond
+
+Conversions between price and yield need no market. This US Treasury bond uses the
+Treasury's own rule, simple interest up to the next coupon:
+
+```python
+schedule = oi.Schedule(date(2024, 11, 15), date(2034, 11, 15), "6M")
+treasury = oi.Bond.fixed_rate(
+    0.0425, schedule, calendar="US-GOVT", compounding="simple_then_compounded",
+    face=1_000_000, discount_curve="SOFR",
+)
+settlement = treasury.settlement_date(date(2026, 3, 16))  # the next business day
+clean = treasury.clean_price_at(0.041, settlement)
+print(clean, treasury.accrued(settlement), treasury.yield_at(clean, settlement))
+print(treasury.risk_at(0.041, settlement).modified_duration)
+```
+
+`price` values the bond on a curve instead. The Z-spread is the constant to add to
+the curve to reach a quoted price:
+
+```python
+rates = oi.Market(date(2026, 3, 16)).with_ois_curve(
+    "SOFR", {"1Y": 0.0359, "5Y": 0.0358, "10Y": 0.0382}
+)
+value = treasury.price(rates)
+print(value.clean_price, value.accrued, value.npv)
+spread = treasury.z_spread(rates, clean)
+print(treasury.with_z_spread(spread).price(rates).clean_price)
+```
+
+Settings differ by market. Check them for the bond you trade:
+
+- **Settlement:** one business day by default. Give `settlement_days=2` for most
+  euro area bonds.
+- **Ex-dividend period:** `ex_coupon_days=6` with `calendar="UK"` for gilts. Accrued
+  interest is then negative in the last days before a coupon.
+- **Zero-coupon bonds:** `Bond.zero_coupon(maturity, frequency=2)` for US and UK
+  strips.
+
+A `FloatingRateBond` takes an index and a spread:
+
+```python
+note = oi.FloatingRateBond(
+    "SOFR", oi.Schedule(date(2026, 4, 15), date(2028, 4, 15), "3M", calendar="US-GOVT"),
+    spread=0.004, lookback=5, calendar="US-GOVT",
+)
+print(note.price(rates).clean_price)
+```
+
+A lookback on a first period that starts within days needs published rates.
+
+## Price deposits, forward rate agreements and futures
+
+```python
+deposit = oi.Deposit.from_tenor(
+    "3M", index="ESTR", trade_date=start, fixed_rate=0.021, notional=1_000_000
+)
+fra = oi.Fra(
+    "EURIBOR-6M", trade_date=start, months=1, fixed_rate=0.02, notional=1_000_000,
+    discount_curve="ESTR",
+)
+print(deposit.price(euros).npv, fra.price(euros).settlement_amount)
+
+# Ten SOFR futures sold at 96.40. Each contract is worth 2,500 per point, which is
+# a notional of 1,000,000.
+sold = oi.RateFuture("SOFR", "2026-06", notional=-10_000_000, traded_price=96.40)
+print(sold.price(rates).price, sold.price(rates).npv)
+```
+
+All of these also have `quote_sensitivities`. For now, `price_many` and `scenarios`
+accept only overnight swaps.
 
 ## Price a book
 
