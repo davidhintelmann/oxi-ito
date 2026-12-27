@@ -267,6 +267,102 @@ def bootstrap():
     }
 
 
+OVERNIGHT = {
+    # name: class, calendar, deposit-free swap quotes, payment lag, payment step
+    "ESTR": (ql.Estr, "TARGET", 0.0193, 1, "1Y"),
+    "SOFR": (ql.Sofr, "US-SOFR", 0.0365, 2, "1Y"),
+    "SONIA": (ql.Sonia, "UK", 0.0372, 0, "1Y"),
+    "TONA": (ql.Tonar, "JP", 0.0073, 2, "1Y"),
+    "SARON": (ql.Saron, "CH", -0.0004, 2, "1Y"),
+    "CORRA": (ql.Corra, "CA", 0.0225, 1, "6M"),
+}
+ACCRUALS = [  # averaging, lookback, lockout, observation shift
+    ("compounded", 0, 0, False), ("simple", 0, 0, False), ("compounded", 2, 0, False),
+    ("compounded", 5, 0, True), ("compounded", 0, 2, False), ("compounded", 3, 1, False),
+    ("compounded", 2, 2, True),
+]
+
+
+def accrual_arguments(averaging, lookback, lockout, shift):
+    """QuantLib's names for the ways of averaging overnight rates."""
+    simple = averaging == "simple"
+    result = {"averagingMethod": ql.RateAveraging.Simple if simple else ql.RateAveraging.Compound,
+              "lockoutDays": lockout, "applyObservationShift": shift}
+    return result | ({"lookbackDays": lookback} if lookback else {})
+
+
+def accrual_json(accrual):
+    """The same choices under oxi-ito's names."""
+    return dict(zip(("averaging", "lookback", "lockout", "observation_shift"), accrual))
+
+
+def indexes():
+    """Conventions, dates and forecasts of every index."""
+    today = ql.Date(16, 3, 2026)
+    ql.Settings.instance().evaluationDate = today
+    handle = ql.YieldTermStructureHandle(ql.FlatForward(today, 0.03, ql.Actual365Fixed()))
+    made = {name: entry[0](handle) for name, entry in OVERNIGHT.items()}
+    made |= {f"EURIBOR-{t}": ql.Euribor(ql.Period(t), handle) for t in ("1W", "1M", "3M", "6M", "12M")}
+    rng = random.Random(4)
+    result = {}
+    for name, index in made.items():
+        index.clearFixings()
+        calendar, days = index.fixingCalendar(), []
+        while len(days) < 60:
+            d = today + rng.randrange(1, 4000)
+            d = ql.Date.endOfMonth(d) if rng.random() < 0.3 else d
+            if calendar.isBusinessDay(d):
+                value = index.valueDate(d)
+                days.append([d.ISO(), value.ISO(), index.maturityDate(value).ISO(), index.fixing(d)])
+        result[name] = {"currency": index.currency().code(), "dates": days,
+                        "day_count": {"Actual/360": "ACT/360",
+                                      "Actual/365 (Fixed)": "ACT/365F"}[index.dayCounter().name()]}
+    return {"as_of": today.ISO(), "curve_rate": 0.03, "indexes": result}
+
+
+def overnight():
+    """Curves in six currencies, and swaps with every way of averaging."""
+    today = ql.Date(16, 3, 2026)
+    ql.Settings.instance().evaluationDate = today
+    markets = []
+    for name, (family, calendar, level, lag, step) in OVERNIGHT.items():
+        calendar = CALENDARS[calendar]
+        quotes = [[t, round(level + 0.0007 * i, 6)]
+                  for i, t in enumerate(("1M", "3M", "6M", "1Y", "18M", "2Y", "5Y", "10Y"))]
+        past = list(calendar.businessDayList(ql.Date(1, 8, 2025), today - 1))
+        fixings = [[d.ISO(), round(level + 1e-4 * math.sin(i), 8)] for i, d in enumerate(past)]
+        family().clearFixings()
+        family().addFixings(past, [v for _, v in fixings])
+        # A plain curve for each index, and curves quoted on other averages for one.
+        for accrual in ACCRUALS if name == "SOFR" else ACCRUALS[:1]:
+            spot = {"SONIA": 0, "CORRA": 1}.get(name, 2)
+            options = accrual_arguments(*accrual)
+            helpers_ = [ql.OISRateHelper(
+                spot, ql.Period(t), ql.QuoteHandle(ql.SimpleQuote(r)), family(), paymentLag=lag,
+                paymentFrequency=ql.Period(step).frequency(), **options) for t, r in quotes]
+            curve = ql.PiecewiseLogLinearDiscount(
+                today, helpers_, ql.Actual365Fixed(), ql.IterativeBootstrap(1.0e-14))
+            handle = ql.YieldTermStructureHandle(curve)
+            index = family(handle)
+            nodes = [[d.ISO(), v] for d, v in curve.nodes()]
+            swaps = []
+            start = calendar.advance(today, spot, ql.Days)
+            seasoned = calendar.adjust(ql.Date(15, 9, 2025))
+            for used in ACCRUALS if accrual == ACCRUALS[0] else [accrual]:
+                for begin, tenor in ((start, "18M"), (seasoned, "2Y"), (today, "3M")):
+                    swap = ql.MakeOIS(
+                        ql.Period(tenor), index, level, ql.Period(0, ql.Days), effectiveDate=begin,
+                        nominal=1e6, overnightLegSpread=0.001, paymentLag=lag,
+                        paymentFrequency=ql.Period(step).frequency(),
+                        discountingTermStructure=handle, **accrual_arguments(*used))
+                    swaps.append({"start": begin.ISO(), "tenor": tenor, "accrual": accrual_json(used),
+                                  "result": swap_result(swap)})
+            markets.append({"index": name, "payment_lag": lag, "step": step, "quotes": quotes,
+                            "accrual": accrual_json(accrual), "fixings": fixings, "nodes": nodes,
+                            "fixed_rate": level, "spread": 0.001, "swaps": swaps})
+    return {"as_of": today.ISO(), "notional": 1e6, "markets": markets}
+
+
 def close(a, b):
     """Compare nested JSON values, allowing tiny numeric noise."""
     if isinstance(a, dict) and isinstance(b, dict):
@@ -283,7 +379,8 @@ def main():
     if ql.__version__ != PINNED:
         sys.exit(f"need QuantLib {PINNED}, found {ql.__version__}")
     stale = []
-    for build in (calendars, day_counts, advances, schedules, general_schedules, flat, bootstrap):
+    for build in (calendars, day_counts, advances, schedules, general_schedules, flat, bootstrap,
+                  indexes, overnight):
         path = OUT / f"{build.__name__}.json"
         data = {"quantlib_version": ql.__version__, "script": "tools/generate_fixtures.py",
                 "data": build()}
