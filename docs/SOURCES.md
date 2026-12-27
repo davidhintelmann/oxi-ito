@@ -14,42 +14,55 @@ calendar with [the official days](../fixtures/official_calendars.json), and
 [`calendars_match_every_day`](../crates/oxi-ito-time/tests/quantlib.rs#L45) compares it with
 QuantLib in years where QuantLib is right.
 
-"Every day" means that a central bank or government published a rate on exactly the
-weekdays when the calendar is open. That is the strongest check here.
+"Checked" gives the first and last years compared with a source, then the last date.
+Exact dates for each source are under `from` and `to` in
+[the official days](../fixtures/official_calendars.json).
 
 | Calendar | Currency | Meaning | Rule | Sources | Checked |
 |---|---|---|---|---|---|
-| `TARGET` | EUR | T2, the euro payment system | [`target`](../crates/oxi-ito-time/src/holidays.rs#L121) | [T2 opening days](https://www.ecb.europa.eu/paym/target/t2/html/index.en.html), [2000 decision](https://www.ecb.europa.eu/press/pr/date/1999/html/pr990715_1.en.html), [2001 decision](https://www.ecb.europa.eu/press/pr/date/2000/html/pr000525_2.en.html), [calendar since 2002](https://www.ecb.europa.eu/press/pr/date/2000/html/pr001214_4.en.html), [€STR history](https://data-api.ecb.europa.eu/service/data/EST/B.EU000A2X2A25.WT?format=csvdata) | Every day since October 2019; the rule since 1999 |
-| `US-FED` | USD | Reserve Banks, which settle dollar payments | [`us_federal_reserve`](../crates/oxi-ito-time/src/holidays.rs#L185) | [Federal Reserve K.8](https://www.federalreserve.gov/aboutthefed/k8.htm), [Reserve Bank holiday schedules](https://www.frbservices.org/about/holiday-schedules/), [federal funds rate history](https://markets.newyorkfed.org/api/rates/unsecured/effr/search.json?startDate=2026-01-01&endDate=2026-12-31), [H.10 exchange rates 1990–1999](https://www.federalreserve.gov/releases/h10/hist/dat96_ja.htm) | Every day since July 2000; announced to 2030 |
-| `US` | USD | Days off for federal employees | [`us_settlement`](../crates/oxi-ito-time/src/holidays.rs#L175) | [Office of Personnel Management](https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/), [5 U.S.C. 6103](https://www.law.cornell.edu/uscode/text/5/6103) | 2012 to 2029 |
-| `US-GOVT` | USD | US government bonds | [`us_government_bond`](../crates/oxi-ito-time/src/holidays.rs#L192) | [SIFMA schedule](https://www.sifma.org/resources/general/holiday-schedule), [Treasury yields](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/2026/all?type=daily_treasury_yield_curve&field_tdr_date_value=2026&page&_format=csv) | Every day since 1990 |
-| `US-SOFR` | USD | Days with a SOFR rate | [`us_sofr`](../crates/oxi-ito-time/src/holidays.rs#L205) | [SOFR history](https://markets.newyorkfed.org/api/rates/secured/sofr/search.json?startDate=2026-01-01&endDate=2026-12-31) | Every day since the first, in April 2018 |
-| `NYSE` | USD | New York Stock Exchange | [`nyse`](../crates/oxi-ito-time/src/holidays.rs#L209) | [NYSE holidays](https://www.nyse.com/trade/hours-calendars), [Cboe VIX history](https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv) | 1990 to 2021; 2027 to 2029 |
-| `UK` | GBP | Bank holidays in England | [`uk`](../crates/oxi-ito-time/src/holidays.rs#L266) | [GOV.UK bank holidays](https://www.gov.uk/bank-holidays.json), [SONIA history](https://www.bankofengland.co.uk/boeapps/database/_iadb-fromshowcolumns.asp?csv.x=yes&Datefrom=01/Jan/2026&Dateto=31/Dec/2026&SeriesCodes=IUDSOIA&CSVF=TN&UsingCodes=Y&VPD=Y&VFD=N) | Every day since 1998; announced to 2029 |
-| `JP` | JPY | National and bank holidays | [`japan`](../crates/oxi-ito-time/src/holidays.rs#L375) | [Cabinet Office list](https://www8.cao.go.jp/chosei/shukujitsu/syukujitsu.csv), [Bank of Japan holidays](https://www.boj.or.jp/en/about/outline/holi.htm), [Japan Exchange holidays](https://www.jpx.co.jp/english/corporate/about-jpx/calendar/index.html), [call rate history](https://www.stat-search.boj.or.jp/api/v1/getDataCode?format=csv&lang=en&db=FM01&startDate=202601&endDate=202612&code=STRDCLUCON) | 1955 to 2027 |
-| `CH` | CHF | Swiss franc settlement and SARON | [`switzerland`](../crates/oxi-ito-time/src/holidays.rs#L356) | [SARON history](https://data.snb.ch/api/cube/snbgwdzid/data/csv/en?fromDate=2026-01-01&toDate=2026-12-31), [SIX currency holidays](https://www.six-group.com/en/market-data/news-tools/trading-currency-holiday-calendar.html) | Every day since August 2009 |
-| `CA` | CAD | Banks in Toronto and CORRA | [`canada`](../crates/oxi-ito-time/src/holidays.rs#L259) | [CORRA history](https://www.bankofcanada.ca/valet/observations/AVG.INTWO/csv?start_date=1997-01-01), [Payments Canada closures](https://www.payments.ca/system-closure-schedule) | Every day since May 1998 |
-| `TSX` | CAD | Toronto Stock Exchange | [`toronto`](../crates/oxi-ito-time/src/holidays.rs#L247) | [TSX holidays](https://www.tsx.com/en/trading/calendars-and-trading-hours/calendar) | 2026 and 2027 |
-| `DE` | EUR | National bank business days | [`germany`](../crates/oxi-ito-time/src/holidays.rs#L308) | [Bundesbank leaflet, page 3](https://www.bundesbank.de/resource/blob/671010/004a37865a3c96af7ddc08e057c3833d/472B63F073F071307366337C94F8C870/zv-merkblatt-feiertage-data.pdf), [Unification Treaty, article 2](https://www.gesetze-im-internet.de/einigvtr/art_2.html) | The leaflet's definition; the test dates were worked out from it |
-| `FRANKFURT` | EUR | Frankfurt Stock Exchange | [`frankfurt`](../crates/oxi-ito-time/src/holidays.rs#L318) | [Deutsche Börse, current years](https://www.cashmarket.deutsche-boerse.com/cash-en/trading/trading-calendar-and-trading-hours), [archive from 2010](https://www.cashmarket.deutsche-boerse.com/cash-en/trading/trading-calendar-and-trading-hours/trading-calendar) | 2010 to 2027 |
-| `XETRA` | EUR | Xetra | [`frankfurt`](../crates/oxi-ito-time/src/holidays.rs#L318) | Same as `FRANKFURT` | 2010 to 2027 |
-| `EUREX` | EUR | Eurex | [`eurex`](../crates/oxi-ito-time/src/holidays.rs#L325) | [Eurex holiday regulations](https://www.eurex.com/ex-en/trade/trading-calendar/holiday-regulations), [archive from 2012](https://www.eurex.com/ex-en/trade/trading-calendar/trading-calendar-archive) | 2012 to 2027 |
+| `TARGET` | EUR | T2, the euro payment system | [`target`](../crates/oxi-ito-time/src/holidays.rs#L121) | [T2 opening days](https://www.ecb.europa.eu/paym/target/t2/html/index.en.html), [2000 decision](https://www.ecb.europa.eu/press/pr/date/1999/html/pr990715_1.en.html), [2001 decision](https://www.ecb.europa.eu/press/pr/date/2000/html/pr000525_2.en.html), [calendar since 2002](https://www.ecb.europa.eu/press/pr/date/2000/html/pr001214_4.en.html), [€STR history](https://data-api.ecb.europa.eu/service/data/EST/B.EU000A2X2A25.WT?format=csvdata) | 2019 to 2026 (last: 2026-12-23) |
+| `US-FED` | USD | Reserve Banks, which settle dollar payments | [`us_federal_reserve`](../crates/oxi-ito-time/src/holidays.rs#L185) | [Federal Reserve K.8](https://www.federalreserve.gov/aboutthefed/k8.htm), [Reserve Bank holiday schedules](https://www.frbservices.org/about/holiday-schedules/), [federal funds rate history](https://markets.newyorkfed.org/api/rates/unsecured/effr/search.json?startDate=2026-01-01&endDate=2026-12-31), [H.10 exchange rates 1990–1999](https://www.federalreserve.gov/releases/h10/hist/dat96_ja.htm) | 2000 to 2030 (last: 2030-12-31) |
+| `US` | USD | Days off for federal employees | [`us_settlement`](../crates/oxi-ito-time/src/holidays.rs#L175) | [Office of Personnel Management](https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/), [5 U.S.C. 6103](https://www.law.cornell.edu/uscode/text/5/6103) | 2012 to 2029 (last: 2029-12-31) |
+| `US-GOVT` | USD | US government bonds | [`us_government_bond`](../crates/oxi-ito-time/src/holidays.rs#L192) | [SIFMA schedule](https://www.sifma.org/resources/general/holiday-schedule), [Treasury yields](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/2026/all?type=daily_treasury_yield_curve&field_tdr_date_value=2026&page&_format=csv) | 1990 to 2026 (last: 2026-12-31) |
+| `US-SOFR` | USD | Days with a SOFR rate | [`us_sofr`](../crates/oxi-ito-time/src/holidays.rs#L205) | [SOFR history](https://markets.newyorkfed.org/api/rates/secured/sofr/search.json?startDate=2026-01-01&endDate=2026-12-31) | 2018 to 2026 (last: 2026-12-23) |
+| `NYSE` | USD | New York Stock Exchange | [`nyse`](../crates/oxi-ito-time/src/holidays.rs#L209) | [NYSE holidays](https://www.nyse.com/trade/hours-calendars), [Cboe VIX history](https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv) | 1990 to 2021; 2027 to 2029 (last: 2029-12-31) |
+| `UK` | GBP | Bank holidays in England | [`uk`](../crates/oxi-ito-time/src/holidays.rs#L266) | [GOV.UK bank holidays](https://www.gov.uk/bank-holidays.json), [SONIA history](https://www.bankofengland.co.uk/boeapps/database/_iadb-fromshowcolumns.asp?csv.x=yes&Datefrom=01/Jan/2026&Dateto=31/Dec/2026&SeriesCodes=IUDSOIA&CSVF=TN&UsingCodes=Y&VPD=Y&VFD=N) | 1998 to 2029 (last: 2029-12-31) |
+| `JP` | JPY | National and bank holidays | [`japan`](../crates/oxi-ito-time/src/holidays.rs#L375) | [Cabinet Office list](https://www8.cao.go.jp/chosei/shukujitsu/syukujitsu.csv), [Bank of Japan holidays](https://www.boj.or.jp/en/about/outline/holi.htm), [Japan Exchange holidays](https://www.jpx.co.jp/english/corporate/about-jpx/calendar/index.html), [call rate history](https://www.stat-search.boj.or.jp/api/v1/getDataCode?format=csv&lang=en&db=FM01&startDate=202601&endDate=202612&code=STRDCLUCON) | 1955 to 2027 (last: 2027-12-31) |
+| `CH` | CHF | Swiss franc settlement and SARON | [`switzerland`](../crates/oxi-ito-time/src/holidays.rs#L356) | [SARON history](https://data.snb.ch/api/cube/snbgwdzid/data/csv/en?fromDate=2026-01-01&toDate=2026-12-31), [SIX currency holidays](https://www.six-group.com/en/market-data/news-tools/trading-currency-holiday-calendar.html) | 2009 to 2026 (last: 2026-12-18) |
+| `CA` | CAD | Banks in Toronto and CORRA | [`canada`](../crates/oxi-ito-time/src/holidays.rs#L259) | [CORRA history](https://www.bankofcanada.ca/valet/observations/AVG.INTWO/csv?start_date=1997-01-01), [Payments Canada closures](https://www.payments.ca/system-closure-schedule) | 1998 to 2026 (last: 2026-12-23) |
+| `TSX` | CAD | Toronto Stock Exchange | [`toronto`](../crates/oxi-ito-time/src/holidays.rs#L247) | [TSX holidays](https://www.tsx.com/en/trading/calendars-and-trading-hours/calendar) | 2026 to 2027 (last: 2027-12-31) |
+| `DE` | EUR | National bank business days | [`germany`](../crates/oxi-ito-time/src/holidays.rs#L308) | [Bundesbank leaflet, page 3](https://www.bundesbank.de/resource/blob/671010/004a37865a3c96af7ddc08e057c3833d/472B63F073F071307366337C94F8C870/zv-merkblatt-feiertage-data.pdf), [Unification Treaty, article 2](https://www.gesetze-im-internet.de/einigvtr/art_2.html) | 2025 to 2026 (last: 2026-12-31), worked out from the leaflet |
+| `FRANKFURT` | EUR | Frankfurt Stock Exchange | [`frankfurt`](../crates/oxi-ito-time/src/holidays.rs#L318) | [Deutsche Börse, current years](https://www.cashmarket.deutsche-boerse.com/cash-en/trading/trading-calendar-and-trading-hours), [archive from 2010](https://www.cashmarket.deutsche-boerse.com/cash-en/trading/trading-calendar-and-trading-hours/trading-calendar) | 2010 to 2027 (last: 2027-12-31) |
+| `XETRA` | EUR | Xetra | [`frankfurt`](../crates/oxi-ito-time/src/holidays.rs#L318) | Same as `FRANKFURT` | 2010 to 2027 (last: 2027-12-31) |
+| `EUREX` | EUR | Eurex | [`eurex`](../crates/oxi-ito-time/src/holidays.rs#L325) | [Eurex holiday regulations](https://www.eurex.com/ex-en/trade/trading-calendar/holiday-regulations), [archive from 2012](https://www.eurex.com/ex-en/trade/trading-calendar/trading-calendar-archive) | 2012 to 2027 (last: 2027-12-31) |
 | `EUWAX` | EUR | Stuttgart Stock Exchange | [`euwax`](../crates/oxi-ito-time/src/holidays.rs#L330) | [Börse Stuttgart market hours](https://www.boerse-stuttgart.de/en/investing/market-hours/) | **Not confirmed**, see below |
-| `FR` | EUR | Public holidays in France | [`france`](../crates/oxi-ito-time/src/holidays.rs#L336) | [French government list](https://calendrier.api.gouv.fr/jours-feries/metropole.json); history of [1 May](https://www.vie-publique.fr/questions-reponses/274183-six-questions-sur-la-journee-du-1er-mai), [8 May](https://www.info.gouv.fr/actualite/pourquoi-le-8-mai-est-il-un-jour-ferie-en-france), [other dates](https://www.herodote.net/jours_feries_jours_chomes-mot-635.php) | 2006 to 2031 |
-| `PARIS` | EUR | Euronext Paris | [`paris`](../crates/oxi-ito-time/src/holidays.rs#L352) | [Euronext 2026 and 2027](https://www.euronext.com/en/trading/trading-hours-holidays), [2021](https://www.euronext.com/sites/default/files/2020-11/241120_Euronext_Holiday%20Calendar%202021.pdf), [2020](https://www.euronext.com/en/media/2555/download) | 2020, 2021, 2026 and 2027 |
+| `FR` | EUR | Public holidays in France | [`france`](../crates/oxi-ito-time/src/holidays.rs#L336) | [French government list](https://calendrier.api.gouv.fr/jours-feries/metropole.json); history of [1 May](https://www.vie-publique.fr/questions-reponses/274183-six-questions-sur-la-journee-du-1er-mai), [8 May](https://www.info.gouv.fr/actualite/pourquoi-le-8-mai-est-il-un-jour-ferie-en-france), [other dates](https://www.herodote.net/jours_feries_jours_chomes-mot-635.php) | 2006 to 2031 (last: 2031-12-31) |
+| `PARIS` | EUR | Euronext Paris | [`paris`](../crates/oxi-ito-time/src/holidays.rs#L352) | [Euronext 2026 and 2027](https://www.euronext.com/en/trading/trading-hours-holidays), [2021](https://www.euronext.com/sites/default/files/2020-11/241120_Euronext_Holiday%20Calendar%202021.pdf), [2020](https://www.euronext.com/en/media/2555/download) | 2020 to 2021; 2026 to 2027 (last: 2027-12-31) |
 
 Rules shared by several calendars: [`us_common`](../crates/oxi-ito-time/src/holidays.rs#L140), [`german_core`](../crates/oxi-ito-time/src/holidays.rs#L293),
 [`easter_sunday`](../crates/oxi-ito-time/src/holidays.rs#L40) and [`equinox`](../crates/oxi-ito-time/src/holidays.rs#L368).
 
+### Please check by hand
+
+These sites refuse automated access, so open them in a browser:
+
+- [ ] **`EUWAX`:** compare the calendar with the exchange's
+  [market hours](https://www.boerse-stuttgart.de/en/investing/market-hours/). It is
+  closed on 24 and 31 December and open on Whit Monday, based only on search results
+  for the exchange's
+  [December 2026 report](https://www.boerse-stuttgart.de/de-de/nachrichten/taeglicher-marktbericht/2026/12/anthropic-zieht-heute-in-den-nasdaq-100-ein/)
+  and [event calendar](https://www.boerse-stuttgart.de/de-de/service/eventkalender/).
+- [ ] **`FR`:** the history of 8 May, on the
+  [government's page](https://www.info.gouv.fr/actualite/pourquoi-le-8-mai-est-il-un-jour-ferie-en-france).
+  It affects only years before 1982.
+- [ ] **CORRA:** its conventions, on the
+  [Bank of Canada's page](https://www.bankofcanada.ca/rates/interest-rates/corra/methodology-calculating-corra/).
+  Its publication days are already confirmed.
+
 ### Not confirmed
 
-- **`EUWAX`:** the exchange's site refuses automated access, so nobody has compared
-  this calendar with it line by line. Its
-  [December 2026 report](https://www.boerse-stuttgart.de/de-de/nachrichten/taeglicher-marktbericht/2026/12/anthropic-zieht-heute-in-den-nasdaq-100-ein/)
-  says it closes on 24 and 25 December, and its
-  [event calendar](https://www.boerse-stuttgart.de/de-de/service/eventkalender/)
-  gives 30 December and 4 January as the last and first trading days. Both were read
-  through a search engine. **Please check by hand**, above all Whit Monday.
+- **`NYSE` from 2022 to 2026:** no source used here covers these years. The rule is the
+  same as in the years on either side.
 - **Years outside the "Checked" column** follow the same rules without a source to
   compare with. Governments can also change future holidays.
 - **`JP` after 2027:** the government announces the equinox days a year ahead. Later
@@ -110,11 +123,13 @@ source file names its originals and their authors.
 1. Run `python tools/update_official_calendars.py`. It downloads the machine-readable
    sources again in a few seconds.
 2. Add the new year for exchanges to `TRANSCRIBED` in that file. The links are above.
-3. Read `git diff fixtures`, then run `cargo test`. A failure names the calendar and
+3. Update the "Checked" column above from the dates that the tool prints.
+4. Read `git diff fixtures`, then run `cargo test`. A failure names the calendar and
    its source.
-4. Correct the rule in `holidays.rs`. If QuantLib now differs, update `corrected` in
+5. Correct the rule in `holidays.rs`. If QuantLib now differs, update `corrected` in
    the tests and `DIVERGENCES.md`.
-5. Run `python tools/check_doc_links.py --fix --online`. It moves the links to the
+6. Run `python tools/check_doc_links.py --fix --online`. It moves the links to the
    right lines and tries every web address.
 
-Sites that refuse programs are reported as "open by hand", not as errors.
+Sites that refuse programs are reported as "open by hand", not as errors. Add them to
+[the list above](#please-check-by-hand).
