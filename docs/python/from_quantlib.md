@@ -57,6 +57,11 @@ oxi-ito uses its own names. Two ideas differ most:
 | `swap.NPV()` | `swap.price(market).npv` |
 | `swap.fairRate()`, `swap.fairSpread()` | `.fair_rate`, `.fair_spread` |
 | `swap.fixedLegBPS()`, `swap.overnightLegBPS()` | `.fixed_leg_bps`, `.overnight_leg_bps` |
+| `swap.fixedLegNPV()`, `swap.overnightLegNPV()` | `.fixed_leg_npv`, `.overnight_leg_npv` |
+| `ql.UnitedStates(...).holidayList(a, b)` | `calendar.holidays(a, b)` |
+| a loop over instruments calling `NPV()` | `price_many([swap, bond, deposit], market)` |
+| a loop over `quote.setValue(...)` and `NPV()` | `scenarios(swap, market, "ESTR", rows)`, or `{"ESTR": rows, "EURIBOR-6M": rows}` for several curves |
+| bumping each quote for its sensitivity | `swap.quote_sensitivities(market, "ESTR")` |
 | `RuntimeError` | `OxiItoError` and its subclasses |
 
 ## The same trade in both

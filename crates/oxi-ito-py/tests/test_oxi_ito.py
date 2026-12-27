@@ -191,6 +191,53 @@ def test_arrays(market, swap):
         oi.scenarios(swap, market, "ESTR", quotes[:, :4])
 
 
+def test_mixed_books_and_joint_scenarios():
+    today = date(2026, 3, 16)
+    estr = {"1Y": 0.0201, "5Y": 0.0229, "10Y": 0.0256}
+    euribor = {"DEP-6M": 0.0213, "5Y": 0.0245, "10Y": 0.0271}
+    market = (
+        oi.Market(today)
+        .with_ois_curve("ESTR", estr)
+        .with_term_curve("EURIBOR-6M", euribor, discount_curve="ESTR")
+    )
+    choices = {"trade_date": today, "fixed_rate": 0.02}
+    schedule = oi.Schedule(date(2026, 4, 15), date(2030, 4, 15), "6M")
+    swap = oi.TermSwap.from_tenor("7Y", index="EURIBOR-6M", discount_curve="ESTR", **choices)
+    book = [
+        swap,
+        oi.OvernightSwap.from_tenor("5Y", **choices),
+        oi.Bond.fixed_rate(0.03, schedule, discount_curve="ESTR"),
+        oi.FloatingRateBond("EURIBOR-6M", schedule, discount_curve="ESTR"),
+        oi.Deposit.from_tenor("3M", index="ESTR", **choices),
+        oi.Fra("EURIBOR-6M", months=3, **choices),
+        oi.RateFuture("ESTR", "2026-06"),
+    ]
+    assert oi.price_many(book, market).tolist() == [i.price(market).npv for i in book]
+    with pytest.raises(TypeError):
+        oi.price_many([swap, "bond"], market)
+
+    shifts = np.array([[0.0], [1e-3], [-2e-3]])
+    moves = {
+        "ESTR": np.array(list(estr.values())) + shifts,
+        "EURIBOR-6M": np.array(list(euribor.values())) + shifts / 2,
+    }
+    for item in book:
+        expected = [
+            item.price(market.with_quotes("ESTR", a).with_quotes("EURIBOR-6M", b)).npv
+            for a, b in zip(*moves.values())
+        ]
+        assert oi.scenarios(item, market, moves).tolist() == expected
+    for bad in (
+        lambda: oi.scenarios(swap, market, moves | {"ESTR": moves["ESTR"][:2]}),
+        lambda: oi.scenarios(swap, market, moves | {"ESTR": moves["ESTR"][:, :2]}),
+        lambda: oi.scenarios(swap, market, moves, moves["ESTR"]),
+        lambda: oi.scenarios(swap, market, "ESTR"),
+        lambda: oi.scenarios(swap, market, {}),
+    ):
+        with pytest.raises(oi.InvalidInputError):
+            bad()
+
+
 def test_curves_match_quantlib():
     data = fixture("curves")
     as_of = date.fromisoformat(data["as_of"])

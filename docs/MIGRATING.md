@@ -1,6 +1,9 @@
 # Moving from 0.1 to 0.2
 
-Python code written for 0.1 needs no changes.
+In Python, only calls that name these arguments change:
+
+- `price_many(swaps=...)` is now `price_many(instruments=...)`.
+- `scenarios(swap=...)` is now `scenarios(instrument=...)`.
 
 In Rust:
 
@@ -24,5 +27,9 @@ In Rust:
 - In `oxi-ito-math`, `LogLinear` is replaced by `Nodes`, which offers three
   interpolations. `LogLinear::new(times, values)` becomes
   `Nodes::new(Interpolation::FlatForward, times, values)`.
+- `scenarios` takes a list of curves, because several can move together:
+  `scenarios(&swap, &market, "ESTR", &rows)` becomes
+  `scenarios(&swap, &market, &[("ESTR", &rows)])`.
+- `price_many` accepts any `Instrument`. Calls written for 0.1 compile unchanged.
 - `Schedule`s compare equal only if their steps are equal too.
 - Curves reject the new `DayCount::ActualActualIsma`, which needs coupon periods.

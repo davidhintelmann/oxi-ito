@@ -70,7 +70,7 @@ mod swap;
 mod term_swap;
 
 pub use accrual::{Averaging, OvernightAccrual};
-pub use batch::{price_many, scenarios};
+pub use batch::{Instrument, price_many, scenarios};
 pub use bond::{Bond, BondRisk, BondValue, Compounding, FloatingRateBond};
 pub use currency::Currency;
 pub use curve::{CustomCurve, DiscountCurve};
