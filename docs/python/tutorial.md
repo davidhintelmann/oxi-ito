@@ -84,3 +84,21 @@ print(oi.price_many(book, market).sum())
 Pricing releases the GIL, so your own threads also run in parallel. Set the
 environment variable `RAYON_NUM_THREADS` to limit the threads that `price_many`
 and `scenarios` use.
+
+## Work with dates
+
+Calendars, schedules and day counts are chosen by name. `help(oi.Calendar)`
+lists the calendars:
+
+```python
+both = oi.Calendar("US+UK")  # open only when both are
+print(both.holidays(date(2026, 1, 1), date(2026, 12, 31)))
+print(both.advance(date(2026, 7, 2), "1D"))
+
+coupons = oi.Schedule(
+    date(2026, 1, 15), date(2029, 7, 15), "6M",
+    calendar="TARGET", convention="modified_following",
+)
+print(coupons.dates)
+print(oi.year_fraction(date(2026, 1, 15), date(2026, 7, 15), "30/360"))
+```

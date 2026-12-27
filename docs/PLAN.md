@@ -151,7 +151,9 @@ Every milestone ships its Python surface, guide pages, fixtures and notices. "Su
 
 **1.0 covers** the M1 to M6 instruments and engines, not parity with QuantLib. **Out of scope:** Go bindings, GPU code, market data downloads, trade booking, energy and insurance products, and market models.
 
-## 9. Milestone 1, one pull request each
+## 9. Task lists
+
+### Milestone 1 (done, released as 0.1.1)
 
 1. Workspace, lints, license files, header check, CI skeleton.
 2. Fixture generator pinned to QuantLib 1.44.1, with the first OIS fixtures.
@@ -172,6 +174,66 @@ Every milestone ships its Python surface, guide pages, fixtures and notices. "Su
 17. Wheel builds, clean-install tests, release dry run. Publishing waits for your go-ahead.
 
 Left out of M1: arithmetic averaging, lookback, lockout and observation shift. They return "unsupported" errors until M2.
+
+### Milestone 2 task list (0.2)
+
+Goal: price swaps, bonds, deposits, forward rate agreements (FRAs) and futures in six currencies (EUR, USD, GBP, JPY, CHF, CAD), on several curves at once, with exact sensitivities to every quote.
+
+**How we work**
+
+- All work happens on `milestone-2`. Each group below is one pull request to `main`, merged with a merge commit; the branch then continues.
+- Every task includes its Python API, stubs, docs, copyright notices and QuantLib 1.44.1 fixtures. Fixtures come before code.
+
+**Pull request 1: dates and housekeeping**
+
+1. Add `ci-ok`, update the GitHub actions behind the Node.js 20 warnings, and bring `docs/PLAN.md` up to date.
+2. Calendars: US (settlement, government bond, SOFR, NYSE), Canada (settlement, Toronto exchange), UK, Germany (settlement, Frankfurt, Xetra, Eurex, Euwax), France (settlement, exchange), Japan, Switzerland, and joint calendars.
+3. Day counts: 30/360 (US, European), Actual/Actual (ISDA, ISMA). Schedules: any frequency, forward and backward, stubs, end of month.
+
+**Pull request 2: indexes**
+
+4. Currencies. Overnight indexes SOFR, SONIA, TONA, SARON and CORRA. Term index EURIBOR, with the usual tenors.
+5. Overnight options left out of milestone 1: simple averaging, lookback, lockout and observation shift.
+
+**Pull request 3: curves**
+
+6. Interpolations: linear on zero rates, flat forward, and monotone cubic. Cubic curves are solved as a whole, because each quote affects its neighbours.
+7. Curve inputs: term deposits, FRAs, and futures with a convexity adjustment you supply.
+8. Term-rate swaps, as instruments and as curve inputs.
+9. Multi-curve: forecast on one curve and discount on another. Sensitivities cover the quotes of both, including the effect of discount quotes on the forecast curve.
+
+**Pull request 4: instruments**
+
+10. Deposits, FRAs and futures as priced instruments.
+11. Zero-coupon and fixed-rate bonds: clean and dirty price, accrued interest, yield, duration, convexity, ex-coupon dates.
+12. Floating-rate bonds, and spread over a curve (Z-spread).
+
+**Pull request 5: scale and release**
+
+13. `price_many` accepts mixed instruments; `scenarios` can move several curves together.
+14. Tutorials for multi-curve pricing and bonds; a longer QuantLib lookup page.
+15. Benchmarks, then release 0.2.0 after your approval.
+
+**Done when**
+
+- Calendars match QuantLib on every day from 2000 to 2050.
+- Ported QuantLib swap, bond and piecewise-curve tests pass at QuantLib's own tolerances. Cases for features outside this milestone are listed as skipped, with the reason.
+- Every curve input reprices within 1e-8. Sensitivities, including across curves, match central differences within 1e-6 of the largest entry.
+- The milestone 1 benchmarks are no more than 10% slower, and the thread test still reaches 2.5 times on 4 real cores.
+
+**Left for later**
+
+Convex-monotone curves, global bootstrap, cross-currency and basis swaps, callable, amortizing and inflation bonds, and other calendars.
+
+**Risks**
+
+- Market conventions are easy to get subtly wrong. Fixtures first is the control.
+- Multi-curve sensitivities are the hardest part. If the design in task 9 fails its check, I stop and bring you options.
+
+**Decisions**
+
+1. **Currencies?** Decided: EUR, USD, GBP, JPY, CHF and CAD are all required in 0.2.
+2. **May 0.2 change the 0.1 API where needed?** Decided: yes, with a short migration note. `OvernightSwap` and `with_ois_curve` should keep working as they are.
 
 ## 10. CI and releases
 
@@ -210,8 +272,6 @@ Left out of M1: arithmetic averaging, lookback, lockout and observation shift. T
 **Not verified**
 
 - Whether QuantLib-Python releases the GIL, and any like-for-like speed comparison with it.
-- The nightly and release workflows, which have not run yet.
-- Behaviour on macOS, Windows and ARM.
 - `cargo-semver-checks`, planned for M6.
 - Licensing choices are cautious engineering policy, not legal advice.
 

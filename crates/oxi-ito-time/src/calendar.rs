@@ -1,13 +1,21 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Ported from QuantLib v1.44.1: ql/time/calendar.cpp, ql/time/calendars/target.cpp
+// Ported from QuantLib v1.44.1: ql/time/calendar.cpp,
+// ql/time/calendars/jointcalendar.cpp
 // Copyright (C) 2000, 2001, 2002, 2003 RiskMap srl
 // Copyright (C) 2003, 2004, 2005, 2006, 2007 StatPro Italia srl
 // Copyright (C) 2004 Jeff Yu
 // Copyright (C) 2014 Paolo Mazzocchi
 // Copyright (C) 2020 Leonardo Arcari
 // Copyright (C) 2020 Kline s.r.l.
-// Easter is computed with the anonymous Gregorian algorithm, not a table.
+// Copyright (C) 2020 Piotr Siejda
+// The holiday rules are in holidays.rs.
 
+use std::fmt;
+use std::str::FromStr;
+use std::sync::OnceLock;
+
+use crate::date;
+use crate::holidays::{self, Day};
 use crate::{Date, DateError, Tenor, TimeUnit};
 
 /// How a date that is not a business day is moved.
@@ -26,36 +34,238 @@ pub enum Convention {
     ModifiedPreceding,
 }
 
+/// Names of the conventions, as read from text.
+const CONVENTIONS: [(&str, Convention); 5] = [
+    ("unadjusted", Convention::Unadjusted),
+    ("following", Convention::Following),
+    ("modified_following", Convention::ModifiedFollowing),
+    ("preceding", Convention::Preceding),
+    ("modified_preceding", Convention::ModifiedPreceding),
+];
+
+impl FromStr for Convention {
+    type Err = DateError;
+
+    /// Reads a name such as `modified_following`.
+    fn from_str(text: &str) -> Result<Self, DateError> {
+        let found = CONVENTIONS
+            .iter()
+            .find(|(name, _)| text.eq_ignore_ascii_case(name));
+        found.map(|c| c.1).ok_or_else(|| {
+            DateError::Parse(
+                text.to_owned(),
+                "a convention: unadjusted, following, modified_following, preceding or \
+                 modified_preceding",
+            )
+        })
+    }
+}
+
 /// A business-day calendar.
+///
+/// Reads from and prints as a short name, such as `TARGET`. Joint calendars
+/// join names with a plus sign:
+///
+/// ```
+/// use oxi_ito_time::{Calendar, Date};
+///
+/// let both: Calendar = "US+UK".parse()?;
+/// assert_eq!(both, Calendar::joint(&[Calendar::UsSettlement, Calendar::Uk]));
+/// assert!(!both.is_business_day(Date::new(2024, 7, 4)?)); // Independence Day
+/// # Ok::<(), oxi_ito_time::DateError>(())
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Calendar {
-    /// Every day is a business day.
+    /// `NONE`: every day is a business day, weekends included.
     None,
-    /// The euro settlement calendar (TARGET, now T2).
+    /// `TARGET`: euro settlement (now T2).
     Target,
+    /// `US`: general settlement in the United States.
+    UsSettlement,
+    /// `US-GOVT`: US government bonds.
+    UsGovernmentBond,
+    /// `US-SOFR`: days on which SOFR is published.
+    UsSofr,
+    /// `NYSE`: New York Stock Exchange.
+    Nyse,
+    /// `CA`: general settlement in Canada.
+    CanadaSettlement,
+    /// `TSX`: Toronto Stock Exchange.
+    Toronto,
+    /// `UK`: settlement, stock exchange and metals exchange, which agree.
+    Uk,
+    /// `DE`: general settlement in Germany.
+    GermanySettlement,
+    /// `FRANKFURT`: Frankfurt Stock Exchange.
+    Frankfurt,
+    /// `XETRA`: Xetra.
+    Xetra,
+    /// `EUREX`: Eurex.
+    Eurex,
+    /// `EUWAX`: Euwax, Stuttgart.
+    Euwax,
+    /// `FR`: general settlement in France.
+    FranceSettlement,
+    /// `PARIS`: Paris stock exchange.
+    Paris,
+    /// `JP`: Japan.
+    Japan,
+    /// `CH`: Switzerland.
+    Switzerland,
+    /// Open only when every member is open. Built by [`Calendar::joint`].
+    Joint(CalendarSet),
 }
 
-/// Month and day of Easter Sunday.
-fn easter_sunday(year: i32) -> (u32, u32) {
-    let a = year % 19;
-    let (b, c) = (year / 100, year % 100);
-    let (d, e) = (b / 4, b % 4);
-    let g = (b - (b + 8) / 25 + 1) / 3;
-    let h = (19 * a + b - d - g + 15) % 30;
-    let l = (32 + 2 * e + 2 * (c / 4) - h - c % 4) % 7;
-    let m = (a + 11 * h + 22 * l) / 451;
-    let n = h + l - 7 * m + 114;
-    ((n / 31) as u32, (n % 31 + 1) as u32)
+/// The members of a [`Calendar::Joint`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CalendarSet(u32); // bit i is SINGLE[i]
+
+/// Whether a weekday is a holiday.
+type Rule = fn(Day) -> bool;
+
+/// Every calendar with its own holidays, in the order of [`Calendar::index`].
+const SINGLE: [(&str, Calendar, Rule); 17] = [
+    ("TARGET", Calendar::Target, holidays::target),
+    ("US", Calendar::UsSettlement, holidays::us_settlement),
+    (
+        "US-GOVT",
+        Calendar::UsGovernmentBond,
+        holidays::us_government_bond,
+    ),
+    ("US-SOFR", Calendar::UsSofr, holidays::us_sofr),
+    ("NYSE", Calendar::Nyse, holidays::nyse),
+    ("CA", Calendar::CanadaSettlement, holidays::canada),
+    ("TSX", Calendar::Toronto, holidays::toronto),
+    ("UK", Calendar::Uk, holidays::uk),
+    ("DE", Calendar::GermanySettlement, holidays::germany),
+    ("FRANKFURT", Calendar::Frankfurt, holidays::frankfurt),
+    ("XETRA", Calendar::Xetra, holidays::frankfurt),
+    ("EUREX", Calendar::Eurex, holidays::eurex),
+    ("EUWAX", Calendar::Euwax, holidays::euwax),
+    ("FR", Calendar::FranceSettlement, holidays::france),
+    ("PARIS", Calendar::Paris, holidays::paris),
+    ("JP", Calendar::Japan, holidays::japan),
+    ("CH", Calendar::Switzerland, holidays::switzerland),
+];
+
+/// Business days of each calendar, one bit per supported date. Built on first
+/// use, which takes about 2 ms; a check is then one lookup.
+static OPEN: [OnceLock<Vec<u64>>; SINGLE.len()] = [const { OnceLock::new() }; SINGLE.len()];
+
+fn is_open(index: usize, date: Date) -> bool {
+    let days = OPEN[index].get_or_init(|| {
+        let mut bits = vec![0; date::DAYS.div_ceil(64)];
+        for date in days(date::FIRST, date::LAST) {
+            let i = date.days_from_first();
+            let open = date.weekday() < 5 && !SINGLE[index].2(Day::new(date));
+            bits[i / 64] |= u64::from(open) << (i % 64);
+        }
+        bits
+    });
+    let i = date.days_from_first();
+    days[i / 64] >> (i % 64) & 1 == 1
+}
+
+impl CalendarSet {
+    fn members(self) -> impl Iterator<Item = usize> {
+        (0..SINGLE.len()).filter(move |i| self.0 & (1 << i) != 0)
+    }
+}
+
+impl fmt::Display for Calendar {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut separator = "";
+        for i in self.set().members() {
+            write!(f, "{separator}{}", SINGLE[i].0)?;
+            separator = "+";
+        }
+        if separator.is_empty() {
+            f.write_str("NONE")?;
+        }
+        Ok(())
+    }
+}
+
+impl FromStr for Calendar {
+    type Err = DateError;
+
+    /// Reads a name, or several joined by `+`, in either case.
+    fn from_str(text: &str) -> Result<Self, DateError> {
+        let one = |name: &str| {
+            if name.eq_ignore_ascii_case("NONE") {
+                return Ok(Self::None);
+            }
+            let found = SINGLE.iter().find(|e| name.eq_ignore_ascii_case(e.0));
+            found.map(|e| e.1).ok_or_else(|| {
+                DateError::Parse(text.to_owned(), "a calendar such as TARGET or US+UK")
+            })
+        };
+        let members = text.split('+').map(one).collect::<Result<Vec<_>, _>>()?;
+        Ok(Self::joint(&members))
+    }
 }
 
 impl Calendar {
+    /// A calendar that is open only when all of the given ones are.
+    ///
+    /// Order and repetition do not matter, and one member gives that member.
+    pub fn joint(members: &[Calendar]) -> Self {
+        let set = CalendarSet(members.iter().fold(0, |bits, c| bits | c.set().0));
+        match set.0.count_ones() {
+            0 => Self::None,
+            1 => set.members().next().map_or(Self::None, |i| SINGLE[i].1),
+            _ => Self::Joint(set),
+        }
+    }
+
+    fn set(self) -> CalendarSet {
+        match self {
+            Self::Joint(set) => set,
+            _ => CalendarSet(self.index().map_or(0, |i| 1 << i)),
+        }
+    }
+
+    /// Position in [`SINGLE`].
+    fn index(self) -> Option<usize> {
+        Some(match self {
+            Self::None | Self::Joint(_) => return None,
+            Self::Target => 0,
+            Self::UsSettlement => 1,
+            Self::UsGovernmentBond => 2,
+            Self::UsSofr => 3,
+            Self::Nyse => 4,
+            Self::CanadaSettlement => 5,
+            Self::Toronto => 6,
+            Self::Uk => 7,
+            Self::GermanySettlement => 8,
+            Self::Frankfurt => 9,
+            Self::Xetra => 10,
+            Self::Eurex => 11,
+            Self::Euwax => 12,
+            Self::FranceSettlement => 13,
+            Self::Paris => 14,
+            Self::Japan => 15,
+            Self::Switzerland => 16,
+        })
+    }
+
     /// Whether markets on this calendar are open.
     pub fn is_business_day(self, date: Date) -> bool {
         match self {
-            Self::None => true,
-            Self::Target => date.weekday() < 5 && !is_target_holiday(date),
+            Self::Joint(set) => set.members().all(|i| is_open(i, date)),
+            _ => self.index().is_none_or(|i| is_open(i, date)),
         }
+    }
+
+    /// Business days from `start` to `end`, both included.
+    pub fn business_days(self, start: Date, end: Date) -> impl Iterator<Item = Date> {
+        days(start, end).filter(move |&d| self.is_business_day(d))
+    }
+
+    /// Weekdays from `start` to `end`, both included, that are not business days.
+    pub fn holidays(self, start: Date, end: Date) -> impl Iterator<Item = Date> {
+        days(start, end).filter(move |&d| d.weekday() < 5 && !self.is_business_day(d))
     }
 
     /// Moves a date to a business day.
@@ -141,21 +351,6 @@ impl Calendar {
     }
 }
 
-fn is_target_holiday(date: Date) -> bool {
-    let (y, m, d) = date.ymd();
-    match (m, d) {
-        (1, 1) | (12, 25) => return true,
-        (5, 1) | (12, 26) if y >= 2000 => return true,
-        (12, 31) if matches!(y, 1998 | 1999 | 2001) => return true,
-        _ => {}
-    }
-    if y < 2000 || !(3..=4).contains(&m) {
-        return false;
-    }
-    let (em, ed) = easter_sunday(y);
-    let Ok(easter) = Date::new(y, em, ed) else {
-        return false;
-    };
-    // Good Friday and Easter Monday
-    matches!(date.unix_days() - easter.unix_days(), -2 | 1)
+fn days(start: Date, end: Date) -> impl Iterator<Item = Date> {
+    (start.unix_days()..=end.unix_days()).filter_map(|n| Date::from_unix_days(n.into()).ok())
 }

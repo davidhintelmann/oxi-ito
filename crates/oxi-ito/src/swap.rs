@@ -59,14 +59,10 @@ impl OvernightSwap {
         if end_of_month && matches!(tenor.unit(), TimeUnit::Months | TimeUnit::Years) {
             end = calendar.end_of_month(end)?;
         }
-        let schedule = Schedule::backward(
-            start,
-            end,
-            Tenor::new(1, TimeUnit::Years),
-            calendar,
-            Convention::ModifiedFollowing,
-            end_of_month,
-        )?;
+        let schedule = Schedule::builder(start, end, Tenor::new(1, TimeUnit::Years))
+            .with_calendar(calendar, Convention::ModifiedFollowing)
+            .with_end_of_month(end_of_month)
+            .build()?;
         Ok(Self {
             index,
             schedule,

@@ -9,9 +9,60 @@ from collections.abc import Sequence
 from datetime import date
 from typing import Final, SupportsFloat, SupportsIndex, final
 
-__all__ = ["__version__", "Market", "OvernightSwap", "SwapValue", "price_many", "scenarios"]
+__all__ = ["__version__", "Calendar", "Market", "OvernightSwap", "Schedule", "SwapValue", "price_many", "scenarios", "year_fraction"]
 
 __version__: Final[str]
+
+@final
+class Calendar:
+    """
+    A business-day calendar.
+
+    Names: "TARGET", "US" (settlement), "US-GOVT", "US-SOFR", "NYSE", "CA"
+    (settlement), "TSX", "UK", "DE" (settlement), "FRANKFURT", "XETRA", "EUREX",
+    "EUWAX", "FR" (settlement), "PARIS", "JP", "CH", and "NONE", where every day
+    is a business day. Join names with a plus sign, as in "US+UK", for a calendar
+    that is open only when all of them are.
+
+    Conventions for moving a date to a business day are "unadjusted",
+    "following", "modified_following", "preceding" and "modified_preceding".
+    """
+    def __eq__(self, value: object, /) -> bool: ...
+    def __hash__(self, /) -> int: ...
+    def __ne__(self, value: object, /) -> bool: ...
+    def __new__(cls, /, name: str) -> Calendar:
+        """
+        Look up a calendar by name.
+        """
+    def __repr__(self, /) -> str: ...
+    def adjust(self, /, date: date, convention: str = "following") -> date:
+        """
+        Move a date to a business day, if it is not one already.
+        """
+    def advance(self, /, date: date, tenor: str, *, convention: str = "following", end_of_month: bool = False) -> date:
+        """
+        Move a date by a tenor such as "3M" or "-2D", then adjust it.
+
+        Days count business days. With `end_of_month`, steps of months and years
+        from the end of a month stay at the end of the month.
+        """
+    def business_days(self, /, start: date, end: date) -> list[date]:
+        """
+        Business days from `start` to `end`, both included.
+        """
+    def holidays(self, /, start: date, end: date) -> list[date]:
+        """
+        Weekdays from `start` to `end`, both included, on which markets close.
+        """
+    def is_business_day(self, /, date: date) -> bool:
+        """
+        Whether markets are open on a date.
+        """
+    @property
+    def name(self, /) -> str:
+        """
+        The calendar's name.
+        """
 
 @final
 class Market:
@@ -61,7 +112,7 @@ class Market:
         Add a curve with one continuously compounded rate.
 
         The curve starts on `reference`, or on the evaluation date if omitted.
-        `day_count` is "ACT/360" or "ACT/365F".
+        `day_count` is a name accepted by `year_fraction`, except "ACT/ACT ISMA".
         """
     def with_ois_curve(self, /, index: str, quotes: dict[str, float], *, payment_lag: SupportsIndex = 0) -> Market:
         """
@@ -127,6 +178,36 @@ class OvernightSwap:
         """
 
 @final
+class Schedule:
+    """
+    The accrual dates of a leg, one every `step` from `start` to `end`.
+
+    Dates are counted back from `end`, or forward from `start` if `forward` is
+    true. `first_date` ends the first period and `next_to_last_date` starts the
+    last one, for periods of unusual length. `calendar` and `convention` take
+    the names listed under `Calendar`; `end_convention` applies to the last date
+    and defaults to `convention`. With `end_of_month`, dates stay at month end if
+    the date they are counted from is one.
+    """
+    def __eq__(self, value: object, /) -> bool: ...
+    def __ne__(self, value: object, /) -> bool: ...
+    def __new__(cls, /, start: date, end: date, step: str, *, calendar: str = "NONE", convention: str = "unadjusted", end_convention: str | None = None, forward: bool = False, end_of_month: bool = False, first_date: date | None = None, next_to_last_date: date | None = None) -> Schedule:
+        """
+        Generate a schedule.
+        """
+    def __repr__(self, /) -> str: ...
+    @property
+    def dates(self, /) -> list[date]:
+        """
+        Accrual dates, first to last.
+        """
+    @property
+    def regular(self, /) -> list[bool]:
+        """
+        Whether each period has the full length of the step.
+        """
+
+@final
 class SwapValue:
     """
     The value of a swap and its legs.
@@ -184,4 +265,13 @@ def scenarios(swap: OvernightSwap, market: Market, curve: str, quotes: npt.Array
 
     Each row of `quotes` is one scenario, with columns in the order of
     `market.quotes(curve)`. Returns one NPV per row.
+    """
+
+def year_fraction(start: date, end: date, day_count: str, *, period: tuple[date, date] | None = None) -> float:
+    """
+    Years between two dates; negative if `end` comes first.
+
+    `day_count` is "ACT/360", "ACT/365F", "ACT/ACT ISDA", "ACT/ACT ISMA",
+    "30/360", "30/360 US" or "30E/360". Only "ACT/ACT ISMA" uses `period`, the
+    start and end of the coupon period that the dates belong to.
     """

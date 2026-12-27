@@ -71,7 +71,8 @@ pub use market::Market;
 pub use swap::{OvernightSwap, Side};
 
 pub use oxi_ito_time::{
-    Calendar, Convention, Date, DateError, DayCount, Schedule, Tenor, TimeUnit,
+    Calendar, CalendarSet, Convention, Date, DateError, DayCount, Schedule, ScheduleBuilder, Tenor,
+    TimeUnit,
 };
 
 // Every public type can be shared between threads.

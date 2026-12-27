@@ -15,9 +15,20 @@ from ._exceptions import (
     OxiItoError,
     UnsupportedError,
 )
-from ._native import Market, OvernightSwap, SwapValue, __version__, price_many, scenarios
+from ._native import (
+    Calendar,
+    Market,
+    OvernightSwap,
+    Schedule,
+    SwapValue,
+    __version__,
+    price_many,
+    scenarios,
+    year_fraction,
+)
 
 __all__ = [
+    "Calendar",
     "ConvergenceError",
     "InvalidInputError",
     "Market",
@@ -25,9 +36,11 @@ __all__ = [
     "OutOfRangeError",
     "OvernightSwap",
     "OxiItoError",
+    "Schedule",
     "SwapValue",
     "UnsupportedError",
     "__version__",
     "price_many",
     "scenarios",
+    "year_fraction",
 ]

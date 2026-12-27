@@ -4,10 +4,13 @@
 //! Python bindings. Every class is frozen, and anything that may solve a curve
 //! or price an instrument releases the GIL.
 
+use std::str::FromStr;
+
 use numpy::datetime::{Datetime, units::Days};
 use numpy::{IntoPyArray, PyArray1, PyArrayLike2, PyArrayMethods};
 use oxi_ito::{
-    CurveInput, Date, DayCount, DiscountCurve, Error, OisCurve, OvernightIndex, Side, Tenor,
+    Convention, CurveInput, Date, DateError, DayCount, DiscountCurve, Error, OisCurve,
+    OvernightIndex, Side, Tenor,
 };
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
@@ -63,25 +66,208 @@ fn read_index(name: &str) -> PyResult<OvernightIndex> {
     name.parse().map_err(raise)
 }
 
-fn read_day_count(name: &str) -> PyResult<DayCount> {
-    match name.to_ascii_uppercase().as_str() {
-        "ACT/360" => Ok(DayCount::Actual360),
-        "ACT/365F" => Ok(DayCount::Actual365Fixed),
-        _ => Err(invalid(format!(
-            "unknown day count {name:?}; use \"ACT/360\" or \"ACT/365F\""
-        ))),
-    }
+/// Reads a tenor, calendar, convention or day count.
+fn read<T: FromStr<Err = DateError>>(text: &str) -> PyResult<T> {
+    text.parse().map_err(|e| raise(Error::from(e)))
+}
+
+fn write_dates<'py>(
+    py: Python<'py>,
+    dates: impl IntoIterator<Item = Date>,
+) -> PyResult<Vec<Bound<'py, PyDate>>> {
+    dates.into_iter().map(|d| write_date(py, d)).collect()
 }
 
 /// Python bindings for oxi-ito.
 #[pymodule]
 mod _native {
     #[pymodule_export]
-    use super::{Market, OvernightSwap, SwapValue, price_many, scenarios};
+    use super::{
+        Calendar, Market, OvernightSwap, Schedule, SwapValue, price_many, scenarios, year_fraction,
+    };
 
     #[pymodule_export]
     #[allow(non_upper_case_globals)]
     const __version__: &str = env!("CARGO_PKG_VERSION");
+}
+
+/// A business-day calendar.
+///
+/// Names: "TARGET", "US" (settlement), "US-GOVT", "US-SOFR", "NYSE", "CA"
+/// (settlement), "TSX", "UK", "DE" (settlement), "FRANKFURT", "XETRA", "EUREX",
+/// "EUWAX", "FR" (settlement), "PARIS", "JP", "CH", and "NONE", where every day
+/// is a business day. Join names with a plus sign, as in "US+UK", for a calendar
+/// that is open only when all of them are.
+///
+/// Conventions for moving a date to a business day are "unadjusted",
+/// "following", "modified_following", "preceding" and "modified_preceding".
+#[pyclass(frozen, eq, hash, module = "oxi_ito")]
+#[derive(PartialEq, Eq, Hash)]
+struct Calendar(oxi_ito::Calendar);
+
+#[pymethods]
+impl Calendar {
+    /// Look up a calendar by name.
+    #[new]
+    fn new(name: &str) -> PyResult<Self> {
+        Ok(Self(read(name)?))
+    }
+
+    /// The calendar's name.
+    #[getter]
+    fn name(&self) -> String {
+        self.0.to_string()
+    }
+
+    /// Whether markets are open on a date.
+    fn is_business_day(&self, date: &Bound<'_, PyDate>) -> PyResult<bool> {
+        Ok(self.0.is_business_day(read_date(date)?))
+    }
+
+    /// Move a date to a business day, if it is not one already.
+    #[pyo3(signature = (date, convention="following"))]
+    fn adjust<'py>(
+        &self,
+        date: &Bound<'py, PyDate>,
+        convention: &str,
+    ) -> PyResult<Bound<'py, PyDate>> {
+        let moved = self.0.adjust(read_date(date)?, read(convention)?);
+        write_date(date.py(), moved.map_err(|e| raise(e.into()))?)
+    }
+
+    /// Move a date by a tenor such as "3M" or "-2D", then adjust it.
+    ///
+    /// Days count business days. With `end_of_month`, steps of months and years
+    /// from the end of a month stay at the end of the month.
+    #[pyo3(signature = (date, tenor, *, convention="following", end_of_month=false))]
+    fn advance<'py>(
+        &self,
+        date: &Bound<'py, PyDate>,
+        tenor: &str,
+        convention: &str,
+        end_of_month: bool,
+    ) -> PyResult<Bound<'py, PyDate>> {
+        let start = read_date(date)?;
+        let moved = self
+            .0
+            .advance(start, read(tenor)?, read(convention)?, end_of_month);
+        write_date(date.py(), moved.map_err(|e| raise(e.into()))?)
+    }
+
+    /// Business days from `start` to `end`, both included.
+    fn business_days<'py>(
+        &self,
+        start: &Bound<'py, PyDate>,
+        end: &Bound<'py, PyDate>,
+    ) -> PyResult<Vec<Bound<'py, PyDate>>> {
+        let days = self.0.business_days(read_date(start)?, read_date(end)?);
+        write_dates(start.py(), days)
+    }
+
+    /// Weekdays from `start` to `end`, both included, on which markets close.
+    fn holidays<'py>(
+        &self,
+        start: &Bound<'py, PyDate>,
+        end: &Bound<'py, PyDate>,
+    ) -> PyResult<Vec<Bound<'py, PyDate>>> {
+        let days = self.0.holidays(read_date(start)?, read_date(end)?);
+        write_dates(start.py(), days)
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Calendar(\"{}\")", self.0)
+    }
+}
+
+/// The accrual dates of a leg, one every `step` from `start` to `end`.
+///
+/// Dates are counted back from `end`, or forward from `start` if `forward` is
+/// true. `first_date` ends the first period and `next_to_last_date` starts the
+/// last one, for periods of unusual length. `calendar` and `convention` take
+/// the names listed under `Calendar`; `end_convention` applies to the last date
+/// and defaults to `convention`. With `end_of_month`, dates stay at month end if
+/// the date they are counted from is one.
+#[pyclass(frozen, eq, module = "oxi_ito")]
+#[derive(PartialEq, Eq)]
+struct Schedule(oxi_ito::Schedule);
+
+#[pymethods]
+impl Schedule {
+    /// Generate a schedule.
+    #[new]
+    #[pyo3(signature = (start, end, step, *, calendar="NONE", convention="unadjusted",
+        end_convention=None, forward=false, end_of_month=false, first_date=None,
+        next_to_last_date=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        start: &Bound<'_, PyDate>,
+        end: &Bound<'_, PyDate>,
+        step: &str,
+        calendar: &str,
+        convention: &str,
+        end_convention: Option<&str>,
+        forward: bool,
+        end_of_month: bool,
+        first_date: Option<&Bound<'_, PyDate>>,
+        next_to_last_date: Option<&Bound<'_, PyDate>>,
+    ) -> PyResult<Self> {
+        let convention: Convention = read(convention)?;
+        let mut builder =
+            oxi_ito::Schedule::builder(read_date(start)?, read_date(end)?, read(step)?)
+                .with_calendar(read(calendar)?, convention)
+                .with_end_convention(end_convention.map_or(Ok(convention), read)?)
+                .with_end_of_month(end_of_month);
+        if forward {
+            builder = builder.forward();
+        }
+        if let Some(date) = first_date {
+            builder = builder.with_first_date(read_date(date)?);
+        }
+        if let Some(date) = next_to_last_date {
+            builder = builder.with_next_to_last_date(read_date(date)?);
+        }
+        builder.build().map(Self).map_err(|e| raise(e.into()))
+    }
+
+    /// Accrual dates, first to last.
+    #[getter]
+    fn dates<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDate>>> {
+        write_dates(py, self.0.dates().iter().copied())
+    }
+
+    /// Whether each period has the full length of the step.
+    #[getter]
+    fn regular(&self) -> Vec<bool> {
+        self.0.regular().to_vec()
+    }
+
+    fn __repr__(&self) -> String {
+        let dates: Vec<String> = self.0.dates().iter().map(Date::to_string).collect();
+        format!("Schedule([{}])", dates.join(", "))
+    }
+}
+
+/// Years between two dates; negative if `end` comes first.
+///
+/// `day_count` is "ACT/360", "ACT/365F", "ACT/ACT ISDA", "ACT/ACT ISMA",
+/// "30/360", "30/360 US" or "30E/360". Only "ACT/ACT ISMA" uses `period`, the
+/// start and end of the coupon period that the dates belong to.
+#[pyfunction]
+#[pyo3(signature = (start, end, day_count, *, period=None))]
+fn year_fraction(
+    start: &Bound<'_, PyDate>,
+    end: &Bound<'_, PyDate>,
+    day_count: &str,
+    period: Option<(Bound<'_, PyDate>, Bound<'_, PyDate>)>,
+) -> PyResult<f64> {
+    let (start, end): (Date, Date) = (read_date(start)?, read_date(end)?);
+    let day_count: DayCount = read(day_count)?;
+    match period {
+        None => Ok(day_count.year_fraction(start, end)),
+        Some((from, to)) => day_count
+            .year_fraction_in(start, end, (read_date(&from)?, read_date(&to)?))
+            .map_err(|e| raise(e.into())),
+    }
 }
 
 /// An immutable snapshot of the evaluation date, curves and fixings.
@@ -115,7 +301,7 @@ impl Market {
     /// Add a curve with one continuously compounded rate.
     ///
     /// The curve starts on `reference`, or on the evaluation date if omitted.
-    /// `day_count` is "ACT/360" or "ACT/365F".
+    /// `day_count` is a name accepted by `year_fraction`, except "ACT/ACT ISMA".
     #[pyo3(signature = (name, rate, *, reference=None, day_count="ACT/365F"))]
     fn with_flat_curve(
         &self,
@@ -125,7 +311,7 @@ impl Market {
         day_count: &str,
     ) -> PyResult<Self> {
         let start = reference.map_or(Ok(self.0.as_of()), read_date)?;
-        let curve = DiscountCurve::flat(start, rate, read_day_count(day_count)?);
+        let curve = DiscountCurve::flat(start, rate, read(day_count)?);
         Ok(Self(self.0.with_curve(name, curve.map_err(raise)?)))
     }
 
@@ -266,7 +452,7 @@ impl OvernightSwap {
         discount_curve: Option<String>,
     ) -> PyResult<Self> {
         let index = read_index(index)?;
-        let tenor: Tenor = tenor.parse().map_err(|e| raise(Error::from(e)))?;
+        let tenor: Tenor = read(tenor)?;
         let swap = match (trade_date, start) {
             (Some(date), None) => oxi_ito::OvernightSwap::new(index, read_date(date)?, tenor),
             (None, Some(date)) => oxi_ito::OvernightSwap::starting(index, read_date(date)?, tenor),
@@ -304,8 +490,7 @@ impl OvernightSwap {
     /// Accrual dates, first to last.
     #[getter]
     fn dates<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDate>>> {
-        let dates = self.0.schedule().dates();
-        dates.iter().map(|&d| write_date(py, d)).collect()
+        write_dates(py, self.0.schedule().dates().iter().copied())
     }
 
     /// Value the swap in a market.
