@@ -6,16 +6,16 @@ members = ["crates/*"]
 default-members = ["crates/oxi-ito-math", "crates/oxi-ito-time", "crates/oxi-ito"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.2.0-dev"
 edition = "2024"
 rust-version = "1.88"
 license = "BSD-3-Clause"
 repository = "https://github.com/davidhintelmann/oxi-ito"
 
 [workspace.dependencies]
-oxi-ito = { path = "crates/oxi-ito", version = "0.1.1" }
-oxi-ito-math = { path = "crates/oxi-ito-math", version = "0.1.1" }
-oxi-ito-time = { path = "crates/oxi-ito-time", version = "0.1.1" }
+oxi-ito = { path = "crates/oxi-ito", version = "0.2.0-dev" }
+oxi-ito-math = { path = "crates/oxi-ito-math", version = "0.2.0-dev" }
+oxi-ito-time = { path = "crates/oxi-ito-time", version = "0.2.0-dev" }
 criterion = "0.8"
 proptest = "1.12"
 rayon = "1.12"
