@@ -14,7 +14,7 @@
 //!   sensitivities need no bumping.
 //! - **Results are checked against QuantLib 1.44.1**, within stated tolerances.
 //!
-//! Version 0.1 covers one instrument, the €STR overnight indexed swap.
+//! It prices overnight indexed swaps in EUR, USD, GBP, JPY, CHF and CAD.
 //!
 //! # Usage
 //!
@@ -51,8 +51,10 @@ pub mod guide {
     pub mod best_practices {}
 }
 
+mod accrual;
 mod batch;
 mod bootstrap;
+mod currency;
 mod curve;
 mod engine;
 mod error;
@@ -61,12 +63,14 @@ mod market;
 mod plan;
 mod swap;
 
+pub use accrual::{Averaging, OvernightAccrual};
 pub use batch::{price_many, scenarios};
 pub use bootstrap::{CurveInput, OisCurve};
+pub use currency::Currency;
 pub use curve::{CustomCurve, DiscountCurve};
 pub use engine::{DiscountingEngine, PricingEngine, SwapValue};
 pub use error::{Error, Result};
-pub use index::OvernightIndex;
+pub use index::{OvernightIndex, RateIndex, TermIndex};
 pub use market::Market;
 pub use swap::{OvernightSwap, Side};
 

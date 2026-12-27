@@ -69,6 +69,38 @@ for label, slope in slopes.items():
     print(f"{label:>4} {slope * 1e-4:12.2f} per basis point")
 ```
 
+## Other currencies and conventions
+
+Overnight indexes are `"ESTR"`, `"SOFR"`, `"SONIA"`, `"TONA"`, `"SARON"` and
+`"CORRA"`. By default swaps pay yearly, with no payment lag, so give the terms of
+the swaps you quote and trade:
+
+```python
+terms = {"payment_lag": 2, "step": "1Y"}
+dollars = oi.Market(date(2026, 3, 16)).with_ois_curve(
+    "SOFR", {"6M": 0.0365, "1Y": 0.0359, "2Y": 0.0351, "5Y": 0.0358}, **terms
+)
+standard = oi.OvernightSwap.from_tenor(
+    "2Y", index="SOFR", trade_date=dollars.as_of, **terms
+)
+loan_style = oi.OvernightSwap.from_tenor(
+    "2Y", index="SOFR", start=date(2026, 4, 1), **terms,
+    averaging="simple", lookback=5,
+)
+print(standard.price(dollars).fair_rate, loan_style.price(dollars).fair_rate)
+```
+
+A lookback on a swap that starts within days needs rates already published, which
+`market.with_fixings` adds.
+
+`oi.Index` gives the dates and conventions of a rate, including EURIBOR, and
+`market.rate` its fixing or forecast:
+
+```python
+print(oi.Index("EURIBOR-3M").value_date(date(2026, 3, 16)))
+print(dollars.rate("SOFR", date(2026, 6, 15)))
+```
+
 ## Price a book
 
 `price_many` uses every core and returns a NumPy array:

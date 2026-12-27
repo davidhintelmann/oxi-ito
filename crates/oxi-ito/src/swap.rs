@@ -12,7 +12,7 @@ use oxi_ito_time::{Convention, Date, Schedule, Tenor, TimeUnit};
 
 use crate::engine::{DiscountingEngine, PricingEngine, SwapValue};
 use crate::error::finite;
-use crate::{Error, Market, OvernightIndex, Result};
+use crate::{Error, Market, OvernightAccrual, OvernightIndex, Result};
 
 /// Which leg the holder pays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -23,15 +23,18 @@ pub enum Side {
     ReceiveFixed,
 }
 
-/// An overnight indexed swap: a fixed rate against the compounded overnight
-/// rate, both paid yearly.
+/// An overnight indexed swap: a fixed rate against an averaged overnight rate,
+/// both paid on the same dates.
 ///
 /// The swap is plain data. It holds no market, so one value can be priced
 /// against any number of [`Market`] snapshots.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OvernightSwap {
     index: OvernightIndex,
+    start: Date,
+    tenor: Tenor,
     schedule: Schedule,
+    accrual: OvernightAccrual,
     side: Side,
     notional: f64,
     fixed_rate: f64,
@@ -43,7 +46,9 @@ pub struct OvernightSwap {
 impl OvernightSwap {
     /// A swap starting on the index's usual spot date for `trade_date`.
     ///
-    /// Defaults: pay fixed at 0%, notional 1, no spread, no payment lag.
+    /// Defaults: pay fixed at 0%, notional 1, no spread, no payment lag,
+    /// yearly payments of the compounded rate. Markets differ on the last three,
+    /// so set them to match the trade.
     pub fn new(index: OvernightIndex, trade_date: Date, tenor: Tenor) -> Result<Self> {
         let spot = index
             .calendar()
@@ -53,19 +58,13 @@ impl OvernightSwap {
 
     /// A swap with an explicit start date.
     pub fn starting(index: OvernightIndex, start: Date, tenor: Tenor) -> Result<Self> {
-        let calendar = index.calendar();
-        let end_of_month = calendar.is_end_of_month(start)?;
-        let mut end = start.add_tenor(tenor)?;
-        if end_of_month && matches!(tenor.unit(), TimeUnit::Months | TimeUnit::Years) {
-            end = calendar.end_of_month(end)?;
-        }
-        let schedule = Schedule::builder(start, end, Tenor::new(1, TimeUnit::Years))
-            .with_calendar(calendar, Convention::ModifiedFollowing)
-            .with_end_of_month(end_of_month)
-            .build()?;
+        let yearly = Tenor::new(1, TimeUnit::Years);
         Ok(Self {
             index,
-            schedule,
+            start,
+            tenor,
+            schedule: schedule(index, start, tenor, yearly)?,
+            accrual: OvernightAccrual::default(),
             side: Side::PayFixed,
             notional: 1.0,
             fixed_rate: 0.0,
@@ -93,7 +92,7 @@ impl OvernightSwap {
         Ok(self)
     }
 
-    /// Adds a spread to the compounded overnight rate.
+    /// Adds a spread to the averaged overnight rate.
     pub fn with_spread(mut self, spread: f64) -> Result<Self> {
         self.spread = finite("spread", spread)?;
         Ok(self)
@@ -101,8 +100,20 @@ impl OvernightSwap {
 
     /// Sets how many business days after each period its payment falls.
     pub fn with_payment_lag(mut self, days: i32) -> Result<Self> {
-        self.payment_lag = check_lag(days)?;
+        self.payment_lag = check_days("payment lag", days)?;
         Ok(self)
+    }
+
+    /// Sets the time between payments on both legs, such as `6M`.
+    pub fn with_step(mut self, step: Tenor) -> Result<Self> {
+        self.schedule = schedule(self.index, self.start, self.tenor, step)?;
+        Ok(self)
+    }
+
+    /// Sets how overnight rates are observed and averaged.
+    pub fn with_accrual(mut self, accrual: OvernightAccrual) -> Self {
+        self.accrual = accrual;
+        self
     }
 
     /// Discounts on a named curve instead of the index's own.
@@ -119,6 +130,11 @@ impl OvernightSwap {
     /// Accrual dates, shared by both legs.
     pub fn schedule(&self) -> &Schedule {
         &self.schedule
+    }
+
+    /// How overnight rates are observed and averaged.
+    pub fn accrual(&self) -> OvernightAccrual {
+        self.accrual
     }
 
     /// Which leg is paid.
@@ -157,12 +173,26 @@ impl OvernightSwap {
     }
 }
 
-pub(crate) fn check_lag(days: i32) -> Result<i32> {
+/// Accrual dates counted back from the end of the swap.
+fn schedule(index: OvernightIndex, start: Date, tenor: Tenor, step: Tenor) -> Result<Schedule> {
+    let calendar = index.calendar();
+    let end_of_month = calendar.is_end_of_month(start)?;
+    let mut end = start.add_tenor(tenor)?;
+    if end_of_month && matches!(tenor.unit(), TimeUnit::Months | TimeUnit::Years) {
+        end = calendar.end_of_month(end)?;
+    }
+    Ok(Schedule::builder(start, end, step)
+        .with_calendar(calendar, Convention::ModifiedFollowing)
+        .with_end_of_month(end_of_month)
+        .build()?)
+}
+
+pub(crate) fn check_days(name: &str, days: i32) -> Result<i32> {
     if (0..=30).contains(&days) {
         Ok(days)
     } else {
         Err(Error::invalid(format!(
-            "payment lag must be between 0 and 30 business days, got {days}"
+            "{name} must be between 0 and 30 business days, got {days}"
         )))
     }
 }

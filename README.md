@@ -7,8 +7,8 @@ QuantLib project.
 Markets are immutable snapshots, so they can be shared between threads. Curve
 code is differentiable, so quote sensitivities need no bumping.
 
-**Status:** early. Version 0.1 covers one instrument, the €STR overnight indexed
-swap. See [the plan](docs/PLAN.md) for what comes next and
+**Status:** early. It prices overnight indexed swaps in EUR, USD, GBP, JPY,
+CHF and CAD. See [the plan](docs/PLAN.md) for what comes next and
 [known differences from QuantLib](docs/DIVERGENCES.md).
 
 ## Develop

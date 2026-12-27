@@ -9,7 +9,7 @@ use oxi_ito_time::Date;
 
 use crate::bootstrap::{BuiltCurve, CurvePlan, check_input};
 use crate::error::finite;
-use crate::{DiscountCurve, Error, OisCurve, OvernightIndex, Result};
+use crate::{DiscountCurve, Error, OisCurve, OvernightIndex, RateIndex, Result};
 
 /// Published rates of one index by date.
 pub(crate) type Fixings = BTreeMap<Date, f64>;
@@ -44,7 +44,7 @@ enum Source {
 struct Data {
     as_of: Date,
     curves: BTreeMap<String, Source>,
-    fixings: BTreeMap<OvernightIndex, Arc<Fixings>>,
+    fixings: BTreeMap<RateIndex, Arc<Fixings>>,
 }
 
 /// An immutable snapshot of everything pricing depends on.
@@ -156,14 +156,11 @@ impl Market {
     }
 
     /// Adds published rates of an index, replacing any for the same dates.
-    pub fn with_fixings(&self, index: OvernightIndex, rates: &[(Date, f64)]) -> Result<Self> {
+    pub fn with_fixings(&self, index: impl Into<RateIndex>, rates: &[(Date, f64)]) -> Result<Self> {
+        let index = index.into();
         for &(date, rate) in rates {
             finite("fixing", rate)?;
-            if !index.calendar().is_business_day(date) {
-                return Err(Error::invalid(format!(
-                    "{index} has no fixing on {date}, which is not a business day"
-                )));
-            }
+            index.check_open(date)?;
         }
         Ok(self.change(|m| {
             let stored = m.fixings.entry(index).or_default();
@@ -171,7 +168,7 @@ impl Market {
             // Today's fixing can enter the curve's own instruments.
             for source in m.curves.values_mut() {
                 if let Source::Quoted(c) = source
-                    && c.spec.index() == index
+                    && index == c.spec.index().into()
                 {
                     let new = QuotedCurve::new(c.spec.clone(), c.quotes.clone());
                     *c = Arc::new(new);
@@ -211,7 +208,34 @@ impl Market {
         Ok(c.quotes[position(c, curve, label)?])
     }
 
-    pub(crate) fn fixings(&self, index: OvernightIndex) -> Option<&Fixings> {
+    /// The rate of an index fixed on a given day.
+    ///
+    /// Past rates come from fixings and future ones from the curve named after
+    /// the index. Today's is forecast unless its fixing is present.
+    pub fn rate(&self, index: impl Into<RateIndex>, fixing_date: Date) -> Result<f64> {
+        let index = index.into();
+        index.check_open(fixing_date)?;
+        if fixing_date <= self.0.as_of {
+            let known = self.fixings(index).and_then(|f| f.get(&fixing_date));
+            match known {
+                Some(&rate) => return Ok(rate),
+                None if fixing_date == self.0.as_of => {}
+                None => {
+                    return Err(Error::MissingFixing {
+                        index: index.name().to_owned(),
+                        date: fixing_date,
+                    });
+                }
+            }
+        }
+        let curve = self.curve(index.name())?;
+        let start = index.value_date(fixing_date)?;
+        let end = index.maturity_date(start)?;
+        let growth = curve.discount(start)? / curve.discount(end)?;
+        Ok((growth - 1.0) / index.day_count().year_fraction(start, end))
+    }
+
+    pub(crate) fn fixings(&self, index: RateIndex) -> Option<&Fixings> {
         self.0.fixings.get(&index).map(Arc::as_ref)
     }
 
@@ -240,7 +264,7 @@ impl Market {
     fn solve<'a>(&'a self, c: &'a QuotedCurve) -> Result<&'a BuiltCurve> {
         let built = c.built.get_or_init(|| {
             let plan = c.plan.get_or_init(|| {
-                let fixings = self.fixings(c.spec.index());
+                let fixings = self.fixings(c.spec.index().into());
                 CurvePlan::new(&c.spec, self.0.as_of, fixings).map(Arc::new)
             });
             BuiltCurve::new(plan.clone()?, &c.quotes)

@@ -15,4 +15,6 @@ In Rust:
       .with_end_of_month(end_of_month)
       .build()?;
   ```
+- `Market::with_fixings` accepts any index: `OvernightIndex`, `TermIndex` or
+  `RateIndex`. Calls written for 0.1 compile unchanged.
 - Curves reject the new `DayCount::ActualActualIsma`, which needs coupon periods.

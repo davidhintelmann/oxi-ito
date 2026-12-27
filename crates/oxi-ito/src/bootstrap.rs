@@ -23,8 +23,8 @@ use oxi_ito_time::{Date, DayCount, Tenor, TimeUnit};
 use crate::curve::View;
 use crate::market::Fixings;
 use crate::plan::{Clock, SwapPlan, payment_date};
-use crate::swap::check_lag;
-use crate::{DiscountCurve, Error, OvernightIndex, OvernightSwap, Result};
+use crate::swap::check_days;
+use crate::{DiscountCurve, Error, OvernightAccrual, OvernightIndex, OvernightSwap, Result};
 
 /// Quote directions carried at once when differentiating.
 pub(crate) const WIDTH: usize = 8;
@@ -74,6 +74,8 @@ pub struct OisCurve {
     index: OvernightIndex,
     inputs: Vec<CurveInput>,
     payment_lag: i32,
+    step: Tenor,
+    accrual: OvernightAccrual,
 }
 
 impl OisCurve {
@@ -92,13 +94,27 @@ impl OisCurve {
             index,
             inputs,
             payment_lag: 0,
+            step: Tenor::new(1, TimeUnit::Years),
+            accrual: OvernightAccrual::default(),
         })
     }
 
     /// Sets the payment lag of the quoted swaps, in business days.
     pub fn with_payment_lag(mut self, days: i32) -> Result<Self> {
-        self.payment_lag = check_lag(days)?;
+        self.payment_lag = check_days("payment lag", days)?;
         Ok(self)
+    }
+
+    /// Sets the time between payments of the quoted swaps; yearly by default.
+    pub fn with_step(mut self, step: Tenor) -> Self {
+        self.step = step;
+        self
+    }
+
+    /// Sets how the quoted swaps observe and average overnight rates.
+    pub fn with_accrual(mut self, accrual: OvernightAccrual) -> Self {
+        self.accrual = accrual;
+        self
     }
 
     /// The index the curve forecasts.
@@ -163,6 +179,8 @@ impl CurvePlan {
                 CurveInput::TomorrowNext => deposit(spec.index, as_of, 1, clock)?,
                 CurveInput::Swap(tenor) => {
                     let swap = OvernightSwap::new(spec.index, as_of, tenor)?
+                        .with_step(spec.step)?
+                        .with_accrual(spec.accrual)
                         .with_payment_lag(spec.payment_lag)?;
                     let end = *swap
                         .schedule()

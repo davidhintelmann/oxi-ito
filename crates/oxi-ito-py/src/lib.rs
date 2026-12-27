@@ -10,7 +10,7 @@ use numpy::datetime::{Datetime, units::Days};
 use numpy::{IntoPyArray, PyArray1, PyArrayLike2, PyArrayMethods};
 use oxi_ito::{
     Convention, CurveInput, Date, DateError, DayCount, DiscountCurve, Error, OisCurve,
-    OvernightIndex, Side, Tenor,
+    OvernightAccrual, OvernightIndex, RateIndex, Side, Tenor,
 };
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
@@ -66,6 +66,32 @@ fn read_index(name: &str) -> PyResult<OvernightIndex> {
     name.parse().map_err(raise)
 }
 
+fn read_accrual(
+    averaging: &str,
+    lookback: i32,
+    lockout: i32,
+    observation_shift: bool,
+) -> PyResult<OvernightAccrual> {
+    let rules = match averaging {
+        "compounded" => OvernightAccrual::compounded(),
+        "simple" => OvernightAccrual::simple(),
+        _ => {
+            return Err(invalid(format!(
+                "averaging must be \"compounded\" or \"simple\", got {averaging:?}"
+            )));
+        }
+    };
+    let rules = rules
+        .with_lookback(lookback)
+        .and_then(|r| r.with_lockout(lockout))
+        .map_err(raise)?;
+    Ok(if observation_shift {
+        rules.with_observation_shift()
+    } else {
+        rules
+    })
+}
+
 /// Reads a tenor, calendar, convention or day count.
 fn read<T: FromStr<Err = DateError>>(text: &str) -> PyResult<T> {
     text.parse().map_err(|e| raise(Error::from(e)))
@@ -83,7 +109,8 @@ fn write_dates<'py>(
 mod _native {
     #[pymodule_export]
     use super::{
-        Calendar, Market, OvernightSwap, Schedule, SwapValue, price_many, scenarios, year_fraction,
+        Calendar, Index, Market, OvernightSwap, Schedule, SwapValue, price_many, scenarios,
+        year_fraction,
     };
 
     #[pymodule_export]
@@ -270,6 +297,76 @@ fn year_fraction(
     }
 }
 
+/// A published interest rate.
+///
+/// Overnight: "ESTR", "SOFR", "SONIA", "TONA", "SARON" and "CORRA". Term:
+/// "EURIBOR-1W", "EURIBOR-1M", "EURIBOR-3M", "EURIBOR-6M" and "EURIBOR-12M".
+/// Functions that take an index expect its name.
+#[pyclass(frozen, eq, hash, module = "oxi_ito")]
+#[derive(PartialEq, Eq, Hash)]
+struct Index(RateIndex);
+
+#[pymethods]
+impl Index {
+    /// Look up an index by name.
+    #[new]
+    fn new(name: &str) -> PyResult<Self> {
+        name.parse().map(Self).map_err(raise)
+    }
+
+    /// Name of the index, its curve and its fixings.
+    #[getter]
+    fn name(&self) -> &'static str {
+        self.0.name()
+    }
+
+    /// Currency code, such as "EUR".
+    #[getter]
+    fn currency(&self) -> &'static str {
+        self.0.currency().code()
+    }
+
+    /// Calendar on which the rate is published.
+    #[getter]
+    fn calendar(&self) -> Calendar {
+        Calendar(self.0.calendar())
+    }
+
+    /// Day count used to accrue the rate.
+    #[getter]
+    fn day_count(&self) -> String {
+        self.0.day_count().to_string()
+    }
+
+    /// Length of the loan, such as "3M".
+    #[getter]
+    fn tenor(&self) -> String {
+        self.0.tenor().to_string()
+    }
+
+    /// Day on which the rate of a loan starting on `value_date` is fixed.
+    fn fixing_date<'py>(&self, value_date: &Bound<'py, PyDate>) -> PyResult<Bound<'py, PyDate>> {
+        let date = self.0.fixing_date(read_date(value_date)?).map_err(raise)?;
+        write_date(value_date.py(), date)
+    }
+
+    /// Start of the loan whose rate is fixed on `fixing_date`.
+    fn value_date<'py>(&self, fixing_date: &Bound<'py, PyDate>) -> PyResult<Bound<'py, PyDate>> {
+        let date = self.0.value_date(read_date(fixing_date)?).map_err(raise)?;
+        write_date(fixing_date.py(), date)
+    }
+
+    /// End of the loan starting on `value_date`.
+    fn maturity_date<'py>(&self, value_date: &Bound<'py, PyDate>) -> PyResult<Bound<'py, PyDate>> {
+        let date = self.0.maturity_date(read_date(value_date)?);
+        write_date(value_date.py(), date.map_err(raise)?)
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Index(\"{}\")", self.0)
+    }
+}
+
 /// An immutable snapshot of the evaluation date, curves and fixings.
 ///
 /// Methods starting with `with_` return a new market and leave this one as it
@@ -318,16 +415,25 @@ impl Market {
     /// Add an overnight index's curve, solved from quoted rates.
     ///
     /// Labels are "ON", "TN" or a swap tenor such as "10Y". The curve is named
-    /// after the index. `payment_lag` is that of the quoted swaps, in business
-    /// days.
-    #[pyo3(signature = (index, quotes, *, payment_lag=0))]
+    /// after the index. The other arguments describe the quoted swaps and mean
+    /// the same as in `OvernightSwap.from_tenor`.
+    #[pyo3(signature = (index, quotes, *, payment_lag=0, step="1Y", averaging="compounded",
+        lookback=0, lockout=0, observation_shift=false))]
+    #[allow(clippy::too_many_arguments)]
     fn with_ois_curve(
         &self,
         index: &str,
         quotes: &Bound<'_, PyDict>,
         payment_lag: i32,
+        step: &str,
+        averaging: &str,
+        lookback: i32,
+        lockout: i32,
+        observation_shift: bool,
     ) -> PyResult<Self> {
         let index = read_index(index)?;
+        let step = read(step)?;
+        let accrual = read_accrual(averaging, lookback, lockout, observation_shift)?;
         let mut inputs = Vec::with_capacity(quotes.len());
         let mut rates = Vec::with_capacity(quotes.len());
         for (label, rate) in quotes {
@@ -337,6 +443,7 @@ impl Market {
         }
         OisCurve::new(index, inputs)
             .and_then(|spec| spec.with_payment_lag(payment_lag))
+            .map(|spec| spec.with_step(step).with_accrual(accrual))
             .and_then(|spec| self.0.with_quoted_curve(index.name(), spec, rates))
             .map(Self)
             .map_err(raise)
@@ -361,8 +468,18 @@ impl Market {
             .iter()
             .map(|(date, rate)| Ok((read_date(date.cast::<PyDate>()?)?, rate.extract()?)))
             .collect::<PyResult<Vec<_>>>()?;
-        let index = read_index(index)?;
+        let index: RateIndex = index.parse().map_err(raise)?;
         self.0.with_fixings(index, &rates).map(Self).map_err(raise)
+    }
+
+    /// The rate of an index fixed on a given day.
+    ///
+    /// Past rates come from fixings and future ones from the curve named after
+    /// the index. Today's is forecast unless its fixing is present.
+    fn rate(&self, py: Python<'_>, index: &str, fixing_date: &Bound<'_, PyDate>) -> PyResult<f64> {
+        let index: RateIndex = index.parse().map_err(raise)?;
+        let date = read_date(fixing_date)?;
+        py.detach(|| self.0.rate(index, date)).map_err(raise)
     }
 
     /// Quotes of a curve, by label, in the order they were given.
@@ -419,9 +536,9 @@ fn labelled(py: Python<'_>, items: Vec<(String, f64)>) -> PyResult<Bound<'_, PyD
     Ok(dict)
 }
 
-/// An overnight indexed swap: a fixed rate against a compounded overnight rate.
+/// An overnight indexed swap: a fixed rate against an averaged overnight rate.
 ///
-/// Both legs pay yearly. The swap holds no market data, so one swap can be
+/// Both legs pay on the same dates. The swap holds no market data, so one swap can be
 /// priced against any number of markets.
 #[pyclass(frozen, module = "oxi_ito")]
 struct OvernightSwap(oxi_ito::OvernightSwap);
@@ -430,14 +547,22 @@ struct OvernightSwap(oxi_ito::OvernightSwap);
 impl OvernightSwap {
     /// Create a swap from its length.
     ///
-    /// Give either `trade_date`, for the index's usual start two business days
-    /// later, or an explicit `start`. The holder pays the fixed rate unless
+    /// Give either `trade_date`, for the index's usual start zero to two
+    /// business days later, or an explicit `start`. The holder pays the fixed rate unless
     /// `receive_fixed` is true. `spread` is added to the overnight rate, and
     /// `payment_lag` is in business days. Cash flows are discounted on the
     /// index's own curve unless `discount_curve` names another.
+    ///
+    /// Payments are `step` apart. Overnight rates are "compounded", or averaged
+    /// if `averaging` is "simple". `lookback` uses rates from that many business
+    /// days earlier, and `observation_shift` also takes their day weights from
+    /// those dates. `lockout` repeats one rate for the last business days of
+    /// each period.
     #[staticmethod]
     #[pyo3(signature = (tenor, *, index="ESTR", trade_date=None, start=None, fixed_rate=0.0,
-        notional=1.0, receive_fixed=false, spread=0.0, payment_lag=0, discount_curve=None))]
+        notional=1.0, receive_fixed=false, spread=0.0, payment_lag=0, discount_curve=None,
+        step="1Y", averaging="compounded", lookback=0, lockout=0,
+        observation_shift=false))]
     #[allow(clippy::too_many_arguments)]
     fn from_tenor(
         tenor: &str,
@@ -450,7 +575,14 @@ impl OvernightSwap {
         spread: f64,
         payment_lag: i32,
         discount_curve: Option<String>,
+        step: &str,
+        averaging: &str,
+        lookback: i32,
+        lockout: i32,
+        observation_shift: bool,
     ) -> PyResult<Self> {
+        let step = read(step)?;
+        let accrual = read_accrual(averaging, lookback, lockout, observation_shift)?;
         let index = read_index(index)?;
         let tenor: Tenor = read(tenor)?;
         let swap = match (trade_date, start) {
@@ -464,7 +596,12 @@ impl OvernightSwap {
             Side::PayFixed
         };
         let swap = swap
-            .and_then(|s| s.with_side(side).with_notional(notional))
+            .and_then(|s| s.with_step(step))
+            .and_then(|s| {
+                s.with_side(side)
+                    .with_accrual(accrual)
+                    .with_notional(notional)
+            })
             .and_then(|s| s.with_fixed_rate(fixed_rate))
             .and_then(|s| s.with_spread(spread))
             .and_then(|s| s.with_payment_lag(payment_lag))

@@ -74,6 +74,45 @@ def test_calendars():
         oi.Calendar("MARS")
 
 
+def test_indexes():
+    data = fixture("indexes")
+    as_of = date.fromisoformat(data["as_of"])
+    for name, expected in data["indexes"].items():
+        index = oi.Index(name)
+        assert (index.name, index.currency) == (name, expected["currency"])
+        assert index.day_count == expected["day_count"]
+        assert index.tenor == (name.partition("-")[2] or "1D")
+        market = oi.Market(as_of).with_flat_curve(name, data["curve_rate"])
+        for *days, rate in expected["dates"][:10]:
+            fixing, start, end = map(date.fromisoformat, days)
+            assert index.calendar.is_business_day(fixing)
+            assert index.value_date(fixing) == start
+            assert index.fixing_date(start) == fixing
+            assert index.maturity_date(start) == end
+            assert market.rate(name, fixing) == pytest.approx(rate, abs=1e-12)
+    assert market.with_fixings(name, {as_of: 0.01}).rate(name, as_of) == 0.01
+
+
+def test_overnight_options_match_quantlib():
+    data = fixture("overnight")
+    for m in data["markets"]:
+        name, terms = m["index"], {"payment_lag": m["payment_lag"], "step": m["step"]}
+        market = (
+            oi.Market(date.fromisoformat(data["as_of"]))
+            .with_ois_curve(name, dict(m["quotes"]), **terms, **m["accrual"])
+            .with_fixings(name, {date.fromisoformat(d): r for d, r in m["fixings"]})
+        )
+        for case in m["swaps"]:
+            swap = oi.OvernightSwap.from_tenor(
+                case["tenor"], index=name, start=date.fromisoformat(case["start"]),
+                fixed_rate=m["fixed_rate"], spread=m["spread"], notional=data["notional"],
+                **terms, **case["accrual"],
+            )
+            value = swap.price(market)
+            assert value.npv == pytest.approx(case["result"]["npv"], abs=1e-4, rel=0)
+            assert value.fair_rate == pytest.approx(case["result"]["fair_rate"], abs=1e-10, rel=0)
+
+
 def test_schedules():
     for case in fixture("general_schedules")[:100]:
         arguments = {k: case[k] for k in ("calendar", "convention", "end_convention", "end_of_month")}
@@ -160,7 +199,12 @@ def test_date_arrays(market):
         (oi.InvalidInputError, ValueError,
          lambda m, s: m.with_flat_curve("X", 0.01, day_count="ACT/ACT ISMA")),
         (oi.InvalidInputError, ValueError, lambda m, s: oi.Schedule(TODAY, TODAY, "1Y")),
-        (oi.UnsupportedError, NotImplementedError, lambda m, s: m.with_ois_curve("SOFR", QUOTES)),
+        (oi.UnsupportedError, NotImplementedError, lambda m, s: m.with_ois_curve("LIBOR", QUOTES)),
+        (oi.UnsupportedError, NotImplementedError, lambda m, s: oi.Index("EURIBOR-2M")),
+        (oi.InvalidInputError, ValueError,
+         lambda m, s: m.with_ois_curve("ESTR", QUOTES, averaging="geometric")),
+        (oi.InvalidInputError, ValueError,
+         lambda m, s: oi.OvernightSwap.from_tenor("1Y", trade_date=TODAY, lookback=-1)),
         (oi.ConvergenceError, ArithmeticError,
          lambda m, s: s.price(m.with_quote("ESTR", "1Y", 1e6))),
     ],

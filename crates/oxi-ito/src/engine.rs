@@ -54,7 +54,10 @@ pub struct SwapValue {
 ///
 /// $$ V = \pm N \sum_i P(t_i) \left[ \prod_{d} (1 + r_d \tau_d) - 1 + (s - K)\\,\tau_i \right] $$
 ///
-/// where $P$ is the discount factor at payment, $r_d$ the overnight rates of
+/// for daily compounding, or $\sum_d r_d \tau_d$ in place of the product less one
+/// for simple averaging. [`OvernightAccrual`](crate::OvernightAccrual) describes
+/// lookback, lockout and observation shift. Here $P$ is the discount factor at
+/// payment, $r_d$ the overnight rates of
 /// period $i$, $s$ the spread and $K$ the fixed rate.
 ///
 /// # Assumptions
@@ -67,17 +70,20 @@ pub struct SwapValue {
 /// # Method
 ///
 /// The product of future overnight rates telescopes to a ratio of two discount
-/// factors, so the cost does not depend on the number of days.
+/// factors, so the cost of a standard swap does not depend on the number of days. Simple
+/// averaging needs every daily rate, as do the days on which a lookback or a
+/// lockout applies a rate for a length other than its own.
 ///
 /// # References
 ///
-/// ISDA 2021 Interest Rate Derivatives Definitions, compounding of overnight
-/// rates.
+/// ISDA 2021 Interest Rate Derivatives Definitions, compounding and averaging
+/// of overnight rates.
 ///
 /// # QuantLib counterpart
 ///
 /// `DiscountingSwapEngine` with `includeSettlementDateFlows = false` and
-/// `CompoundingOvernightIndexedCouponPricer`.
+/// `CompoundingOvernightIndexedCouponPricer` or
+/// `ArithmeticAveragedOvernightIndexedCouponPricer`.
 ///
 /// # Tolerance
 ///
@@ -131,7 +137,7 @@ pub(crate) fn plan(
     SwapPlan::new(
         swap,
         market.as_of(),
-        market.fixings(swap.index()),
+        market.fixings(swap.index().into()),
         clock(forecast),
         clock(discount),
     )

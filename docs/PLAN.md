@@ -173,7 +173,7 @@ Every milestone ships its Python surface, guide pages, fixtures and notices. "Su
 16. rustdoc guides and tutorial, Python site, QuantLib lookup page.
 17. Wheel builds, clean-install tests, release dry run. Publishing waits for your go-ahead.
 
-Left out of M1: arithmetic averaging, lookback, lockout and observation shift. They return "unsupported" errors until M2.
+Left out of M1: arithmetic averaging, lookback, lockout and observation shift. All four arrived in M2.
 
 ### Milestone 2 task list (0.2)
 
