@@ -1,6 +1,6 @@
 {
  "source": "https://calendrier.api.gouv.fr/jours-feries/metropole.json",
- "retrieved": "2026-12-27",
+ "retrieved": "2026-12-26",
  "note": "Weekday public holidays in metropolitan France, as MMDD",
  "data": {
   "2006": "0417 0501 0508 0525 0605 0714 0815 1101 1225",
