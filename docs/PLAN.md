@@ -269,11 +269,14 @@ Convex-monotone curves, global bootstrap, cross-currency and basis swaps, callab
 - Four Python threads price 3.4 times faster than one, against the required 2.5.
 - One quote change and reprice on a 13-quote curve takes about 76 microseconds in Rust. All 13 sensitivities as well: about 124 microseconds.
 
-**Measured during milestone 2** (same machine, 2026-12-27, limited by battery power)
+**Measured during milestone 2** (same machine on mains power, 2026-12-27)
 
-- Compared with milestone 1, pricing takes 5% less time, solving a curve 1% less and sensitivities 11% less. An earlier run at full power had solving 6% slower. The limit is 10% slower.
-- Four Python threads price 2.6 to 3.0 times faster than one, against the required 2.5.
-- Absolute times are left out, because low power made everything about 2.6 times slower. Run `cargo bench -p oxi-ito --features parallel` on mains power for those.
+- Compared with milestone 1, pricing takes 1% more time, solving a curve 6% more and sensitivities 7% less. The limit is 10% more.
+- Four Python threads price 3.4 to 3.8 times faster than one, against the required 2.5.
+- One quote change and reprice on a 13-quote curve takes about 76 microseconds. All 13 sensitivities as well: about 99 microseconds.
+- With €STR discounting and a EURIBOR curve, an €STR quote change and reprice takes about 0.20 milliseconds, and its sensitivities as well about 0.30.
+- On 8 threads, 1,000 mixed instruments take about 1.1 milliseconds, and 1,000 scenarios that move both curves about 72.
+- A 10-year bond takes about 3 microseconds to price on a curve, 7 for its yield and 10 for its Z-spread.
 
 **Not verified**
 
