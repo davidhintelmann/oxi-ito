@@ -18,11 +18,12 @@
 mod calendar;
 mod date;
 mod daycount;
+mod holidays;
 mod schedule;
 mod tenor;
 
-pub use calendar::{Calendar, Convention};
+pub use calendar::{Calendar, CalendarSet, Convention};
 pub use date::{Date, DateError};
 pub use daycount::DayCount;
-pub use schedule::Schedule;
+pub use schedule::{Schedule, ScheduleBuilder};
 pub use tenor::{Tenor, TimeUnit};

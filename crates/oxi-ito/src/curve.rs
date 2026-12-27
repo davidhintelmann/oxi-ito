@@ -24,6 +24,16 @@ enum Shape {
     Custom(Arc<dyn CustomCurve>),
 }
 
+/// Rejects day counts whose times do not add up from one date to the next.
+fn additive(day_count: DayCount) -> Result<DayCount> {
+    match day_count {
+        DayCount::ActualActualIsma => Err(Error::invalid(format!(
+            "{day_count} needs coupon periods, so it cannot measure time on a curve"
+        ))),
+        _ => Ok(day_count),
+    }
+}
+
 /// Discount factors as a function of date.
 ///
 /// ```
@@ -55,6 +65,7 @@ impl DiscountCurve {
 
     /// One continuously compounded rate for every maturity.
     pub fn flat(reference: Date, rate: f64, day_count: DayCount) -> Result<Self> {
+        let day_count = additive(day_count)?;
         let shape = Shape::Flat(finite("rate", rate)?);
         Ok(Self::build(reference, day_count, shape))
     }
@@ -68,6 +79,7 @@ impl DiscountCurve {
         if first != 1.0 {
             return Err(Error::invalid("the first discount factor must be 1"));
         }
+        let day_count = additive(day_count)?;
         let time = |d: Date| day_count.year_fraction(reference, d);
         let times = nodes.iter().map(|&(d, _)| time(d)).collect();
         let values: Vec<f64> = nodes.iter().map(|n| n.1).collect();

@@ -11,6 +11,11 @@ oxi-ito uses its own names. Two ideas differ most:
 | `Settings.instance().evaluationDate = d` | `Market(d)` |
 | `ql.Date(5, 2, 2009)` | `datetime.date(2009, 2, 5)` |
 | `ql.Period("10Y")` | `"10Y"` |
+| `ql.TARGET()`, `ql.UnitedStates(ql.UnitedStates.SOFR)` | `Calendar("TARGET")`, `Calendar("US-SOFR")` |
+| `ql.JointCalendar(a, b)` | `Calendar("US+UK")` |
+| `calendar.advance(d, ql.Period("3M"), ql.ModifiedFollowing)` | `calendar.advance(d, "3M", convention="modified_following")` |
+| `ql.MakeSchedule(...)`, `ql.Schedule(...)` | `Schedule(start, end, "6M", calendar="TARGET", ...)` |
+| `ql.Thirty360(ql.Thirty360.BondBasis).yearFraction(a, b)` | `year_fraction(a, b, "30/360")` |
 | `ql.Estr(handle)` | `"ESTR"` |
 | `ql.FlatForward(d, r, dc)` | `market.with_flat_curve(name, r, reference=d, day_count="ACT/365F")` |
 | `ql.OISRateHelper(...)` with `ql.PiecewiseLogLinearDiscount(...)` | `market.with_ois_curve("ESTR", {"1Y": r1, "10Y": r10})` |

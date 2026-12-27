@@ -25,12 +25,15 @@ pub enum DateError {
     /// The date falls outside 1901-01-01 to 2199-12-31.
     #[error("date is outside the supported range 1901-01-01 to 2199-12-31")]
     OutOfRange,
-    /// Text could not be read as a date or tenor.
+    /// Text could not be read as a date, tenor, calendar or convention.
     #[error("cannot read {0:?} as {1}")]
     Parse(String, &'static str),
     /// Schedule inputs contradict each other.
     #[error("invalid schedule: {0}")]
     Schedule(String),
+    /// The reference period of a day count does not fit the dates.
+    #[error("invalid reference period: {0}")]
+    ReferencePeriod(String),
 }
 
 /// A calendar date between 1901-01-01 and 2199-12-31.
@@ -40,7 +43,12 @@ pub struct Date(i32); // days since 1970-01-01
 const MIN: i32 = days_from_civil(1901, 1, 1);
 const MAX: i32 = days_from_civil(2199, 12, 31);
 
-const fn days_from_civil(year: i32, month: u32, day: u32) -> i32 {
+/// First and last supported dates, and how many there are.
+pub(crate) const FIRST: Date = Date(MIN);
+pub(crate) const LAST: Date = Date(MAX);
+pub(crate) const DAYS: usize = (MAX - MIN) as usize + 1;
+
+pub(crate) const fn days_from_civil(year: i32, month: u32, day: u32) -> i32 {
     let y = if month <= 2 { year - 1 } else { year };
     let era = y.div_euclid(400);
     let yoe = y.rem_euclid(400);
@@ -50,7 +58,7 @@ const fn days_from_civil(year: i32, month: u32, day: u32) -> i32 {
     era * 146_097 + doe - 719_468
 }
 
-const fn is_leap(year: i32) -> bool {
+pub(crate) const fn is_leap(year: i32) -> bool {
     (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
 }
 
@@ -84,8 +92,14 @@ impl Date {
     }
 
     /// Days since 1970-01-01.
+    #[inline]
     pub fn unix_days(self) -> i32 {
         self.0
+    }
+
+    /// Position among the supported dates.
+    pub(crate) fn days_from_first(self) -> usize {
+        (self.0 - MIN) as usize
     }
 
     /// Year, month and day.
@@ -103,6 +117,7 @@ impl Date {
     }
 
     /// Day of the week, with Monday as 0 and Sunday as 6.
+    #[inline]
     pub fn weekday(self) -> u32 {
         (self.0 + 3).rem_euclid(7) as u32
     }

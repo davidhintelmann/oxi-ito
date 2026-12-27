@@ -49,6 +49,58 @@ def test_matches_quantlib():
     assert market.discounts("ESTR", dates) == pytest.approx([v for _, v in data["nodes"]], abs=1e-11)
 
 
+def fixture(name):
+    return json.loads((ROOT / f"fixtures/{name}.json").read_text())["data"]
+
+
+def test_calendars():
+    for name, years in fixture("calendars").items():
+        calendar = oi.Calendar(name.lower())
+        assert calendar.name == name
+        closed = calendar.holidays(date(2024, 1, 1), date(2024, 12, 31))
+        assert " ".join(f"{d:%m%d}" for d in closed) == years["2024"]
+    uk = oi.Calendar("UK")
+    assert uk == oi.Calendar("uk") != oi.Calendar("US")
+    assert len({uk, oi.Calendar("UK")}) == 1
+    assert not uk.is_business_day(date(2024, 12, 25))
+    assert uk.adjust(date(2024, 8, 31), "modified_following") == date(2024, 8, 30)
+    assert uk.advance(date(2024, 12, 24), "1D") == date(2024, 12, 27)
+    assert uk.business_days(date(2024, 12, 24), date(2024, 12, 28)) == [
+        date(2024, 12, 24), date(2024, 12, 27)]
+    with pytest.raises(oi.InvalidInputError, match="calendar"):
+        oi.Calendar("MARS")
+
+
+def test_schedules():
+    for case in fixture("general_schedules")[:100]:
+        arguments = {k: case[k] for k in ("calendar", "convention", "end_convention", "end_of_month")}
+        for key in ("first", "next_to_last"):
+            arguments[f"{key}_date"] = case[key] and date.fromisoformat(case[key])
+        start, end = date.fromisoformat(case["start"]), date.fromisoformat(case["end"])
+        expected = [date.fromisoformat(d) for d in case["dates"].split()]
+        if sorted(set(expected)) != expected:
+            continue  # out of order in QuantLib, an error here
+        made = oi.Schedule(start, end, case["step"], forward=case["direction"] == "forward", **arguments)
+        assert made.dates == expected
+        assert made.regular == [r == "y" for r in case["regular"]]
+
+
+def test_year_fractions():
+    data = fixture("day_counts")
+    for start, end, values in data["plain"]:
+        for name, expected in values.items():
+            years = oi.year_fraction(date.fromisoformat(start), date.fromisoformat(end), name)
+            assert years == pytest.approx(expected, abs=1e-14)
+    for *days, expected in data["referenced"]:
+        start, end, *period = map(date.fromisoformat, days)
+        if expected is None:
+            with pytest.raises(oi.InvalidInputError):
+                oi.year_fraction(start, end, "ACT/ACT ISMA", period=tuple(period))
+        else:
+            years = oi.year_fraction(start, end, "ACT/ACT ISMA", period=tuple(period))
+            assert years == pytest.approx(expected, abs=1e-14)
+
+
 def test_markets_do_not_change(market, swap):
     before = swap.price(market).npv
     moved = market.with_quote("ESTR", "10Y", 0.034)
@@ -102,6 +154,9 @@ def test_date_arrays(market):
         (oi.InvalidInputError, ValueError, lambda m, s: m.with_quote("ESTR", "1Y", float("nan"))),
         (oi.InvalidInputError, ValueError, lambda m, s: oi.Market(date(1800, 1, 1))),
         (oi.InvalidInputError, ValueError, lambda m, s: oi.OvernightSwap.from_tenor("1Y")),
+        (oi.InvalidInputError, ValueError,
+         lambda m, s: m.with_flat_curve("X", 0.01, day_count="ACT/ACT ISMA")),
+        (oi.InvalidInputError, ValueError, lambda m, s: oi.Schedule(TODAY, TODAY, "1Y")),
         (oi.UnsupportedError, NotImplementedError, lambda m, s: m.with_ois_curve("SOFR", QUOTES)),
         (oi.ConvergenceError, ArithmeticError,
          lambda m, s: s.price(m.with_quote("ESTR", "1Y", 1e6))),
