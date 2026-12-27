@@ -110,7 +110,7 @@ oi.scenarios(swap, market, "ESTR", quote_matrix)   # one row per scenario
   - iterative: 1e-10 on rates and 1e-8 per 100 notional
   - finite difference: 1e-6 relative on the same grid
   - Monte Carlo: exact for a fixed seed, and within 3 standard errors of a reference
-- Loosening a tolerance needs a stated reason. Intentional differences go in `docs/DIVERGENCES.md`, each with a test.
+- Loosening a tolerance needs a stated reason. Intentional differences go in `docs/DIVERGENCES.md`, each with a test. Where QuantLib is wrong about the real world, follow the real world and test against an official source.
 - **Property tests** for calendars, schedules, interpolation and bootstrap round trips. **Fuzzing** for date and tenor parsing. **Benchmarks** for bootstrap, reprice and batch pricing. No speed claim without a published benchmark.
 
 ## 6. Documentation
@@ -173,7 +173,7 @@ Every milestone ships its Python surface, guide pages, fixtures and notices. "Su
 16. rustdoc guides and tutorial, Python site, QuantLib lookup page.
 17. Wheel builds, clean-install tests, release dry run. Publishing waits for your go-ahead.
 
-Left out of M1: arithmetic averaging, lookback, lockout and observation shift. They return "unsupported" errors until M2.
+Left out of M1: arithmetic averaging, lookback, lockout and observation shift. All four arrived in M2.
 
 ### Milestone 2 task list (0.2)
 

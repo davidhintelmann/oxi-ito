@@ -15,11 +15,11 @@
 //! Swaps with all date arithmetic done, ready to price repeatedly.
 
 use oxi_ito_math::Real;
-use oxi_ito_time::{Convention, Date, DayCount};
+use oxi_ito_time::{Calendar, Convention, Date, DayCount};
 
 use crate::curve::View;
 use crate::market::Fixings;
-use crate::{Error, OvernightIndex, OvernightSwap, Result};
+use crate::{Averaging, Error, OvernightAccrual, OvernightIndex, OvernightSwap, Result};
 
 /// Turns dates into times on one curve.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -48,15 +48,86 @@ enum Growth {
     },
 }
 
+impl Growth {
+    #[inline(always)]
+    fn factor<T: Real>(&self, forecast: &View<T>) -> Result<T> {
+        Ok(match *self {
+            Self::Ratio { from, to } => forecast.discount(from)? / forecast.discount(to)?,
+            Self::Partial {
+                from,
+                to,
+                own,
+                accrued,
+            } => {
+                let ratio = forecast.discount(from)? / forecast.discount(to)?;
+                (ratio - 1.0) * (accrued / own) + 1.0
+            }
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct Period {
     /// Payment time on the discount curve.
     pay: f64,
     /// Accrual fraction, the same for both legs.
     accrual: f64,
-    /// Growth already fixed.
+    /// Accrual fraction over the one on which rates were observed.
+    scale: f64,
+    interest: Interest,
+}
+
+/// Overnight interest earned over a period on a notional of 1.
+#[derive(Debug, Clone, PartialEq)]
+struct Interest {
+    averaging: Averaging,
+    /// Growth factor already fixed when compounding, interest when averaging.
     known: f64,
     ahead: Vec<Growth>,
+}
+
+impl Interest {
+    fn new(averaging: Averaging) -> Self {
+        let known = match averaging {
+            Averaging::Compounded => 1.0,
+            Averaging::Simple => 0.0,
+        };
+        Self {
+            averaging,
+            known,
+            ahead: Vec::new(),
+        }
+    }
+
+    /// Adds a published rate.
+    fn fix(&mut self, rate: f64, accrued: f64) {
+        match self.averaging {
+            Averaging::Compounded => self.known *= 1.0 + rate * accrued,
+            Averaging::Simple => self.known += rate * accrued,
+        }
+    }
+
+    #[inline(always)]
+    fn value<T: Real>(&self, forecast: &View<T>) -> Result<T> {
+        if self.averaging == Averaging::Simple {
+            return self.simple(forecast);
+        }
+        let mut growth = T::from(self.known);
+        for g in &self.ahead {
+            growth *= g.factor(forecast)?;
+        }
+        Ok(growth - 1.0)
+    }
+
+    /// Kept out of line so that compounding, the usual case, stays fast.
+    #[inline(never)]
+    fn simple<T: Real>(&self, forecast: &View<T>) -> Result<T> {
+        let mut interest = T::from(self.known);
+        for g in &self.ahead {
+            interest += g.factor(forecast)? - 1.0;
+        }
+        Ok(interest)
+    }
 }
 
 /// The unpaid periods of a swap.
@@ -70,7 +141,7 @@ pub(crate) struct SwapPlan {
 pub(crate) struct Legs<T> {
     /// Value of paying 1 per year on the accrual dates.
     pub(crate) annuity: T,
-    /// Value of the compounded overnight rate, without spread.
+    /// Value of the averaged overnight rate, without spread.
     pub(crate) overnight: T,
 }
 
@@ -84,18 +155,35 @@ impl SwapPlan {
     ) -> Result<Self> {
         let index = swap.index();
         let mut periods = Vec::with_capacity(swap.schedule().dates().len());
+        let rules = swap.accrual();
+        let observer = Observer {
+            index,
+            calendar: index.calendar(),
+            day_count: index.day_count(),
+            as_of,
+            fixings,
+            forecast,
+        };
         for (start, end) in swap.schedule().periods() {
-            let pay_date = payment_date(index, end, swap.payment_lag())?;
+            let pay_date = observer
+                .calendar
+                .add_business_days(end, swap.payment_lag())?;
             // Payments on or before the curve's reference date are settled.
             if pay_date <= discount.reference {
                 continue;
             }
-            let (known, ahead) = compounding(index, start, end, as_of, fixings, forecast)?;
+            let accrual = observer.years(start, end);
+            let (interest, scale) = if rules.is_plain() {
+                (observer.compounded(start, end)?, 1.0)
+            } else {
+                let (interest, observed) = observer.daily(start, end, rules)?;
+                (interest, accrual / observed)
+            };
             periods.push(Period {
                 pay: discount.time(pay_date),
-                accrual: index.day_count().year_fraction(start, end),
-                known,
-                ahead,
+                accrual,
+                scale,
+                interest,
             });
         }
         Ok(Self { periods })
@@ -106,26 +194,12 @@ impl SwapPlan {
         let mut overnight = T::from(0.0);
         for p in &self.periods {
             let df = discount.discount(p.pay)?;
-            let mut growth = T::from(p.known);
-            for g in &p.ahead {
-                growth *= match *g {
-                    Growth::Ratio { from, to } => {
-                        forecast.discount(from)? / forecast.discount(to)?
-                    }
-                    Growth::Partial {
-                        from,
-                        to,
-                        own,
-                        accrued,
-                    } => {
-                        let ratio = forecast.discount(from)? / forecast.discount(to)?;
-                        (ratio - 1.0) * (accrued / own) + 1.0
-                    }
-                };
-            }
             annuity += df * p.accrual;
-            // rate * accrual, where rate = (growth - 1) / accrual
-            overnight += df * (growth - 1.0);
+            let mut interest = p.interest.value(forecast)?;
+            if p.scale != 1.0 {
+                interest = interest * p.scale;
+            }
+            overnight += df * interest;
         }
         Ok(Legs { annuity, overnight })
     }
@@ -136,63 +210,175 @@ pub(crate) fn payment_date(index: OvernightIndex, end: Date, lag: i32) -> Result
     Ok(index.calendar().add_business_days(end, lag)?)
 }
 
-/// Splits a period into growth that is already fixed and growth to forecast.
-fn compounding(
+/// Splits periods into interest that is already fixed and interest to forecast.
+#[derive(Clone, Copy)]
+struct Observer<'a> {
     index: OvernightIndex,
-    start: Date,
-    end: Date,
+    // Looked up once, because every period needs them.
+    calendar: Calendar,
+    day_count: DayCount,
     as_of: Date,
-    fixings: Option<&Fixings>,
+    fixings: Option<&'a Fixings>,
     forecast: Clock,
-) -> Result<(f64, Vec<Growth>)> {
-    let calendar = index.calendar();
-    let years = |a, b| index.day_count().year_fraction(a, b);
-    let next = |d| calendar.add_business_days(d, 1);
-    let fixing = |d: Date| fixings.and_then(|f| f.get(&d)).copied();
+}
 
-    // `fix` is both the fixing date and the start of the overnight deposit. If
-    // the period starts on a holiday, the first deposit started before it.
-    let mut fix = calendar.adjust(start, Convention::Preceding)?;
-    let mut known = 1.0;
-    while fix < end && fix <= as_of {
-        let rate = match fixing(fix) {
-            Some(rate) => rate,
-            // Today's rate may not be published yet; forecast it.
-            None if fix == as_of => break,
-            None => {
-                return Err(Error::MissingFixing {
-                    index: index.name().to_owned(),
-                    date: fix,
-                });
+impl Observer<'_> {
+    #[inline]
+    fn years(&self, from: Date, to: Date) -> f64 {
+        self.day_count.year_fraction(from, to)
+    }
+
+    /// The published rate, or `None` if it has to be forecast.
+    fn published(&self, date: Date) -> Result<Option<f64>> {
+        if date > self.as_of {
+            return Ok(None);
+        }
+        let rate = self.fixings.and_then(|f| f.get(&date)).copied();
+        // Today's rate may not be published yet.
+        if rate.is_none() && date < self.as_of {
+            return Err(Error::MissingFixing {
+                index: self.index.name().to_owned(),
+                date,
+            });
+        }
+        Ok(rate)
+    }
+
+    /// The overnight rate from `from` to `to`, earned for `accrued` years.
+    fn partial(&self, from: Date, to: Date, accrued: f64) -> Growth {
+        Growth::Partial {
+            from: self.forecast.time(from),
+            to: self.forecast.time(to),
+            own: self.years(from, to),
+            accrued,
+        }
+    }
+
+    /// Plain compounding, without visiting the days still to come.
+    #[inline]
+    fn compounded(&self, start: Date, end: Date) -> Result<Interest> {
+        let calendar = self.calendar;
+        let next = |d| calendar.add_business_days(d, 1);
+        let accrued = |from: Date, to: Date| self.years(from.max(start), to.min(end));
+        let mut result = Interest::new(Averaging::Compounded);
+
+        // `fix` is both the fixing date and the start of the overnight deposit. If
+        // the period starts on a holiday, the first deposit started before it.
+        let mut fix = calendar.adjust(start, Convention::Preceding)?;
+        while fix < end && fix <= self.as_of {
+            let Some(rate) = self.published(fix)? else {
+                break;
+            };
+            let to = next(fix)?;
+            result.fix(rate, accrued(fix, to));
+            fix = to;
+        }
+        if fix < start {
+            let to = next(fix)?;
+            result.ahead.push(self.partial(fix, to, accrued(fix, to)));
+            fix = to;
+        }
+        let whole_end = calendar.adjust(end, Convention::Preceding)?;
+        if fix < whole_end {
+            result.ahead.push(Growth::Ratio {
+                from: self.forecast.time(fix),
+                to: self.forecast.time(whole_end),
+            });
+            fix = whole_end;
+        }
+        if fix < end {
+            let to = next(fix)?;
+            result.ahead.push(self.partial(fix, to, accrued(fix, to)));
+        }
+        Ok(result)
+    }
+
+    /// Any way of averaging, day by day. Also returns the years over which rates
+    /// were observed.
+    #[inline(never)]
+    fn daily(&self, start: Date, end: Date, rules: OvernightAccrual) -> Result<(Interest, f64)> {
+        let calendar = self.calendar;
+        let lookback = rules.lookback();
+        let first = calendar.adjust(start, Convention::Preceding)?;
+        let last = calendar.adjust(end, Convention::Following)?;
+        // Rate `i` is published on `days[i]` and applies from `days[i + lookback]`.
+        let days: Vec<Date> = calendar
+            .business_days(calendar.add_business_days(first, -lookback)?, last)
+            .collect();
+        let applied = &days[lookback as usize..];
+        let count = applied.len() - 1;
+        rules.check_period(count)?;
+        let last_used = count - 1 - rules.lockout() as usize;
+        let shifted = rules.observation_shift() && lookback > 0;
+
+        let mut result = Interest::new(rules.averaging());
+        for i in 0..count {
+            let used = i.min(last_used);
+            let (from, to) = (days[used], days[used + 1]);
+            let accrued = if shifted {
+                self.years(days[i], days[i + 1])
+            } else {
+                self.years(applied[i].max(start), applied[i + 1].min(end))
+            };
+            if let Some(rate) = self.published(from)? {
+                result.fix(rate, accrued);
+                continue;
             }
+            let growth = self.partial(from, to, accrued);
+            // Days that compound over their own length telescope.
+            let whole = rules.averaging() == Averaging::Compounded
+                && i == used
+                && accrued == self.years(from, to);
+            match (growth, result.ahead.last_mut()) {
+                (Growth::Partial { from, to, .. }, Some(Growth::Ratio { to: end, .. }))
+                    if whole && *end == from =>
+                {
+                    *end = to;
+                }
+                (Growth::Partial { from, to, .. }, _) if whole => {
+                    result.ahead.push(Growth::Ratio { from, to });
+                }
+                _ => result.ahead.push(growth),
+            }
+        }
+        let observed = if shifted {
+            self.years(days[0], days[count])
+        } else {
+            self.years(start, end)
         };
-        let to = next(fix)?;
-        known *= 1.0 + rate * years(fix.max(start), to.min(end));
-        fix = to;
+        Ok((result, observed))
     }
+}
 
-    let mut ahead = Vec::new();
-    let partial = |from: Date, to: Date| Growth::Partial {
-        from: forecast.time(from),
-        to: forecast.time(to),
-        own: years(from, to),
-        accrued: years(from.max(start), to.min(end)),
-    };
-    if fix < start {
-        let to = next(fix)?;
-        ahead.push(partial(fix, to));
-        fix = to;
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn day_by_day_gives_the_shortcut() {
+        let as_of: Date = "2026-03-16".parse().unwrap();
+        let observer = Observer {
+            index: OvernightIndex::Sofr,
+            calendar: OvernightIndex::Sofr.calendar(),
+            day_count: OvernightIndex::Sofr.day_count(),
+            as_of,
+            fixings: None,
+            forecast: Clock {
+                reference: as_of,
+                day_count: DayCount::Actual365Fixed,
+            },
+        };
+        // Business days, and starts and ends on weekends and Independence Day.
+        let days = ["2026-03-16", "2026-03-21", "2026-07-03", "2026-07-05"];
+        for start in days {
+            for end in ["2026-10-01", "2026-10-03", "2026-07-06"] {
+                let (start, end) = (start.parse().unwrap(), end.parse().unwrap());
+                let (daily, _) = observer
+                    .daily(start, end, OvernightAccrual::default())
+                    .unwrap();
+                assert_eq!(daily, observer.compounded(start, end).unwrap());
+            }
+        }
     }
-    let whole_end = calendar.adjust(end, Convention::Preceding)?;
-    if fix < whole_end {
-        ahead.push(Growth::Ratio {
-            from: forecast.time(fix),
-            to: forecast.time(whole_end),
-        });
-        fix = whole_end;
-    }
-    if fix < end {
-        ahead.push(partial(fix, next(fix)?));
-    }
-    Ok((known, ahead))
 }

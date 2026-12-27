@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from datetime import date
 from typing import Final, SupportsFloat, SupportsIndex, final
 
-__all__ = ["__version__", "Calendar", "Market", "OvernightSwap", "Schedule", "SwapValue", "price_many", "scenarios", "year_fraction"]
+__all__ = ["__version__", "Calendar", "Index", "Market", "OvernightSwap", "Schedule", "SwapValue", "price_many", "scenarios", "year_fraction"]
 
 __version__: Final[str]
 
@@ -18,10 +18,10 @@ class Calendar:
     """
     A business-day calendar.
 
-    Names: "TARGET", "US" (settlement), "US-GOVT", "US-SOFR", "NYSE", "CA"
-    (settlement), "TSX", "UK", "DE" (settlement), "FRANKFURT", "XETRA", "EUREX",
-    "EUWAX", "FR" (settlement), "PARIS", "JP", "CH", and "NONE", where every day
-    is a business day. Join names with a plus sign, as in "US+UK", for a calendar
+    Names: "TARGET", "US" (federal employees), "US-FED" (Federal Reserve Banks,
+    for dollar payments), "US-GOVT", "US-SOFR", "NYSE", "CA" (banks), "TSX", "UK",
+    "DE" (banks), "FRANKFURT", "XETRA", "EUREX", "EUWAX", "FR" (public holidays),
+    "PARIS", "JP", "CH", and "NONE", where every day is a business day. Join names with a plus sign, as in "US+UK", for a calendar
     that is open only when all of them are.
 
     Conventions for moving a date to a business day are "unadjusted",
@@ -65,6 +65,61 @@ class Calendar:
         """
 
 @final
+class Index:
+    """
+    A published interest rate.
+
+    Overnight: "ESTR", "SOFR", "SONIA", "TONA", "SARON" and "CORRA". Term:
+    "EURIBOR-1W", "EURIBOR-1M", "EURIBOR-3M", "EURIBOR-6M" and "EURIBOR-12M".
+    Functions that take an index expect its name.
+    """
+    def __eq__(self, value: object, /) -> bool: ...
+    def __hash__(self, /) -> int: ...
+    def __ne__(self, value: object, /) -> bool: ...
+    def __new__(cls, /, name: str) -> Index:
+        """
+        Look up an index by name.
+        """
+    def __repr__(self, /) -> str: ...
+    @property
+    def calendar(self, /) -> Calendar:
+        """
+        Calendar on which the rate is published.
+        """
+    @property
+    def currency(self, /) -> str:
+        """
+        Currency code, such as "EUR".
+        """
+    @property
+    def day_count(self, /) -> str:
+        """
+        Day count used to accrue the rate.
+        """
+    def fixing_date(self, /, value_date: date) -> date:
+        """
+        Day on which the rate of a loan starting on `value_date` is fixed.
+        """
+    def maturity_date(self, /, value_date: date) -> date:
+        """
+        End of the loan starting on `value_date`.
+        """
+    @property
+    def name(self, /) -> str:
+        """
+        Name of the index, its curve and its fixings.
+        """
+    @property
+    def tenor(self, /) -> str:
+        """
+        Length of the loan, such as "3M".
+        """
+    def value_date(self, /, fixing_date: date) -> date:
+        """
+        Start of the loan whose rate is fixed on `fixing_date`.
+        """
+
+@final
 class Market:
     """
     An immutable snapshot of the evaluation date, curves and fixings.
@@ -103,6 +158,13 @@ class Market:
         """
         Quotes of a curve, by label, in the order they were given.
         """
+    def rate(self, /, index: str, fixing_date: date) -> float:
+        """
+        The rate of an index fixed on a given day.
+
+        Past rates come from fixings and future ones from the curve named after
+        the index. Today's is forecast unless its fixing is present.
+        """
     def with_fixings(self, /, index: str, rates: dict[date, float]) -> Market:
         """
         Add published rates of an index, by date.
@@ -114,13 +176,13 @@ class Market:
         The curve starts on `reference`, or on the evaluation date if omitted.
         `day_count` is a name accepted by `year_fraction`, except "ACT/ACT ISMA".
         """
-    def with_ois_curve(self, /, index: str, quotes: dict[str, float], *, payment_lag: SupportsIndex = 0) -> Market:
+    def with_ois_curve(self, /, index: str, quotes: dict[str, float], *, payment_lag: SupportsIndex = 0, step: str = "1Y", averaging: str = "compounded", lookback: SupportsIndex = 0, lockout: SupportsIndex = 0, observation_shift: bool = False) -> Market:
         """
         Add an overnight index's curve, solved from quoted rates.
 
         Labels are "ON", "TN" or a swap tenor such as "10Y". The curve is named
-        after the index. `payment_lag` is that of the quoted swaps, in business
-        days.
+        after the index. The other arguments describe the quoted swaps and mean
+        the same as in `OvernightSwap.from_tenor`.
         """
     def with_quote(self, /, curve: str, label: str, rate: SupportsFloat | SupportsIndex) -> Market:
         """
@@ -134,9 +196,9 @@ class Market:
 @final
 class OvernightSwap:
     """
-    An overnight indexed swap: a fixed rate against a compounded overnight rate.
+    An overnight indexed swap: a fixed rate against an averaged overnight rate.
 
-    Both legs pay yearly. The swap holds no market data, so one swap can be
+    Both legs pay on the same dates. The swap holds no market data, so one swap can be
     priced against any number of markets.
     """
     def __repr__(self, /) -> str: ...
@@ -151,15 +213,21 @@ class OvernightSwap:
         The fixed rate.
         """
     @staticmethod
-    def from_tenor(tenor: str, *, index: str = "ESTR", trade_date: date | None = None, start: date | None = None, fixed_rate: SupportsFloat | SupportsIndex = 0.0, notional: SupportsFloat | SupportsIndex = 1.0, receive_fixed: bool = False, spread: SupportsFloat | SupportsIndex = 0.0, payment_lag: SupportsIndex = 0, discount_curve: str | None = None) -> OvernightSwap:
+    def from_tenor(tenor: str, *, index: str = "ESTR", trade_date: date | None = None, start: date | None = None, fixed_rate: SupportsFloat | SupportsIndex = 0.0, notional: SupportsFloat | SupportsIndex = 1.0, receive_fixed: bool = False, spread: SupportsFloat | SupportsIndex = 0.0, payment_lag: SupportsIndex = 0, discount_curve: str | None = None, step: str = "1Y", averaging: str = "compounded", lookback: SupportsIndex = 0, lockout: SupportsIndex = 0, observation_shift: bool = False) -> OvernightSwap:
         """
         Create a swap from its length.
 
-        Give either `trade_date`, for the index's usual start two business days
-        later, or an explicit `start`. The holder pays the fixed rate unless
+        Give either `trade_date`, for the index's usual start zero to two
+        business days later, or an explicit `start`. The holder pays the fixed rate unless
         `receive_fixed` is true. `spread` is added to the overnight rate, and
         `payment_lag` is in business days. Cash flows are discounted on the
         index's own curve unless `discount_curve` names another.
+
+        Payments are `step` apart. Overnight rates are "compounded", or averaged
+        if `averaging` is "simple". `lookback` uses rates from that many business
+        days earlier, and `observation_shift` also takes their day weights from
+        those dates. `lockout` repeats one rate for the last business days of
+        each period.
         """
     @property
     def notional(self, /) -> float:

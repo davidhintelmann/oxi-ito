@@ -17,6 +17,7 @@ from ._exceptions import (
 )
 from ._native import (
     Calendar,
+    Index,
     Market,
     OvernightSwap,
     Schedule,
@@ -30,6 +31,7 @@ from ._native import (
 __all__ = [
     "Calendar",
     "ConvergenceError",
+    "Index",
     "InvalidInputError",
     "Market",
     "MissingDataError",

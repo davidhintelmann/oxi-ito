@@ -81,4 +81,32 @@ assert!(swap.price(&market).is_ok());
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
+# Other currencies and conventions
+
+By default swaps pay yearly, with no payment lag, and compound each day's rate.
+Give the terms of the swaps you quote and trade:
+
+```
+use oxi_ito::{Date, Market, OisCurve, OvernightAccrual, OvernightIndex::Corra, OvernightSwap};
+
+let today = Date::new(2026, 3, 16)?;
+let half_year = "6M".parse()?;
+let quoted = OisCurve::new(Corra, vec!["1Y".parse()?, "2Y".parse()?])?
+    .with_step(half_year)
+    .with_payment_lag(1)?;
+let market = Market::new(today).with_quoted_curve("CORRA", quoted, vec![0.0225, 0.0231])?;
+
+let swap = OvernightSwap::new(Corra, today, "2Y".parse()?)?
+    .with_step(half_year)?
+    .with_payment_lag(1)?;
+assert!((swap.price(&market)?.fair_rate.unwrap() - 0.0231).abs() < 1e-10);
+
+// Averaged, using each rate five business days later. Starting sooner would need
+// rates published before today.
+let averaged = OvernightSwap::starting(Corra, Date::new(2026, 4, 1)?, "1Y".parse()?)?
+    .with_accrual(OvernightAccrual::simple().with_lookback(5)?);
+assert!(averaged.price(&market)?.fair_rate.is_some());
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
 Next: [scenarios and sensitivities](crate::guide::risk).
