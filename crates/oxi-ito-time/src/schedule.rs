@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Ported from QuantLib v1.44.1: ql/time/schedule.cpp (forward and backward
-// generation)
+// generation), and reference periods from ql/cashflows/fixedratecoupon.cpp
 // Copyright (C) 2006, 2007, 2008, 2010, 2011, 2015 Ferdinando Ametrano
 // Copyright (C) 2000, 2001, 2002, 2003 RiskMap srl
 // Copyright (C) 2009, 2012 StatPro Italia srl
+// Copyright (C) 2003, 2004, 2007 StatPro Italia srl
+// Copyright (C) 2007 Piter Dias
+// Copyright (C) 2010 Ferdinando Ametrano
+// Copyright (C) 2017 Joseph Jeisman
+// Copyright (C) 2017 Fabrice Lecuyer
 
 use crate::{Calendar, Convention, Date, DateError, Tenor, TimeUnit};
 
@@ -13,6 +18,24 @@ pub struct Schedule {
     dates: Vec<Date>,
     /// One entry per period.
     regular: Vec<bool>,
+    step: Option<Step>,
+}
+
+/// How to count one full period from a date.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Step {
+    tenor: Tenor,
+    calendar: Calendar,
+    convention: Convention,
+    end_of_month: bool,
+}
+
+impl Step {
+    fn from(self, date: Date, periods: i32) -> Result<Date, DateError> {
+        let tenor = self.tenor.times(periods)?;
+        self.calendar
+            .advance(date, tenor, self.convention, self.end_of_month)
+    }
 }
 
 /// Settings for a [`Schedule`], starting from [`Schedule::builder`].
@@ -195,7 +218,17 @@ impl ScheduleBuilder {
                 "{start} to {end} has dates out of order after adjustment"
             ));
         }
-        Ok(Schedule { dates, regular })
+        let step = Step {
+            tenor: self.step,
+            calendar: self.calendar,
+            convention: self.convention,
+            end_of_month: self.end_of_month,
+        };
+        Ok(Schedule {
+            dates,
+            regular,
+            step: Some(step),
+        })
     }
 }
 
@@ -255,7 +288,31 @@ impl Schedule {
             ));
         }
         let regular = vec![true; dates.len() - 1];
-        Ok(Self { dates, regular })
+        Ok(Self {
+            dates,
+            regular,
+            step: None,
+        })
+    }
+
+    /// Says how long the periods of [`from_dates`](Self::from_dates) are meant to
+    /// be, and which of them have that full length.
+    pub fn with_step(mut self, step: Tenor, regular: Vec<bool>) -> Result<Self, DateError> {
+        if regular.len() != self.regular.len() || step.count() <= 0 {
+            return Err(DateError::Schedule(format!(
+                "expected a positive step and {} flags, got {step} and {}",
+                self.regular.len(),
+                regular.len()
+            )));
+        }
+        self.regular = regular;
+        self.step = Some(Step {
+            tenor: step,
+            calendar: Calendar::None,
+            convention: Convention::Unadjusted,
+            end_of_month: false,
+        });
+        Ok(self)
     }
 
     /// Accrual dates, first to last. There are always at least two.
@@ -266,6 +323,32 @@ impl Schedule {
     /// Whether each period has the full length of the step.
     pub fn regular(&self) -> &[bool] {
         &self.regular
+    }
+
+    /// Time between dates, unless the dates were given without one.
+    pub fn step(&self) -> Option<Tenor> {
+        self.step.map(|s| s.tenor)
+    }
+
+    /// The full coupon period that each period belongs to, which is what
+    /// [`DayCount::year_fraction_in`](crate::DayCount::year_fraction_in) asks for.
+    ///
+    /// These are the periods themselves, except for a first or last period of
+    /// unusual length.
+    pub fn reference_periods(&self) -> Result<Vec<(Date, Date)>, DateError> {
+        let mut periods: Vec<_> = self.periods().collect();
+        let Some(step) = self.step else {
+            return Ok(periods);
+        };
+        let last = periods.len() - 1;
+        if !self.regular[last] {
+            periods[last].1 = step.from(periods[last].0, 1)?;
+        }
+        if !self.regular[0] {
+            let end = self.dates[1];
+            periods[0] = (step.from(end, -1)?, end);
+        }
+        Ok(periods)
     }
 
     /// Consecutive (start, end) pairs.

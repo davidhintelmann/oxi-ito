@@ -107,16 +107,18 @@ impl Interest {
         }
     }
 
-    /// Compounded overnight interest between two dates, for a single period.
+    /// Overnight interest for a single period from `start` to `end`, counting
+    /// only what is earned before `until`. Also returns the years over which rates
+    /// were observed.
     #[inline(never)]
-    pub(crate) fn compounded(
+    pub(crate) fn single(
         index: OvernightIndex,
-        start: Date,
-        end: Date,
+        (start, end, until): (Date, Date, Date),
+        rules: OvernightAccrual,
         as_of: Date,
         fixings: Option<&Fixings>,
         forecast: Clock,
-    ) -> Result<Self> {
+    ) -> Result<(Self, f64)> {
         let observer = Observer {
             index,
             calendar: index.calendar(),
@@ -125,7 +127,11 @@ impl Interest {
             fixings,
             forecast,
         };
-        observer.compounded(start, end)
+        if rules.is_plain() {
+            let interest = observer.compounded(start, until)?;
+            return Ok((interest, observer.years(start, until)));
+        }
+        observer.daily(start, end, until, rules)
     }
 
     #[inline(always)]
@@ -197,7 +203,7 @@ impl SwapPlan {
             let (interest, scale) = if rules.is_plain() {
                 (observer.compounded(start, end)?, 1.0)
             } else {
-                let (interest, observed) = observer.daily(start, end, rules)?;
+                let (interest, observed) = observer.daily(start, end, end, rules)?;
                 (interest, accrual / observed)
             };
             periods.push(Period {
@@ -250,6 +256,57 @@ pub(crate) fn published(
         });
     }
     Ok(rate)
+}
+
+/// The rate of one coupon on a term index.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum FloatingRate {
+    /// Already published.
+    Known(f64),
+    /// Read from the forecast curve, over the index's own dates.
+    Forecast { from: f64, to: f64, years: f64 },
+}
+
+impl FloatingRate {
+    /// The rate for a period that starts on `start`.
+    pub(crate) fn new(
+        index: RateIndex,
+        start: Date,
+        as_of: Date,
+        fixings: Option<&Fixings>,
+        forecast: Clock,
+    ) -> Result<Self> {
+        let calendar = index.calendar();
+        let fixing = calendar.add_business_days(start, -index.fixing_days())?;
+        if let Some(rate) = published(index, fixing, as_of, fixings)? {
+            return Ok(Self::Known(rate));
+        }
+        let start = index.value_date(fixing)?;
+        let end = index.maturity_date(start)?;
+        Ok(Self::Forecast {
+            from: forecast.time(start),
+            to: forecast.time(end),
+            years: index.day_count().year_fraction(start, end),
+        })
+    }
+
+    #[inline]
+    pub(crate) fn value<T: Real>(&self, forecast: &View<T>) -> Result<T> {
+        Ok(match *self {
+            Self::Known(rate) => T::from(rate),
+            Self::Forecast { from, to, years } => {
+                (forecast.discount(from)? / forecast.discount(to)? - 1.0) / years
+            }
+        })
+    }
+
+    /// Latest time at which it reads the forecast curve.
+    pub(crate) fn last_time(&self) -> f64 {
+        match *self {
+            Self::Known(_) => 0.0,
+            Self::Forecast { to, .. } => to,
+        }
+    }
 }
 
 /// Splits periods into interest that is already fixed and interest to forecast.
@@ -323,10 +380,16 @@ impl Observer<'_> {
         Ok(result)
     }
 
-    /// Any way of averaging, day by day. Also returns the years over which rates
-    /// were observed.
+    /// Any way of averaging, day by day, up to `until`. Also returns the years over
+    /// which rates were observed.
     #[inline(never)]
-    fn daily(&self, start: Date, end: Date, rules: OvernightAccrual) -> Result<(Interest, f64)> {
+    fn daily(
+        &self,
+        start: Date,
+        end: Date,
+        until: Date,
+        rules: OvernightAccrual,
+    ) -> Result<(Interest, f64)> {
         let calendar = self.calendar;
         let lookback = rules.lookback();
         let first = calendar.adjust(start, Convention::Preceding)?;
@@ -342,13 +405,14 @@ impl Observer<'_> {
         let shifted = rules.observation_shift() && lookback > 0;
 
         let mut result = Interest::new(rules.averaging());
-        for i in 0..count {
+        let counted = applied[..count].partition_point(|&d| d < until);
+        for i in 0..counted {
             let used = i.min(last_used);
             let (from, to) = (days[used], days[used + 1]);
             let accrued = if shifted {
                 self.years(days[i], days[i + 1])
             } else {
-                self.years(applied[i].max(start), applied[i + 1].min(end))
+                self.years(applied[i].max(start), applied[i + 1].min(until))
             };
             if let Some(rate) = self.published(from)? {
                 result.fix(rate, accrued);
@@ -372,9 +436,9 @@ impl Observer<'_> {
             }
         }
         let observed = if shifted {
-            self.years(days[0], days[count])
+            self.years(days[0], days[counted])
         } else {
-            self.years(start, end)
+            self.years(start, until)
         };
         Ok((result, observed))
     }
@@ -405,7 +469,7 @@ mod tests {
             for end in ["2026-10-01", "2026-10-03", "2026-07-06"] {
                 let (start, end) = (start.parse().unwrap(), end.parse().unwrap());
                 let (daily, _) = observer
-                    .daily(start, end, OvernightAccrual::default())
+                    .daily(start, end, end, OvernightAccrual::default())
                     .unwrap();
                 assert_eq!(daily, observer.compounded(start, end).unwrap());
             }

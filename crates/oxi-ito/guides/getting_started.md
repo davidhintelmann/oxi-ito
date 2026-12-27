@@ -109,4 +109,31 @@ assert!(averaged.price(&market)?.fair_rate.is_some());
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
+# Bonds
+
+Conversions between price and yield need only a settlement date. Values on a curve
+need a market, like swaps:
+
+```
+use oxi_ito::{Bond, Calendar, Convention, Date, Market, OvernightIndex::Sofr, Schedule};
+
+let (start, end) = (Date::new(2024, 11, 15)?, Date::new(2034, 11, 15)?);
+let bond = Bond::fixed_rate(0.0425, Schedule::builder(start, end, "6M".parse()?).build()?)?
+    .with_calendar(Calendar::UsGovernmentBond, Convention::Following)
+    .with_discount_curve("SOFR");
+
+let today = Date::new(2026, 3, 16)?;
+let settlement = bond.settlement_date(today)?;
+let price = bond.clean_price_at(0.041, settlement)?;
+assert!((bond.yield_at(price, settlement)? - 0.041).abs() < 1e-10);
+
+let market = Market::new(today).with_ois_curve(Sofr, &[("1Y", 0.036), ("10Y", 0.038)])?;
+let spread = bond.z_spread(&market, price, Some(2))?;
+let value = bond.with_z_spread(spread, Some(2))?.price(&market)?;
+assert!((value.clean_price - price).abs() < 1e-9);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+`FloatingRateBond`, `Deposit`, `Fra` and `RateFuture` are priced the same way.
+
 Next: [scenarios and sensitivities](crate::guide::risk).

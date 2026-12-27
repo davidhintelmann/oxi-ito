@@ -202,9 +202,7 @@ fn isma(start: Date, end: Date, period: (Date, Date)) -> Result<f64, DateError> 
         return Ok(isma(start, from, before)? + isma(from, end, (from, to))?);
     }
     if start < from {
-        return Err(DateError::ReferencePeriod(format!(
-            "{from} to {to} lies inside the accrual from {start} to {end}"
-        )));
+        return Ok(isma(start, from, period)? + isma(from, end, period)?);
     }
     // Finish this period, then count whole ones after it.
     let mut sum = isma(start, to, (from, to))?;

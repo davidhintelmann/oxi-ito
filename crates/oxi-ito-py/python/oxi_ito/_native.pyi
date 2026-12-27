@@ -9,9 +9,161 @@ from collections.abc import Sequence
 from datetime import date
 from typing import Final, SupportsFloat, SupportsIndex, final
 
-__all__ = ["__version__", "Calendar", "Index", "Market", "OvernightSwap", "Schedule", "SwapValue", "TermSwap", "TermSwapValue", "price_many", "scenarios", "year_fraction"]
+__all__ = ["__version__", "Bond", "BondRisk", "BondValue", "Calendar", "Deposit", "DepositValue", "FloatingRateBond", "Fra", "FraValue", "FutureValue", "Index", "Market", "OvernightSwap", "RateFuture", "Schedule", "SwapValue", "TermSwap", "TermSwapValue", "price_many", "scenarios", "year_fraction"]
 
 __version__: Final[str]
+
+@final
+class Bond:
+    """
+    A bond with fixed coupons, or none. Prices are per 100 of face value.
+
+    Methods ending in `_at` convert between clean price and yield for a settlement
+    date, and need no market. `price` discounts on a curve.
+    """
+    def __repr__(self, /) -> str: ...
+    def accrued(self, /, settlement: date) -> float:
+        """
+        Interest accrued on a settlement date. The buyer pays it on top of the clean
+        price. It is negative if the seller keeps the next coupon, and zero after
+        maturity.
+        """
+    def clean_price_at(self, /, bond_yield: SupportsFloat | SupportsIndex, settlement: date) -> float:
+        """
+        Clean price at a yield.
+        """
+    @property
+    def face(self, /) -> float:
+        """
+        The face value held.
+        """
+    @staticmethod
+    def fixed_rate(coupon: SupportsFloat | SupportsIndex | Sequence[float], schedule: Schedule, *, day_count: str = "ACT/ACT ISMA", face: SupportsFloat | SupportsIndex = 100.0, redemption: SupportsFloat | SupportsIndex = 100.0, calendar: str = "NONE", convention: str = "following", settlement_days: SupportsIndex = 1, issue_date: date | None = None, ex_coupon_days: SupportsIndex = 0, ex_coupon_calendar: str | None = None, discount_curve: str | None = None, compounding: str = "compounded", frequency: SupportsIndex | None = None, yield_day_count: str | None = None, yield_to_payment_dates: bool = False) -> Bond:
+        """
+        Create a bond that pays a fixed rate over the periods of a schedule.
+
+        `coupon` is one rate, or a list with a rate for each period, whose last one
+        repeats. Under the default day count every full period pays the same.
+
+        Trades settle `settlement_days` business days of `calendar` after the trade,
+        though not before `issue_date`. Payments due on a holiday move by
+        `convention`, without changing the interest. Trades that settle within
+        `ex_coupon_days` business days before a payment do not include the coupon.
+        Use 6 for UK gilts. They count in `ex_coupon_calendar`, or in `calendar` if
+        omitted; "NONE" counts calendar days. `redemption` is repaid per 100 of
+        `face`.
+
+        `compounding` of yields is "compounded", "simple", "continuous",
+        "simple_then_compounded" (simple up to the next coupon) or
+        "compounded_then_simple" (simple in the last period), with `frequency`
+        periods a year, by default one per coupon. Yields use `yield_day_count`, by
+        default the bond's own, and count time to the scheduled dates even if they
+        are holidays, unless `yield_to_payment_dates` is true.
+        """
+    @property
+    def maturity(self, /) -> date:
+        """
+        Scheduled date of the last payment.
+        """
+    def price(self, /, market: Market) -> BondValue:
+        """
+        Value the bond on its discount curve.
+        """
+    def quote_sensitivities(self, /, market: Market, curve: str) -> dict[str, float]:
+        """
+        Exact derivative of the NPV with respect to each quote of a curve.
+        """
+    def risk_at(self, /, bond_yield: SupportsFloat | SupportsIndex, settlement: date) -> BondRisk:
+        """
+        Durations and convexity at a yield.
+        """
+    def settlement_date(self, /, trade_date: date) -> date:
+        """
+        Date on which a trade settles.
+        """
+    def with_z_spread(self, /, spread: SupportsFloat | SupportsIndex, *, frequency: SupportsIndex | None = None) -> Bond:
+        """
+        Return the same bond, priced with a constant added to the discount curve's
+        zero rates.
+        """
+    def yield_at(self, /, clean_price: SupportsFloat | SupportsIndex, settlement: date) -> float:
+        """
+        Yield at a clean price.
+        """
+    def z_spread(self, /, market: Market, clean_price: SupportsFloat | SupportsIndex, *, frequency: SupportsIndex | None = None) -> float:
+        """
+        Constant to add to the discount curve's zero rates to reach a clean price.
+
+        The rates are compounded `frequency` times a year, or continuously if
+        omitted.
+        """
+    @staticmethod
+    def zero_coupon(maturity: date, *, face: SupportsFloat | SupportsIndex = 100.0, redemption: SupportsFloat | SupportsIndex = 100.0, calendar: str = "NONE", convention: str = "following", settlement_days: SupportsIndex = 1, issue_date: date | None = None, discount_curve: str | None = None, compounding: str = "compounded", frequency: SupportsIndex | None = None, yield_day_count: str = "ACT/ACT ISMA", yield_to_payment_dates: bool = False) -> Bond:
+        """
+        Create a bond that pays only at maturity.
+
+        Arguments mean the same as in `fixed_rate`. Yields compound once a year by
+        default; use `frequency=2` for US and UK strips.
+        """
+
+@final
+class BondRisk:
+    """
+    How a bond's price reacts to its yield.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def basis_point_value(self, /) -> float:
+        """
+        Change in the value of the face held for a yield one basis point higher.
+        """
+    @property
+    def convexity(self, /) -> float:
+        """
+        Second derivative of the dirty price by the yield, over the price.
+        """
+    @property
+    def macaulay_duration(self, /) -> float:
+        """
+        Average time to payment in years, weighted by present value.
+        """
+    @property
+    def modified_duration(self, /) -> float:
+        """
+        Relative fall in the dirty price per unit of yield.
+        """
+
+@final
+class BondValue:
+    """
+    The value of a bond on a curve. Prices are per 100 of face value.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def accrued(self, /) -> float:
+        """
+        Interest accrued on the settlement date.
+        """
+    @property
+    def clean_price(self, /) -> float:
+        """
+        Price without accrued interest, as quoted.
+        """
+    @property
+    def dirty_price(self, /) -> float:
+        """
+        Price including accrued interest, as paid.
+        """
+    @property
+    def npv(self, /) -> float:
+        """
+        Value today of all payments to the bond's holder, for the face held.
+        """
+    @property
+    def settlement(self, /) -> date:
+        """
+        When a trade made on the market date settles. Prices are for that day.
+        """
 
 @final
 class Calendar:
@@ -63,6 +215,187 @@ class Calendar:
     def name(self, /) -> str:
         """
         The calendar's name.
+        """
+
+@final
+class Deposit:
+    """
+    A loan with one interest payment, made with the repayment.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def end(self, /) -> date:
+        """
+        Day on which it is repaid.
+        """
+    @staticmethod
+    def from_tenor(tenor: str, *, index: str, trade_date: date | None = None, start: date | None = None, fixed_rate: SupportsFloat | SupportsIndex = 0.0, notional: SupportsFloat | SupportsIndex = 1.0, receive_fixed: bool = True, discount_curve: str | None = None) -> Deposit:
+        """
+        Create a deposit from its length.
+
+        Give either `trade_date`, for a start on the usual spot date, or an explicit
+        `start`. Dates and day count are those of the market of `index`. The holder
+        lends the notional, or borrows it if `receive_fixed` is false. The index's
+        own curve discounts the loan unless `discount_curve` names another.
+        """
+    def price(self, /, market: Market) -> DepositValue:
+        """
+        Value the deposit in a market.
+        """
+    def quote_sensitivities(self, /, market: Market, curve: str) -> dict[str, float]:
+        """
+        Exact derivative of the NPV with respect to each quote of a curve.
+        """
+    @property
+    def start(self, /) -> date:
+        """
+        Day on which the money is lent.
+        """
+
+@final
+class DepositValue:
+    """
+    The value of a deposit.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def fair_rate(self, /) -> float | None:
+        """
+        Rate that makes the deposit worth zero, or None once the money is lent.
+        """
+    @property
+    def npv(self, /) -> float:
+        """
+        Net present value.
+        """
+
+@final
+class FloatingRateBond:
+    """
+    A bond whose coupons follow a published rate, plus a spread.
+
+    Term rates are fixed before each period. Overnight rates are averaged over it;
+    `averaging`, `lookback`, `lockout` and `observation_shift` mean the same as in
+    `OvernightSwap.from_tenor`. Coupons have no floor, so they can be negative.
+
+    The index's own curve discounts the bond unless `discount_curve` names another,
+    and its day count applies unless `day_count` gives another. Other arguments mean
+    the same as in `Bond.fixed_rate`.
+    """
+    def __new__(cls, /, index: str, schedule: Schedule, *, spread: SupportsFloat | SupportsIndex = 0.0, day_count: str | None = None, face: SupportsFloat | SupportsIndex = 100.0, redemption: SupportsFloat | SupportsIndex = 100.0, calendar: str = "NONE", convention: str = "following", settlement_days: SupportsIndex = 1, issue_date: date | None = None, ex_coupon_days: SupportsIndex = 0, ex_coupon_calendar: str | None = None, discount_curve: str | None = None, averaging: str = "compounded", lookback: SupportsIndex = 0, lockout: SupportsIndex = 0, observation_shift: bool = False) -> FloatingRateBond:
+        """
+        Create a bond.
+        """
+    def __repr__(self, /) -> str: ...
+    @property
+    def face(self, /) -> float:
+        """
+        The face value held.
+        """
+    def price(self, /, market: Market) -> BondValue:
+        """
+        Value the bond on its discount curve.
+        """
+    def quote_sensitivities(self, /, market: Market, curve: str) -> dict[str, float]:
+        """
+        Exact derivative of the NPV with respect to each quote of a curve.
+        """
+    def settlement_date(self, /, trade_date: date) -> date:
+        """
+        Date on which a trade settles.
+        """
+    def with_z_spread(self, /, spread: SupportsFloat | SupportsIndex, *, frequency: SupportsIndex | None = None) -> FloatingRateBond:
+        """
+        Return the same bond, priced with a constant added to the discount curve's
+        zero rates.
+        """
+    def z_spread(self, /, market: Market, clean_price: SupportsFloat | SupportsIndex, *, frequency: SupportsIndex | None = None) -> float:
+        """
+        Constant to add to the discount curve's zero rates to reach a clean price.
+
+        The rates are compounded `frequency` times a year, or continuously if
+        omitted. The rates that set the coupons do not move.
+        """
+
+@final
+class Fra:
+    """
+    A forward rate agreement: one exchange of a fixed rate for a term rate.
+
+    It settles in cash at the start of the interest period, for the rate difference
+    discounted at the term rate itself.
+
+    Give either `trade_date` and `months`, for a period starting so many months
+    after the spot date, or an explicit `start`. The holder pays the fixed rate
+    unless `receive_fixed` is true. The index's own curve discounts the settlement
+    unless `discount_curve` names another.
+    """
+    def __new__(cls, /, index: str, *, trade_date: date | None = None, months: SupportsIndex | None = None, start: date | None = None, fixed_rate: SupportsFloat | SupportsIndex = 0.0, notional: SupportsFloat | SupportsIndex = 1.0, receive_fixed: bool = False, discount_curve: str | None = None) -> Fra:
+        """
+        Create an agreement.
+        """
+    def __repr__(self, /) -> str: ...
+    @property
+    def end(self, /) -> date:
+        """
+        End of the interest period.
+        """
+    def price(self, /, market: Market) -> FraValue:
+        """
+        Value the agreement in a market.
+        """
+    def quote_sensitivities(self, /, market: Market, curve: str) -> dict[str, float]:
+        """
+        Exact derivative of the NPV with respect to each quote of a curve.
+        """
+    @property
+    def start(self, /) -> date:
+        """
+        Start of the interest period, when the agreement settles.
+        """
+
+@final
+class FraValue:
+    """
+    The value of a forward rate agreement.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def fair_rate(self, /) -> float | None:
+        """
+        Agreed rate that makes the agreement worth zero, or None once settled.
+        """
+    @property
+    def npv(self, /) -> float:
+        """
+        Net present value.
+        """
+    @property
+    def settlement_amount(self, /) -> float:
+        """
+        Cash received at the start of the period, before discounting.
+        """
+
+@final
+class FutureValue:
+    """
+    The value of an interest rate future.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def forward_rate(self, /) -> float:
+        """
+        Forward rate behind the price, without the convexity adjustment.
+        """
+    @property
+    def npv(self, /) -> float:
+        """
+        Gain since the trade, not discounted because exchanges pay it daily.
+        """
+    @property
+    def price(self, /) -> float:
+        """
+        Price of the future.
         """
 
 @final
@@ -276,6 +609,43 @@ class OvernightSwap:
         """
 
 @final
+class RateFuture:
+    """
+    A three-month interest rate future, quoted as 100 less a rate in percent.
+
+    `contract` is the month in which its three months start, such as "2026-06".
+    The index is an overnight rate, compounded daily between two third Wednesdays,
+    or "EURIBOR-3M".
+
+    `notional` is contracts times contract size, and negative for futures sold.
+    Gains count from `traded_price`. `convexity` is how far the future's rate lies
+    above the forward rate; 0.0001 is one basis point.
+    """
+    def __new__(cls, /, index: str, contract: str, *, notional: SupportsFloat | SupportsIndex = 1.0, traded_price: SupportsFloat | SupportsIndex = 100.0, convexity: SupportsFloat | SupportsIndex = 0.0) -> RateFuture:
+        """
+        Create a future.
+        """
+    def __repr__(self, /) -> str: ...
+    @property
+    def end(self, /) -> date:
+        """
+        End of the three months.
+        """
+    def price(self, /, market: Market) -> FutureValue:
+        """
+        Value the future in a market.
+        """
+    def quote_sensitivities(self, /, market: Market, curve: str) -> dict[str, float]:
+        """
+        Exact derivative of the gain with respect to each quote of a curve.
+        """
+    @property
+    def start(self, /) -> date:
+        """
+        Start of the three months.
+        """
+
+@final
 class Schedule:
     """
     The accrual dates of a leg, one every `step` from `start` to `end`.
@@ -298,6 +668,14 @@ class Schedule:
     def dates(self, /) -> list[date]:
         """
         Accrual dates, first to last.
+        """
+    @staticmethod
+    def from_dates(dates: Sequence[date], *, step: str | None = None, regular: Sequence[bool] | None = None) -> Schedule:
+        """
+        Create a schedule from dates already known.
+
+        Bonds also need the `step` between full coupons to work out yields. All
+        periods count as full ones unless `regular` says otherwise for each.
         """
     @property
     def regular(self, /) -> list[bool]:

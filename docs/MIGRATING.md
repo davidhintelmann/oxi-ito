@@ -24,4 +24,5 @@ In Rust:
 - In `oxi-ito-math`, `LogLinear` is replaced by `Nodes`, which offers three
   interpolations. `LogLinear::new(times, values)` becomes
   `Nodes::new(Interpolation::FlatForward, times, values)`.
+- `Schedule`s compare equal only if their steps are equal too.
 - Curves reject the new `DayCount::ActualActualIsma`, which needs coupon periods.

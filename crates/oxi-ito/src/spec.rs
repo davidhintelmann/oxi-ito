@@ -141,7 +141,7 @@ impl Common {
 }
 
 /// Refuses inputs that do not exist for an index.
-fn check_input(index: RateIndex, input: CurveInput) -> Result<()> {
+pub(crate) fn check_input(index: RateIndex, input: CurveInput) -> Result<()> {
     let positive = |t: Tenor| t.count() > 0;
     match (input, index) {
         (CurveInput::Swap(t), _) if t.unit() == TimeUnit::Days || !positive(t) => {

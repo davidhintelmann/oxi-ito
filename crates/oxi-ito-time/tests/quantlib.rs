@@ -153,10 +153,16 @@ fn day_counts_match() {
     }
     for case in data["referenced"].as_array().unwrap() {
         let period = (date(&case[2]), date(&case[3]));
-        let years =
-            DayCount::ActualActualIsma.year_fraction_in(date(&case[0]), date(&case[1]), period);
+        let (start, end) = (date(&case[0]), date(&case[1]));
+        let isma = |a, b| DayCount::ActualActualIsma.year_fraction_in(a, b, period);
+        let years = isma(start, end);
         match case[4].as_f64() {
             Some(expected) => assert!((years.unwrap() - expected).abs() <= 1e-14, "{case}"),
+            // QuantLib refuses dates on both sides of the period; here they add up.
+            None if start < period.0 && end > period.1 => {
+                let parts = isma(start, period.0).unwrap() + isma(period.0, end).unwrap();
+                assert_eq!(years.unwrap(), parts, "{case}");
+            }
             None => assert!(
                 matches!(years, Err(DateError::ReferencePeriod(_))),
                 "{case}"
