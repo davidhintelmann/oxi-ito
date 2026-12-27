@@ -10,6 +10,7 @@ Numbers may differ by 1e-12 relative, which allows for platform libm changes.
 import json
 import math
 import pathlib
+import random
 import sys
 
 import QuantLib as ql
@@ -32,14 +33,134 @@ TODAY = ql.Date(5, 2, 2009)
 TARGET = ql.TARGET()
 
 
-def calendar():
-    """TARGET weekday holidays, and business-day adjustment samples."""
-    first, last = ql.Date(1, 1, 1990), ql.Date(31, 12, 2100)
-    return {
-        "from": first.ISO(),
-        "to": last.ISO(),
-        "weekday_holidays": [d.ISO() for d in TARGET.holidayList(first, last)],
+CALENDARS = {
+    "TARGET": TARGET,
+    "US": ql.UnitedStates(ql.UnitedStates.Settlement),
+    "US-GOVT": ql.UnitedStates(ql.UnitedStates.GovernmentBond),
+    "US-SOFR": ql.UnitedStates(ql.UnitedStates.SOFR),
+    "NYSE": ql.UnitedStates(ql.UnitedStates.NYSE),
+    "CA": ql.Canada(ql.Canada.Settlement),
+    "TSX": ql.Canada(ql.Canada.TSX),
+    "UK": ql.UnitedKingdom(ql.UnitedKingdom.Settlement),
+    "DE": ql.Germany(ql.Germany.Settlement),
+    "FRANKFURT": ql.Germany(ql.Germany.FrankfurtStockExchange),
+    "XETRA": ql.Germany(ql.Germany.Xetra),
+    "EUREX": ql.Germany(ql.Germany.Eurex),
+    "EUWAX": ql.Germany(4),  # Euwax, which QuantLib-Python does not name
+    "FR": ql.France(ql.France.Settlement),
+    "PARIS": ql.France(ql.France.Exchange),
+    "JP": ql.Japan(),
+    "CH": ql.Switzerland(),
+}
+CALENDARS["US+UK"] = ql.JointCalendar(CALENDARS["US"], CALENDARS["UK"], ql.JoinHolidays)
+CONVENTIONS = {
+    "unadjusted": ql.Unadjusted, "following": ql.Following, "preceding": ql.Preceding,
+    "modified_following": ql.ModifiedFollowing, "modified_preceding": ql.ModifiedPreceding,
+}
+
+
+def calendars():
+    """Weekday holidays of every calendar as "MMDD" lists, by year."""
+    result = {}
+    for name, calendar in CALENDARS.items():
+        years = {str(y): [] for y in range(1901, 2200)}
+        # holidayList cannot reach QuantLib's last date, a Tuesday.
+        last = ql.Date(31, 12, 2199)
+        closed = list(calendar.holidayList(ql.Date(1, 1, 1901), last - 1))
+        for d in closed + ([] if calendar.isBusinessDay(last) else [last]):
+            years[str(d.year())].append(f"{d.month():02}{d.dayOfMonth():02}")
+        result[name] = {y: " ".join(days) for y, days in years.items()}
+    return result
+
+
+def day_counts():
+    """Year fractions, with and without a reference period."""
+    aa, t = ql.ActualActual, ql.Thirty360
+    counters = {
+        "ACT/360": ql.Actual360(), "ACT/365F": ql.Actual365Fixed(),
+        "ACT/ACT ISDA": aa(aa.ISDA), "ACT/ACT ISMA": aa(aa.ISMA),
+        "30/360 US": t(t.USA), "30/360": t(t.BondBasis), "30E/360": t(t.European),
     }
+    rng = random.Random(1)
+    days = [ql.Date(*d) for d in (
+        (28, 2, 2023), (28, 2, 2024), (29, 2, 2024), (1, 3, 2024), (30, 1, 2024), (31, 1, 2024),
+        (30, 8, 2024), (31, 8, 2024), (31, 12, 2024), (1, 1, 2025), (28, 2, 2025), (31, 3, 2025))]
+    pairs = [(a, b) for a in days for b in days]
+    first = ql.Date(1, 1, 1990)
+    pairs += [(first + rng.randrange(20000), first + rng.randrange(20000)) for _ in range(150)]
+    plain = [[a.ISO(), b.ISO(), {n: c.yearFraction(a, b) for n, c in counters.items()}]
+             for a, b in pairs]
+    # Coupon periods with accruals inside, before and across them.
+    referenced = []
+    isma = counters["ACT/ACT ISMA"]
+    for months in (1, 3, 6, 12):
+        for _ in range(60):
+            start = first + rng.randrange(15000)
+            end = start + ql.Period(months, ql.Months)
+            a = start + rng.randrange(-40 * months, 30 * months)
+            b = a + rng.randrange(1, 90 * months)
+            try:
+                value = isma.yearFraction(a, b, start, end)
+            except RuntimeError:
+                value = None
+            referenced.append([a.ISO(), b.ISO(), start.ISO(), end.ISO(), value])
+    return {"plain": plain, "referenced": referenced}
+
+
+def advances():
+    """Tenor steps on several calendars and conventions."""
+    rng = random.Random(2)
+    cases = []
+    names = ["TARGET", "US-GOVT", "UK", "JP", "US+UK"]
+    for i in range(400):
+        name, (rule, convention) = rng.choice(names), rng.choice(list(CONVENTIONS.items()))
+        date = ql.Date(1, 1, 2000) + rng.randrange(15000)
+        if i % 3 == 0:
+            date = ql.Date.endOfMonth(date)
+        tenor = f"{rng.randrange(-24, 25)}{rng.choice('DWMY')}"
+        eom = rng.random() < 0.5
+        moved = CALENDARS[name].advance(date, ql.Period(tenor), convention, eom)
+        cases.append([name, date.ISO(), tenor, rule, eom, moved.ISO()])
+    return cases
+
+
+def general_schedules():
+    """Forward and backward schedules with stubs and mixed conventions."""
+    rng = random.Random(3)
+    rules = {"forward": ql.DateGeneration.Forward, "backward": ql.DateGeneration.Backward}
+    cases = []
+    while len(cases) < 400:
+        name = rng.choice(["NONE", "TARGET", "US-GOVT", "UK", "JP"])
+        calendar = ql.NullCalendar() if name == "NONE" else CALENDARS[name]
+        start = ql.Date(1, 1, 2000) + rng.randrange(9000)
+        if rng.random() < 0.3:
+            start = ql.Date.endOfMonth(start)
+        end = start + rng.randrange(20, 2500)
+        if rng.random() < 0.3:
+            end = ql.Date.endOfMonth(end)
+        step = rng.choice(["1M", "3M", "6M", "1Y", "4W", "28D"])
+        rule, eom = rng.choice(list(rules)), rng.random() < 0.5
+        convention, last = rng.choice(list(CONVENTIONS)), rng.choice(list(CONVENTIONS))
+        first = start + rng.randrange(1, 300) if rng.random() < 0.3 else None
+        penultimate = end - rng.randrange(1, 300) if rng.random() < 0.3 else None
+        if first and first >= (penultimate or end) or penultimate and penultimate <= start:
+            continue
+        try:
+            made = ql.Schedule(start, end, ql.Period(step), calendar, CONVENTIONS[convention],
+                               CONVENTIONS[last], rules[rule], eom, first or ql.Date(),
+                               penultimate or ql.Date())
+        except RuntimeError:
+            continue
+        dates = list(made)
+        cases.append({
+            "calendar": name, "start": start.ISO(), "end": end.ISO(), "step": step,
+            "direction": rule, "end_of_month": eom, "convention": convention,
+            "end_convention": last, "first": first and first.ISO(),
+            "next_to_last": penultimate and penultimate.ISO(),
+            "dates": " ".join(d.ISO() for d in dates),
+            "regular": "".join("ny"[made.isRegular(i)] for i in range(1, len(dates))),
+        })
+    return cases
 
 
 def schedules():
@@ -162,7 +283,7 @@ def main():
     if ql.__version__ != PINNED:
         sys.exit(f"need QuantLib {PINNED}, found {ql.__version__}")
     stale = []
-    for build in (calendar, schedules, flat, bootstrap):
+    for build in (calendars, day_counts, advances, schedules, general_schedules, flat, bootstrap):
         path = OUT / f"{build.__name__}.json"
         data = {"quantlib_version": ql.__version__, "script": "tools/generate_fixtures.py",
                 "data": build()}
