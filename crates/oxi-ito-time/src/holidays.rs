@@ -13,6 +13,9 @@
 // Easter is computed with the anonymous Gregorian algorithm, not a table.
 
 //! Holiday rules, for weekdays only.
+//!
+//! `docs/SOURCES.md` lists the official source of each rule and the years it was
+//! checked for. `fixtures/official_calendars.json` holds the days themselves.
 
 use crate::Date;
 use crate::date::days_from_civil;
@@ -122,44 +125,43 @@ pub(crate) fn target(x: Day) -> bool {
         || (x.on(12, 31) && matches!(x.y, 1998 | 1999 | 2001))
 }
 
-fn washington(x: Day) -> bool {
-    if x.y >= 1971 {
-        x.nth(MON, 2, 15..=21)
-    } else {
-        x.nearest(2, 22)
-    }
-}
+/// How a fixed holiday moves when it falls on a weekend.
+type Moves = fn(Day, u32, u32) -> bool;
 
-fn memorial(x: Day) -> bool {
-    if x.y >= 1971 {
-        x.nth(MON, 5, 25..=31)
-    } else {
-        x.nearest(5, 30)
-    }
-}
-
-fn veterans(x: Day, saturday_moves: bool) -> bool {
+fn veterans(x: Day, moves: Moves) -> bool {
     if (1971..1978).contains(&x.y) {
         x.nth(MON, 10, 22..=28)
-    } else if saturday_moves {
-        x.nearest(11, 11)
     } else {
-        x.sunday_moves(11, 11)
+        moves(x, 11, 11)
     }
 }
 
 /// Holidays shared by every US calendar here.
-fn us_common(x: Day) -> bool {
+fn us_common(x: Day, moves: Moves) -> bool {
+    let mondays = x.y >= 1971;
+    let washington = if mondays {
+        x.nth(MON, 2, 15..=21)
+    } else {
+        moves(x, 2, 22)
+    };
+    let memorial = if mondays {
+        x.nth(MON, 5, 25..=31)
+    } else {
+        moves(x, 5, 30)
+    };
     x.sunday_moves(1, 1)
-        || washington(x)
-        || memorial(x)
-        // Juneteenth: declared in 2021, observed by exchanges since 2022
-        || (x.y >= 2022 && x.nearest(6, 19))
-        || x.nearest(7, 4)
+        || washington
+        || memorial
+        // Juneteenth: declared in 2021, observed by markets since 2022
+        || (x.y >= 2022 && moves(x, 6, 19))
+        || moves(x, 7, 4)
         || x.nth(MON, 9, 1..=7) // Labor Day
         || x.nth(THU, 11, 22..=28) // Thanksgiving
-        || x.nearest(12, 25)
+        || moves(x, 12, 25)
 }
+
+/// First observed in 1986 by the federal government; QuantLib starts in 1983.
+const KING_DAY: i32 = 1986;
 
 fn martin_luther_king(x: Day, since: i32) -> bool {
     x.y >= since && x.nth(MON, 1, 15..=21)
@@ -169,22 +171,32 @@ fn columbus(x: Day) -> bool {
     x.y >= 1971 && x.nth(MON, 10, 8..=14)
 }
 
+/// Days off for federal employees: a Saturday holiday closes the Friday before.
 pub(crate) fn us_settlement(x: Day) -> bool {
-    us_common(x)
+    us_common(x, Day::nearest)
         || (x.w == FRI && x.on(12, 31))
-        || martin_luther_king(x, 1983)
+        || martin_luther_king(x, KING_DAY)
         || columbus(x)
-        || veterans(x, true)
+        || veterans(x, Day::nearest)
+        || x.is(2021, 6, 18) // Juneteenth, declared the day before
+}
+
+/// Federal Reserve Banks: open on the Friday before a Saturday holiday.
+pub(crate) fn us_federal_reserve(x: Day) -> bool {
+    us_common(x, Day::sunday_moves)
+        || martin_luther_king(x, KING_DAY)
+        || columbus(x)
+        || veterans(x, Day::sunday_moves)
 }
 
 pub(crate) fn us_government_bond(x: Day) -> bool {
-    us_common(x)
-        || martin_luther_king(x, 1983)
+    us_common(x, Day::nearest)
+        || martin_luther_king(x, KING_DAY)
         // Since 1996 the market opens, for a short day, when Good Friday is
         // also the day of the April employment report.
         || (x.good_friday() && (x.y < 1996 || x.d > 7))
         || columbus(x)
-        || veterans(x, false)
+        || veterans(x, Day::sunday_moves)
         || x.is(2018, 12, 5) // President Bush's funeral
         || x.is(2012, 10, 30) // Hurricane Sandy
         || x.is(2004, 6, 11) // President Reagan's funeral
@@ -195,7 +207,7 @@ pub(crate) fn us_sofr(x: Day) -> bool {
 }
 
 pub(crate) fn nyse(x: Day) -> bool {
-    us_common(x)
+    us_common(x, Day::nearest)
         || x.good_friday()
         || martin_luther_king(x, 1998)
         // Presidential elections
@@ -277,29 +289,46 @@ pub(crate) fn uk(x: Day) -> bool {
         || x.is(2023, 5, 8) // Coronation of King Charles III
 }
 
-/// Frankfurt and Xetra.
-pub(crate) fn frankfurt(x: Day) -> bool {
+/// Days on which every German calendar here is closed.
+fn german_core(x: Day) -> bool {
     x.on(1, 1)
         || x.good_friday()
         || x.easter_monday()
         || x.on(5, 1)
-        || (x.m == 12 && (24..=26).contains(&x.d))
+        || (x.m == 12 && matches!(x.d, 24..=26 | 31))
 }
 
+/// A national holiday in 2017 only, for the 500th anniversary.
+fn reformation(x: Day) -> bool {
+    x.is(2017, 10, 31)
+}
+
+/// National business days as the Bundesbank defines them. Regional holidays such
+/// as Corpus Christi, which QuantLib includes, do not count.
 pub(crate) fn germany(x: Day) -> bool {
-    frankfurt(x)
+    german_core(x)
         || x.ascension()
         || x.whit_monday()
-        || x.easter(THU, 59) // Corpus Christi
-        || x.on(10, 3)
+        || (x.y >= 1990 && x.on(10, 3))
+        || reformation(x)
+}
+
+/// Frankfurt and Xetra, which for some years also closed on Whit Monday and
+/// German Unity Day. QuantLib leaves out both, and New Year's Eve.
+pub(crate) fn frankfurt(x: Day) -> bool {
+    german_core(x)
+        || ((2015..=2021).contains(&x.y) && x.whit_monday())
+        || ((2014..=2021).contains(&x.y) && x.on(10, 3))
+        || reformation(x)
 }
 
 pub(crate) fn eurex(x: Day) -> bool {
-    frankfurt(x) || x.on(12, 31)
+    german_core(x) || x.is(2015, 5, 25) // Whit Monday, that year only
 }
 
+/// Stuttgart. QuantLib closes it on Whit Monday but not on New Year's Eve.
 pub(crate) fn euwax(x: Day) -> bool {
-    frankfurt(x) || x.whit_monday()
+    german_core(x)
 }
 
 /// French public holidays, not QuantLib's, which fix Ascension on 10 May and
@@ -318,9 +347,10 @@ pub(crate) fn france(x: Day) -> bool {
         || matches!((x.m, x.d), (1 | 11, 1) | (7, 14) | (8, 15) | (12, 25))
 }
 
-/// The same days as Eurex.
+/// Euronext Paris. It trades for half a day on 24 and 31 December, when QuantLib
+/// has it closed.
 pub(crate) fn paris(x: Day) -> bool {
-    eurex(x)
+    x.on(1, 1) || x.good_friday() || x.easter_monday() || x.on(5, 1) || x.on(12, 25) || x.on(12, 26)
 }
 
 pub(crate) fn switzerland(x: Day) -> bool {
@@ -331,13 +361,30 @@ pub(crate) fn switzerland(x: Day) -> bool {
         || matches!((x.m, x.d), (1, 1 | 2) | (5 | 8, 1) | (12, 25 | 26))
 }
 
+/// Day of the month of an equinox, given its time in 2000.
+///
+/// QuantLib miscounts leap years before 2000 and after 2100. The government
+/// announces each date a year ahead, so later ones are estimates.
+fn equinox(year: i32, in_2000: f64) -> u32 {
+    let leap_days = |y: i32| y / 4 - y / 100 + y / 400;
+    let drift = 0.242194 * f64::from(year - 2000);
+    (in_2000 + drift - f64::from(leap_days(year) - leap_days(2000))) as u32
+}
+
+/// National holidays and bank holidays.
 pub(crate) fn japan(x: Day) -> bool {
     let y = x.y;
-    // Approximate equinox days
-    let n = y - 2000;
-    let shift = f64::from(n) * 0.242194 - f64::from(n / 4 + n / 100 - n / 400);
-    let vernal = (20.69115 + shift) as u32;
-    let autumnal = (23.09 + shift) as u32;
+    let vernal = equinox(y, 20.686_98);
+    let autumnal = equinox(y, 23.092_68);
+    // Since 12 April 1973 a Sunday holiday moves to Monday.
+    let substitutes = (y, x.m, x.d) >= (1973, 4, 12);
+    let day = |m, d| {
+        if substitutes {
+            x.sunday_moves(m, d)
+        } else {
+            x.on(m, d)
+        }
+    };
     // The Tokyo Olympics moved three holidays in 2020 and 2021.
     let olympics = matches!(y, 2020 | 2021);
     match x.m {
@@ -346,16 +393,20 @@ pub(crate) fn japan(x: Day) -> bool {
                 || if y >= 2000 {
                     x.nth(MON, 1, 8..=14) // Coming of Age Day
                 } else {
-                    x.sunday_moves(1, 15)
+                    day(1, 15)
                 }
         }
         // National Foundation Day; Emperor's Birthday (Naruhito)
-        2 => x.sunday_moves(2, 11) || (y >= 2020 && x.sunday_moves(2, 23)) || x.is(1989, 2, 24),
-        3 => x.sunday_moves(3, vernal),
-        4 => x.sunday_moves(4, 29) || x.is(1959, 4, 10) || x.is(2019, 4, 30),
+        2 => (y >= 1967 && day(2, 11)) || (y >= 2020 && day(2, 23)) || x.is(1989, 2, 24),
+        3 => day(3, vernal),
+        4 => day(4, 29) || x.is(1959, 4, 10) || x.is(2019, 4, 30),
         5 => {
-            (3..=5).contains(&x.d)
-                || (x.d == 6 && x.w <= WED) // one of those fell on a weekend
+            x.d == 3
+                || x.d == 5
+                // Between two holidays, a holiday itself since 1986
+                || (x.d == 4 && (y >= 1986 || (substitutes && x.w == MON)))
+                // For 5 May on a Sunday and, since 2007, 3 or 4 May
+                || (x.d == 6 && ((substitutes && x.w == MON) || (y >= 2007 && x.w <= WED)))
                 || (y == 2019 && x.d <= 2)
         }
         6 => x.is(1993, 6, 9),
@@ -363,13 +414,13 @@ pub(crate) fn japan(x: Day) -> bool {
             2020 => x.d == 23 || x.d == 24,
             2021 => x.d == 22 || x.d == 23,
             2003.. => x.nth(MON, 7, 15..=21), // Marine Day
-            1996.. => x.sunday_moves(7, 20),
+            1996.. => day(7, 20),
             _ => false,
         },
         8 => match y {
             2020 => x.d == 10,
             2021 => x.d == 9,
-            2016.. => x.sunday_moves(8, 11), // Mountain Day
+            2016.. => day(8, 11), // Mountain Day
             _ => false,
         },
         9 => {
@@ -378,21 +429,21 @@ pub(crate) fn japan(x: Day) -> bool {
                 // the equinox
                 x.nth(MON, 9, 15..=21) || (x.nth(TUE, 9, 16..=22) && x.d + 1 == autumnal)
             } else {
-                x.sunday_moves(9, 15)
+                y >= 1966 && day(9, 15)
             };
-            aged || x.sunday_moves(9, autumnal)
+            aged || day(9, autumnal)
         }
         10 => {
             let sports = if y >= 2000 {
                 !olympics && x.nth(MON, 10, 8..=14)
             } else {
-                x.sunday_moves(10, 10)
+                y >= 1966 && day(10, 10)
             };
             sports || x.is(2019, 10, 22)
         }
         // Culture Day; Labour Thanksgiving Day
-        11 => x.sunday_moves(11, 3) || x.sunday_moves(11, 23) || x.is(1990, 11, 12),
+        11 => day(11, 3) || day(11, 23) || x.is(1990, 11, 12),
         // Emperor's Birthday (Akihito); bank holiday
-        _ => ((1989..2019).contains(&y) && x.sunday_moves(12, 23)) || x.d == 31,
+        _ => ((1989..2019).contains(&y) && day(12, 23)) || x.d == 31,
     }
 }

@@ -36,6 +36,7 @@ TARGET = ql.TARGET()
 CALENDARS = {
     "TARGET": TARGET,
     "US": ql.UnitedStates(ql.UnitedStates.Settlement),
+    "US-FED": ql.UnitedStates(ql.UnitedStates.FederalReserve),
     "US-GOVT": ql.UnitedStates(ql.UnitedStates.GovernmentBond),
     "US-SOFR": ql.UnitedStates(ql.UnitedStates.SOFR),
     "NYSE": ql.UnitedStates(ql.UnitedStates.NYSE),

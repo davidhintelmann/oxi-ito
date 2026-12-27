@@ -81,21 +81,25 @@ pub enum Calendar {
     None,
     /// `TARGET`: euro settlement (now T2).
     Target,
-    /// `US`: general settlement in the United States.
+    /// `US`: days off for US federal employees. A Saturday holiday closes the
+    /// Friday before; for dollar payments, use `US-FED`.
     UsSettlement,
+    /// `US-FED`: Federal Reserve Banks, which settle payments in US dollars. They
+    /// stay open on the Friday before a Saturday holiday.
+    UsFederalReserve,
     /// `US-GOVT`: US government bonds.
     UsGovernmentBond,
     /// `US-SOFR`: days on which SOFR is published.
     UsSofr,
     /// `NYSE`: New York Stock Exchange.
     Nyse,
-    /// `CA`: general settlement in Canada.
+    /// `CA`: banks in Toronto, and days on which CORRA is published.
     CanadaSettlement,
     /// `TSX`: Toronto Stock Exchange.
     Toronto,
     /// `UK`: settlement, stock exchange and metals exchange, which agree.
     Uk,
-    /// `DE`: general settlement in Germany.
+    /// `DE`: national bank business days in Germany.
     GermanySettlement,
     /// `FRANKFURT`: Frankfurt Stock Exchange.
     Frankfurt,
@@ -103,16 +107,15 @@ pub enum Calendar {
     Xetra,
     /// `EUREX`: Eurex.
     Eurex,
-    /// `EUWAX`: Euwax, Stuttgart.
+    /// `EUWAX`: Stuttgart Stock Exchange.
     Euwax,
-    /// `FR`: public holidays in France. Corrects QuantLib, whose Ascension and
-    /// Whit Monday do not move with Easter.
+    /// `FR`: public holidays in France.
     FranceSettlement,
-    /// `PARIS`: Paris stock exchange.
+    /// `PARIS`: Euronext Paris.
     Paris,
-    /// `JP`: Japan.
+    /// `JP`: national and bank holidays in Japan.
     Japan,
-    /// `CH`: Switzerland.
+    /// `CH`: settlement of Swiss francs, and days on which SARON is published.
     Switzerland,
     /// Open only when every member is open. Built by [`Calendar::joint`].
     Joint(CalendarSet),
@@ -126,9 +129,14 @@ pub struct CalendarSet(u32); // bit i is SINGLE[i]
 type Rule = fn(Day) -> bool;
 
 /// Every calendar with its own holidays, in the order of [`Calendar::index`].
-const SINGLE: [(&str, Calendar, Rule); 17] = [
+const SINGLE: [(&str, Calendar, Rule); 18] = [
     ("TARGET", Calendar::Target, holidays::target),
     ("US", Calendar::UsSettlement, holidays::us_settlement),
+    (
+        "US-FED",
+        Calendar::UsFederalReserve,
+        holidays::us_federal_reserve,
+    ),
     (
         "US-GOVT",
         Calendar::UsGovernmentBond,
@@ -233,21 +241,22 @@ impl Calendar {
             Self::None | Self::Joint(_) => return None,
             Self::Target => 0,
             Self::UsSettlement => 1,
-            Self::UsGovernmentBond => 2,
-            Self::UsSofr => 3,
-            Self::Nyse => 4,
-            Self::CanadaSettlement => 5,
-            Self::Toronto => 6,
-            Self::Uk => 7,
-            Self::GermanySettlement => 8,
-            Self::Frankfurt => 9,
-            Self::Xetra => 10,
-            Self::Eurex => 11,
-            Self::Euwax => 12,
-            Self::FranceSettlement => 13,
-            Self::Paris => 14,
-            Self::Japan => 15,
-            Self::Switzerland => 16,
+            Self::UsFederalReserve => 2,
+            Self::UsGovernmentBond => 3,
+            Self::UsSofr => 4,
+            Self::Nyse => 5,
+            Self::CanadaSettlement => 6,
+            Self::Toronto => 7,
+            Self::Uk => 8,
+            Self::GermanySettlement => 9,
+            Self::Frankfurt => 10,
+            Self::Xetra => 11,
+            Self::Eurex => 12,
+            Self::Euwax => 13,
+            Self::FranceSettlement => 14,
+            Self::Paris => 15,
+            Self::Japan => 16,
+            Self::Switzerland => 17,
         })
     }
 

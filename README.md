@@ -10,6 +10,7 @@ code is differentiable, so quote sensitivities need no bumping.
 **Status:** early. It prices overnight indexed swaps in EUR, USD, GBP, JPY,
 CHF and CAD. See [the plan](docs/PLAN.md) for what comes next and
 [known differences from QuantLib](docs/DIVERGENCES.md).
+[Sources](docs/SOURCES.md) lists where calendars and conventions come from.
 
 ## Develop
 

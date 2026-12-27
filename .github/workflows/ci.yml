@@ -16,6 +16,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets --all-features -- -D warnings
       - run: python3 tools/check_notices.py
+      - run: python3 tools/check_doc_links.py
   test:
     runs-on: ubuntu-latest
     strategy:

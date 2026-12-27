@@ -12,6 +12,7 @@ oxi-ito uses its own names. Two ideas differ most:
 | `ql.Date(5, 2, 2009)` | `datetime.date(2009, 2, 5)` |
 | `ql.Period("10Y")` | `"10Y"` |
 | `ql.TARGET()`, `ql.UnitedStates(ql.UnitedStates.SOFR)` | `Calendar("TARGET")`, `Calendar("US-SOFR")` |
+| `ql.UnitedStates(ql.UnitedStates.FederalReserve)` | `Calendar("US-FED")` |
 | `ql.JointCalendar(a, b)` | `Calendar("US+UK")` |
 | `calendar.advance(d, ql.Period("3M"), ql.ModifiedFollowing)` | `calendar.advance(d, "3M", convention="modified_following")` |
 | `ql.MakeSchedule(...)`, `ql.Schedule(...)` | `Schedule(start, end, "6M", calendar="TARGET", ...)` |

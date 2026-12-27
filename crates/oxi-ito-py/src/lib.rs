@@ -120,10 +120,10 @@ mod _native {
 
 /// A business-day calendar.
 ///
-/// Names: "TARGET", "US" (settlement), "US-GOVT", "US-SOFR", "NYSE", "CA"
-/// (settlement), "TSX", "UK", "DE" (settlement), "FRANKFURT", "XETRA", "EUREX",
-/// "EUWAX", "FR" (settlement), "PARIS", "JP", "CH", and "NONE", where every day
-/// is a business day. Join names with a plus sign, as in "US+UK", for a calendar
+/// Names: "TARGET", "US" (federal employees), "US-FED" (Federal Reserve Banks,
+/// for dollar payments), "US-GOVT", "US-SOFR", "NYSE", "CA" (banks), "TSX", "UK",
+/// "DE" (banks), "FRANKFURT", "XETRA", "EUREX", "EUWAX", "FR" (public holidays),
+/// "PARIS", "JP", "CH", and "NONE", where every day is a business day. Join names with a plus sign, as in "US+UK", for a calendar
 /// that is open only when all of them are.
 ///
 /// Conventions for moving a date to a business day are "unadjusted",

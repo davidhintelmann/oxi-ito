@@ -26,20 +26,34 @@ fn read<T: std::str::FromStr<Err = DateError>>(v: &Value) -> T {
     v.as_str().unwrap().parse().unwrap()
 }
 
+/// Years in which QuantLib differs from official sources. They are checked by
+/// `calendars_match_official_sources` and listed in docs/DIVERGENCES.md.
+fn corrected(name: &str, year: i32) -> bool {
+    match name {
+        "DE" | "FRANKFURT" | "XETRA" | "EUWAX" | "FR" | "PARIS" => true,
+        "EUREX" => year == 2015,
+        "JP" => !(2007..=2099).contains(&year),
+        "US" | "US+UK" => matches!(year, 1983..=1985 | 2021),
+        "US-FED" => year <= 1970 || matches!(year, 1983..=1985),
+        "US-GOVT" | "US-SOFR" => matches!(year, 1983..=1985),
+        _ => false,
+    }
+}
+
 /// Every supported day, 1901 to 2199, on every calendar.
 #[test]
 fn calendars_match_every_day() {
     let data = load(include_str!("../../../fixtures/calendars.json"));
     let data = data.as_object().unwrap();
-    assert_eq!(data.len(), 18);
+    assert_eq!(data.len(), 19);
     for (name, years) in data {
-        if name == "FR" {
-            continue; // corrected: see french_holidays_are_the_official_ones
-        }
         let calendar: Calendar = name.parse().unwrap();
         assert_eq!(&calendar.to_string(), name);
         for (year, expected) in years.as_object().unwrap() {
             let year = year.parse().unwrap();
+            if corrected(name, year) {
+                continue;
+            }
             let start = Date::new(year, 1, 1).unwrap();
             let end = Date::new(year, 12, 31).unwrap();
             let closed: Vec<String> = calendar
@@ -55,26 +69,49 @@ fn calendars_match_every_day() {
     }
 }
 
+/// Holidays announced by governments and exchanges, and the days on which central
+/// banks published rates.
 #[test]
-fn french_holidays_are_the_official_ones() {
-    let file: Value =
-        serde_json::from_str(include_str!("../../../fixtures/french_holidays.json")).unwrap();
-    let years = file["data"].as_object().unwrap();
-    assert_eq!(years.len(), 26);
-    for (year, expected) in years {
-        let year = year.parse().unwrap();
-        let closed: Vec<String> = Calendar::FranceSettlement
-            .holidays(
-                Date::new(year, 1, 1).unwrap(),
-                Date::new(year, 12, 31).unwrap(),
-            )
-            .map(|d| format!("{:02}{:02}", d.ymd().1, d.ymd().2))
+fn calendars_match_official_sources() {
+    let text = include_str!("../../../fixtures/official_calendars.json");
+    let file: Value = serde_json::from_str(text).unwrap();
+    let mut seen = std::collections::BTreeSet::new();
+    for entry in file["data"].as_array().unwrap() {
+        let name = entry["calendar"].as_str().unwrap();
+        let calendar: Calendar = name.parse().unwrap();
+        let exceptions = entry["exceptions"].as_object().unwrap();
+        let ours: Vec<String> = calendar
+            .holidays(date(&entry["from"]), date(&entry["to"]))
+            .map(|d| d.to_string())
+            .filter(|d| !exceptions.contains_key(d))
             .collect();
-        assert_eq!(closed.join(" "), expected.as_str().unwrap(), "{year}");
+        let mut official = Vec::new();
+        for (year, days) in entry["closed"].as_object().unwrap() {
+            for d in days.as_str().unwrap().split_whitespace() {
+                official.push(format!("{year}-{}-{}", &d[..2], &d[2..]));
+            }
+        }
+        assert_eq!(ours, official, "{name}, {}", entry["source"]);
+        seen.insert(name);
     }
-    // 8 May was not a holiday from 1959 to 1981.
-    let open = |y| Calendar::FranceSettlement.is_business_day(Date::new(y, 5, 8).unwrap());
-    assert!(!open(1958) && open(1959) && open(1981) && !open(1984));
+    // EUWAX is missing: its exchange's site cannot be read by a program.
+    assert_eq!(seen.len(), 17);
+}
+
+#[test]
+fn historical_changes_are_followed() {
+    let open = |calendar: Calendar, y, m, d| calendar.is_business_day(Date::new(y, m, d).unwrap());
+    // 8 May was not a holiday in France from 1959 to 1981.
+    let victory = |y| !open(Calendar::FranceSettlement, y, 5, 8);
+    assert!(victory(1958) && !victory(1959) && !victory(1981) && victory(1984));
+    // Reserve Banks stay open on the Friday before a Saturday holiday.
+    for (y, m, d) in [(2026, 7, 3), (2027, 12, 24), (2027, 12, 31), (2028, 11, 10)] {
+        assert!(open(Calendar::UsFederalReserve, y, m, d));
+        assert!(!open(Calendar::UsSettlement, y, m, d));
+    }
+    assert!(!open(Calendar::UsFederalReserve, 2027, 7, 5)); // for Sunday the 4th
+    // The spring equinox, which QuantLib puts two days early after 2100.
+    assert!(!open(Calendar::Japan, 2101, 3, 21));
 }
 
 #[test]

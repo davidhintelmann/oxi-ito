@@ -58,9 +58,8 @@ def test_calendars():
         calendar = oi.Calendar(name.lower())
         assert calendar.name == name
         closed = calendar.holidays(date(2024, 1, 1), date(2024, 12, 31))
-        if name == "FR":  # corrected: Ascension and Whit Monday move with Easter
-            assert date(2024, 5, 9) in closed and date(2024, 5, 20) in closed
-            continue
+        if name in {"DE", "EUWAX", "FR", "FRANKFURT", "PARIS", "XETRA"}:
+            continue  # corrected: see test_official_calendars
         assert " ".join(f"{d:%m%d}" for d in closed) == years["2024"]
     uk = oi.Calendar("UK")
     assert uk == oi.Calendar("uk") != oi.Calendar("US")
@@ -72,6 +71,14 @@ def test_calendars():
         date(2024, 12, 24), date(2024, 12, 27)]
     with pytest.raises(oi.InvalidInputError, match="calendar"):
         oi.Calendar("MARS")
+
+
+def test_official_calendars():
+    for entry in fixture("official_calendars"):
+        start, end = date.fromisoformat(entry["from"]), date.fromisoformat(entry["to"])
+        closed = oi.Calendar(entry["calendar"]).holidays(start, end)
+        ours = [f"{d:%Y%m%d}" for d in closed if d.isoformat() not in entry["exceptions"]]
+        assert ours == [y + d for y, days in entry["closed"].items() for d in days.split()]
 
 
 def test_indexes():
