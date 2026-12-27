@@ -19,9 +19,11 @@
 //! ```
 
 mod interpolation;
+mod linear;
 mod real;
 mod solver;
 
-pub use interpolation::{InterpolationError, LogLinear};
+pub use interpolation::{Interpolation, InterpolationError, Nodes, UnknownInterpolation};
+pub use linear::Factored;
 pub use real::{Dual, Real};
 pub use solver::{SolverError, brent};

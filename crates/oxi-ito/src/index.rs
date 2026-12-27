@@ -244,7 +244,12 @@ impl RateIndex {
 
     /// End of the loan starting on `value_date`.
     pub fn maturity_date(self, value_date: Date) -> Result<Date> {
-        let tenor = self.tenor();
+        self.loan_date(value_date, self.tenor())
+    }
+
+    /// The date a tenor after `start`, by the rules for loans in this index's
+    /// market: loans of whole months keep to month ends.
+    pub(crate) fn loan_date(self, start: Date, tenor: Tenor) -> Result<Date> {
         let monthly = matches!(tenor.unit(), TimeUnit::Months | TimeUnit::Years);
         let convention = if monthly {
             Convention::ModifiedFollowing
@@ -252,7 +257,15 @@ impl RateIndex {
             Convention::Following
         };
         let calendar = self.calendar();
-        Ok(calendar.advance(value_date, tenor, convention, monthly)?)
+        Ok(calendar.advance(start, tenor, convention, monthly)?)
+    }
+
+    /// Business days from trade date to the start of a spot loan or swap.
+    pub(crate) fn spot_days(self) -> i32 {
+        match self {
+            Self::Overnight(i) => i.spot_days(),
+            Self::Term(_) => self.fixing_days(),
+        }
     }
 
     pub(crate) fn check_open(self, date: Date) -> Result<()> {

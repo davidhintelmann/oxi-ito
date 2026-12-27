@@ -2,7 +2,8 @@
 """Fast, thread-safe derivatives pricing.
 
 Start with `Market`, which holds the evaluation date, curves and fixings, and
-`OvernightSwap`, which is priced against it. Rates are decimals: 0.03 is 3%.
+`OvernightSwap` and `TermSwap`, which are priced against it. Rates are decimals:
+0.03 is 3%.
 
 oxi-ito is a port of QuantLib and is not affiliated with it.
 """
@@ -22,6 +23,8 @@ from ._native import (
     OvernightSwap,
     Schedule,
     SwapValue,
+    TermSwap,
+    TermSwapValue,
     __version__,
     price_many,
     scenarios,
@@ -40,6 +43,8 @@ __all__ = [
     "OxiItoError",
     "Schedule",
     "SwapValue",
+    "TermSwap",
+    "TermSwapValue",
     "UnsupportedError",
     "__version__",
     "price_many",

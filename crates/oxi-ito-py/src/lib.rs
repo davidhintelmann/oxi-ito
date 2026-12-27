@@ -9,8 +9,8 @@ use std::str::FromStr;
 use numpy::datetime::{Datetime, units::Days};
 use numpy::{IntoPyArray, PyArray1, PyArrayLike2, PyArrayMethods};
 use oxi_ito::{
-    Convention, CurveInput, Date, DateError, DayCount, DiscountCurve, Error, OisCurve,
-    OvernightAccrual, OvernightIndex, RateIndex, Side, Tenor,
+    Convention, CurveInput, Date, DateError, DayCount, DiscountCurve, Error, Interpolation,
+    OisCurve, OvernightAccrual, OvernightIndex, RateIndex, Side, Tenor, TermCurve, TermIndex,
 };
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
@@ -92,6 +92,37 @@ fn read_accrual(
     })
 }
 
+fn read_interpolation(name: &str) -> PyResult<Interpolation> {
+    name.parse()
+        .map_err(|e: oxi_ito::UnknownInterpolation| invalid(e.to_string()))
+}
+
+fn read_side(receive_fixed: bool) -> Side {
+    if receive_fixed {
+        Side::ReceiveFixed
+    } else {
+        Side::PayFixed
+    }
+}
+
+/// Reads labelled quotes, in order.
+fn read_quotes(quotes: &Bound<'_, PyDict>) -> PyResult<(Vec<CurveInput>, Vec<f64>)> {
+    let mut inputs = Vec::with_capacity(quotes.len());
+    let mut values = Vec::with_capacity(quotes.len());
+    for (label, value) in quotes {
+        let label: String = label.extract()?;
+        inputs.push(label.parse().map_err(raise)?);
+        values.push(value.extract()?);
+    }
+    Ok((inputs, values))
+}
+
+/// Reads convexity adjustments by quote label.
+fn read_convexity(convexity: Option<&Bound<'_, PyDict>>) -> PyResult<Vec<(CurveInput, f64)>> {
+    let (inputs, values) = convexity.map_or(Ok(Default::default()), read_quotes)?;
+    Ok(inputs.into_iter().zip(values).collect())
+}
+
 /// Reads a tenor, calendar, convention or day count.
 fn read<T: FromStr<Err = DateError>>(text: &str) -> PyResult<T> {
     text.parse().map_err(|e| raise(Error::from(e)))
@@ -109,8 +140,8 @@ fn write_dates<'py>(
 mod _native {
     #[pymodule_export]
     use super::{
-        Calendar, Index, Market, OvernightSwap, Schedule, SwapValue, price_many, scenarios,
-        year_fraction,
+        Calendar, Index, Market, OvernightSwap, Schedule, SwapValue, TermSwap, TermSwapValue,
+        price_many, scenarios, year_fraction,
     };
 
     #[pymodule_export]
@@ -123,8 +154,9 @@ mod _native {
 /// Names: "TARGET", "US" (federal employees), "US-FED" (Federal Reserve Banks,
 /// for dollar payments), "US-GOVT", "US-SOFR", "NYSE", "CA" (banks), "TSX", "UK",
 /// "DE" (banks), "FRANKFURT", "XETRA", "EUREX", "EUWAX", "FR" (public holidays),
-/// "PARIS", "JP", "CH", and "NONE", where every day is a business day. Join names with a plus sign, as in "US+UK", for a calendar
-/// that is open only when all of them are.
+/// "PARIS", "JP", "CH", and "NONE", where every day is a business day. Join names
+/// with a plus sign, as in "US+UK", for a calendar that is open only when all of
+/// them are.
 ///
 /// Conventions for moving a date to a business day are "unadjusted",
 /// "following", "modified_following", "preceding" and "modified_preceding".
@@ -414,11 +446,25 @@ impl Market {
 
     /// Add an overnight index's curve, solved from quoted rates.
     ///
-    /// Labels are "ON", "TN" or a swap tenor such as "10Y". The curve is named
-    /// after the index. The other arguments describe the quoted swaps and mean
-    /// the same as in `OvernightSwap.from_tenor`.
+    /// Quote labels are:
+    ///
+    /// - "ON", "TN": deposit for one business day, from today or the next one
+    /// - "DEP-3M": deposit from the spot date
+    /// - "FUT-2026-06": three-month future starting on the third Wednesday of that
+    ///   month, quoted as a price such as 97.95
+    /// - "10Y": swap from the spot date
+    ///
+    /// All but futures are quoted as rates. The curve is named after the index.
+    /// `payment_lag` to `observation_shift` describe the quoted swaps and mean the
+    /// same as in `OvernightSwap.from_tenor`. The curve discounts its own swaps
+    /// unless `discount_curve` names another.
+    ///
+    /// `interpolation` is "flat_forward", "linear_zero" or "monotone_cubic".
+    /// `convexity` gives, by label, how far a future's rate lies above the forward
+    /// rate; 0.0001 is one basis point.
     #[pyo3(signature = (index, quotes, *, payment_lag=0, step="1Y", averaging="compounded",
-        lookback=0, lockout=0, observation_shift=false))]
+        lookback=0, lockout=0, observation_shift=false, discount_curve=None,
+        interpolation="flat_forward", convexity=None))]
     #[allow(clippy::too_many_arguments)]
     fn with_ois_curve(
         &self,
@@ -430,23 +476,72 @@ impl Market {
         lookback: i32,
         lockout: i32,
         observation_shift: bool,
+        discount_curve: Option<String>,
+        interpolation: &str,
+        convexity: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Self> {
         let index = read_index(index)?;
-        let step = read(step)?;
-        let accrual = read_accrual(averaging, lookback, lockout, observation_shift)?;
-        let mut inputs = Vec::with_capacity(quotes.len());
-        let mut rates = Vec::with_capacity(quotes.len());
-        for (label, rate) in quotes {
-            let label: String = label.extract()?;
-            inputs.push(label.parse::<CurveInput>().map_err(raise)?);
-            rates.push(rate.extract()?);
-        }
-        OisCurve::new(index, inputs)
+        let (inputs, values) = read_quotes(quotes)?;
+        let mut spec = OisCurve::new(index, inputs)
             .and_then(|spec| spec.with_payment_lag(payment_lag))
-            .map(|spec| spec.with_step(step).with_accrual(accrual))
-            .and_then(|spec| self.0.with_quoted_curve(index.name(), spec, rates))
-            .map(Self)
-            .map_err(raise)
+            .map_err(raise)?
+            .with_step(read(step)?)
+            .with_accrual(read_accrual(
+                averaging,
+                lookback,
+                lockout,
+                observation_shift,
+            )?)
+            .with_interpolation(read_interpolation(interpolation)?);
+        for (input, adjustment) in read_convexity(convexity)? {
+            spec = spec.with_convexity(input, adjustment).map_err(raise)?;
+        }
+        if let Some(name) = discount_curve {
+            spec = spec.with_discount_curve(name);
+        }
+        let market = self.0.with_quoted_curve(index.name(), spec, values);
+        market.map(Self).map_err(raise)
+    }
+
+    /// Add a term index's curve, solved from quotes.
+    ///
+    /// Quote labels are those of `with_ois_curve`, where swaps now exchange a
+    /// fixed rate for the term index, and also "FRA-1X4": a forward rate agreement
+    /// starting one month and ending four months after the spot date. Futures are
+    /// for "EURIBOR-3M" only.
+    ///
+    /// Quoted swaps are discounted on the curve that `discount_curve` names, such
+    /// as "ESTR", or on this curve itself if omitted. Their fixed payments are
+    /// `fixed_step` apart and accrue on `fixed_day_count`. `interpolation` and
+    /// `convexity` mean the same as in `with_ois_curve`.
+    #[pyo3(signature = (index, quotes, *, discount_curve=None, fixed_step="1Y",
+        fixed_day_count="30/360", interpolation="flat_forward", convexity=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn with_term_curve(
+        &self,
+        index: &str,
+        quotes: &Bound<'_, PyDict>,
+        discount_curve: Option<String>,
+        fixed_step: &str,
+        fixed_day_count: &str,
+        interpolation: &str,
+        convexity: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<Self> {
+        let index: TermIndex = index.parse().map_err(raise)?;
+        let (inputs, values) = read_quotes(quotes)?;
+        let mut spec = TermCurve::new(index, inputs)
+            .map_err(raise)?
+            .with_fixed_step(read(fixed_step)?)
+            .with_fixed_day_count(read(fixed_day_count)?)
+            .with_interpolation(read_interpolation(interpolation)?);
+        for (input, adjustment) in read_convexity(convexity)? {
+            spec = spec.with_convexity(input, adjustment).map_err(raise)?;
+        }
+        if let Some(name) = discount_curve {
+            spec = spec.with_discount_curve(name);
+        }
+        let market = self.0.with_quoted_curve(index.name(), spec, values);
+        market.map(Self).map_err(raise)
     }
 
     /// Change one quote.
@@ -536,6 +631,21 @@ fn labelled(py: Python<'_>, items: Vec<(String, f64)>) -> PyResult<Bound<'_, PyD
     Ok(dict)
 }
 
+/// Pairs derivatives with the labels of a curve's quotes.
+fn label_slopes<'py>(
+    py: Python<'py>,
+    market: &Market,
+    curve: &str,
+    slopes: Vec<f64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let labels = market.0.quotes(curve).map_err(raise)?.into_iter();
+    let items = labels.zip(slopes);
+    labelled(
+        py,
+        items.map(|((label, _), slope)| (label, slope)).collect(),
+    )
+}
+
 /// An overnight indexed swap: a fixed rate against an averaged overnight rate.
 ///
 /// Both legs pay on the same dates. The swap holds no market data, so one swap can be
@@ -590,11 +700,7 @@ impl OvernightSwap {
             (None, Some(date)) => oxi_ito::OvernightSwap::starting(index, read_date(date)?, tenor),
             _ => return Err(invalid("give either trade_date or start".to_owned())),
         };
-        let side = if receive_fixed {
-            Side::ReceiveFixed
-        } else {
-            Side::PayFixed
-        };
+        let side = read_side(receive_fixed);
         let swap = swap
             .and_then(|s| s.with_step(step))
             .and_then(|s| {
@@ -638,22 +744,17 @@ impl OvernightSwap {
 
     /// Exact derivative of the NPV with respect to each quote of a curve.
     ///
-    /// Values are per unit of rate; multiply by 1e-4 for one basis point.
+    /// Values are per unit of quote; multiply by 1e-4 for one basis point of rate.
+    /// `curve` can be any curve the swap depends on, including one that only
+    /// affects it by discounting the quotes of another curve.
     fn quote_sensitivities<'py>(
         &self,
         py: Python<'py>,
         market: &Market,
         curve: &str,
     ) -> PyResult<Bound<'py, PyDict>> {
-        let slopes = py
-            .detach(|| self.0.quote_sensitivities(&market.0, curve))
-            .map_err(raise)?;
-        let labels = market.0.quotes(curve).map_err(raise)?;
-        let items = labels.into_iter().zip(slopes);
-        labelled(
-            py,
-            items.map(|((label, _), slope)| (label, slope)).collect(),
-        )
+        let slopes = py.detach(|| self.0.quote_sensitivities(&market.0, curve));
+        label_slopes(py, market, curve, slopes.map_err(raise)?)
     }
 
     fn __repr__(&self) -> String {
@@ -733,6 +834,190 @@ impl SwapValue {
             .fair_rate
             .map_or_else(|| "None".to_owned(), |r| r.to_string());
         format!("SwapValue(npv={}, fair_rate={rate})", self.0.npv)
+    }
+}
+
+/// A swap of a fixed rate against a term rate such as EURIBOR.
+///
+/// The swap holds no market data, so one swap can be priced against any number of
+/// markets.
+#[pyclass(frozen, module = "oxi_ito")]
+struct TermSwap(oxi_ito::TermSwap);
+
+#[pymethods]
+impl TermSwap {
+    /// Create a swap from its length.
+    ///
+    /// Give either `trade_date`, for a start two business days later, or an
+    /// explicit `start`. The holder pays the fixed rate unless `receive_fixed` is
+    /// true. The floating leg pays the index, plus `spread`, each time it matures.
+    /// Fixed payments are `fixed_step` apart and accrue on `fixed_day_count`. Cash
+    /// flows are discounted on the index's own curve unless `discount_curve`
+    /// names another.
+    #[staticmethod]
+    #[pyo3(signature = (tenor, *, index, trade_date=None, start=None, fixed_rate=0.0,
+        notional=1.0, receive_fixed=false, spread=0.0, discount_curve=None,
+        fixed_step="1Y", fixed_day_count="30/360"))]
+    #[allow(clippy::too_many_arguments)]
+    fn from_tenor(
+        tenor: &str,
+        index: &str,
+        trade_date: Option<&Bound<'_, PyDate>>,
+        start: Option<&Bound<'_, PyDate>>,
+        fixed_rate: f64,
+        notional: f64,
+        receive_fixed: bool,
+        spread: f64,
+        discount_curve: Option<String>,
+        fixed_step: &str,
+        fixed_day_count: &str,
+    ) -> PyResult<Self> {
+        let index: TermIndex = index.parse().map_err(raise)?;
+        let tenor: Tenor = read(tenor)?;
+        let (step, day_count) = (read(fixed_step)?, read(fixed_day_count)?);
+        let swap = match (trade_date, start) {
+            (Some(date), None) => oxi_ito::TermSwap::new(index, read_date(date)?, tenor),
+            (None, Some(date)) => oxi_ito::TermSwap::starting(index, read_date(date)?, tenor),
+            _ => return Err(invalid("give either trade_date or start".to_owned())),
+        };
+        let swap = swap
+            .and_then(|s| {
+                s.with_side(read_side(receive_fixed))
+                    .with_notional(notional)
+            })
+            .and_then(|s| s.with_fixed_rate(fixed_rate))
+            .and_then(|s| s.with_spread(spread))
+            .and_then(|s| s.with_fixed_step(step))
+            .and_then(|s| s.with_fixed_day_count(day_count))
+            .map_err(raise)?;
+        Ok(Self(match discount_curve {
+            Some(name) => swap.with_discount_curve(name),
+            None => swap,
+        }))
+    }
+
+    /// The fixed rate.
+    #[getter]
+    fn fixed_rate(&self) -> f64 {
+        self.0.fixed_rate()
+    }
+
+    /// The notional.
+    #[getter]
+    fn notional(&self) -> f64 {
+        self.0.notional()
+    }
+
+    /// Accrual dates of the fixed leg, first to last.
+    #[getter]
+    fn fixed_dates<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDate>>> {
+        write_dates(py, self.0.fixed_schedule().dates().iter().copied())
+    }
+
+    /// Accrual dates of the floating leg, first to last.
+    #[getter]
+    fn floating_dates<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDate>>> {
+        write_dates(py, self.0.floating_schedule().dates().iter().copied())
+    }
+
+    /// Value the swap in a market.
+    fn price(&self, py: Python<'_>, market: &Market) -> PyResult<TermSwapValue> {
+        let value = py.detach(|| self.0.price(&market.0)).map_err(raise)?;
+        Ok(TermSwapValue(value))
+    }
+
+    /// Exact derivative of the NPV with respect to each quote of a curve.
+    ///
+    /// Values are per unit of quote; multiply by 1e-4 for one basis point of rate.
+    /// `curve` can be any curve the swap depends on. For the discount curve, the
+    /// result includes its effect on the forecast curve, if that curve's quotes
+    /// are discounted on it.
+    fn quote_sensitivities<'py>(
+        &self,
+        py: Python<'py>,
+        market: &Market,
+        curve: &str,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let slopes = py.detach(|| self.0.quote_sensitivities(&market.0, curve));
+        label_slopes(py, market, curve, slopes.map_err(raise)?)
+    }
+
+    fn __repr__(&self) -> String {
+        let s = &self.0;
+        let dates = s.fixed_schedule().dates();
+        let (Some(start), Some(end)) = (dates.first(), dates.last()) else {
+            return "TermSwap()".to_owned();
+        };
+        format!(
+            "TermSwap({} {start} to {end}, {}, fixed_rate={}, notional={})",
+            s.index(),
+            match s.side() {
+                Side::PayFixed => "pay fixed",
+                Side::ReceiveFixed => "receive fixed",
+            },
+            s.fixed_rate(),
+            s.notional(),
+        )
+    }
+}
+
+/// The value of a term-rate swap and its legs.
+///
+/// Leg values carry the holder's sign: a paid leg is negative for positive
+/// rates.
+#[pyclass(frozen, module = "oxi_ito")]
+struct TermSwapValue(oxi_ito::TermSwapValue);
+
+#[pymethods]
+impl TermSwapValue {
+    /// Net present value.
+    #[getter]
+    fn npv(&self) -> f64 {
+        self.0.npv
+    }
+
+    /// Fixed rate that makes the swap worth zero, or None if it has ended.
+    #[getter]
+    fn fair_rate(&self) -> Option<f64> {
+        self.0.fair_rate
+    }
+
+    /// Floating spread that makes the swap worth zero, or None if it has ended.
+    #[getter]
+    fn fair_spread(&self) -> Option<f64> {
+        self.0.fair_spread
+    }
+
+    /// Value of the fixed leg.
+    #[getter]
+    fn fixed_leg_npv(&self) -> f64 {
+        self.0.fixed_leg_npv
+    }
+
+    /// Value of the floating leg, including the spread.
+    #[getter]
+    fn floating_leg_npv(&self) -> f64 {
+        self.0.floating_leg_npv
+    }
+
+    /// Change in the fixed leg for one more basis point of fixed rate.
+    #[getter]
+    fn fixed_leg_bps(&self) -> f64 {
+        self.0.fixed_leg_bps
+    }
+
+    /// Change in the floating leg for one more basis point of spread.
+    #[getter]
+    fn floating_leg_bps(&self) -> f64 {
+        self.0.floating_leg_bps
+    }
+
+    fn __repr__(&self) -> String {
+        let rate = self
+            .0
+            .fair_rate
+            .map_or_else(|| "None".to_owned(), |r| r.to_string());
+        format!("TermSwapValue(npv={}, fair_rate={rate})", self.0.npv)
     }
 }
 

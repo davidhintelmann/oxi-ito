@@ -23,11 +23,18 @@ oxi-ito uses its own names. Two ideas differ most:
 | `index.fixing(d)` | `market.rate("EURIBOR-3M", d)` |
 | `ql.FlatForward(d, r, dc)` | `market.with_flat_curve(name, r, reference=d, day_count="ACT/365F")` |
 | `ql.OISRateHelper(...)` with `ql.PiecewiseLogLinearDiscount(...)` | `market.with_ois_curve("ESTR", {"1Y": r1, "10Y": r10})` |
+| `ql.DepositRateHelper(...)` | `"DEP-3M"`, `"ON"` or `"TN"` among the quotes |
+| `ql.FraRateHelper(quote, 1, index)` | `"FRA-1X7"` among the quotes, for a six-month index |
+| `ql.FuturesRateHelper(...)`, `ql.SofrFutureRateHelper(...)` | `"FUT-2026-06"` among the quotes, with `convexity={...}` |
+| `ql.SwapRateHelper(..., discountingCurve=handle)` | `market.with_term_curve("EURIBOR-6M", {"10Y": r}, discount_curve="ESTR")` |
+| `ql.PiecewiseLinearZero(...)` | `interpolation="linear_zero"` |
+| `ql.PiecewiseLogCubicDiscount(...)` | `interpolation="monotone_cubic"` |
 | `quote.setValue(r)` | `market = market.with_quote("ESTR", "10Y", r)` |
 | `handle.linkTo(curve)` | pass a different market |
 | `index.addFixing(d, r)` | `market.with_fixings("ESTR", {d: r})` |
 | `curve.discount(d)` | `market.discount("ESTR", d)` |
 | `ql.MakeOIS(ql.Period("10Y"), index, k)` | `OvernightSwap.from_tenor("10Y", trade_date=today, fixed_rate=k)` |
+| `ql.VanillaSwap(...)`, `ql.MakeVanillaSwap(...)` | `TermSwap.from_tenor("10Y", index="EURIBOR-6M", trade_date=today, fixed_rate=k)` |
 | `averagingMethod=ql.RateAveraging.Simple` | `averaging="simple"` |
 | `lookbackDays=5, applyObservationShift=True` | `lookback=5, observation_shift=True` |
 | `lockoutDays=2` | `lockout=2` |
@@ -55,6 +62,6 @@ swap.price(market.with_quote("ESTR", "10Y", 0.0340)).npv
 
 ## Not available yet
 
-Overnight indexed swaps are the only priced instrument so far. Deposits, futures,
-term-rate swaps, bonds and options come later. So do caps, floors and spreads
+Swaps are the only priced instruments so far. Deposits, forward rate agreements and
+futures can define curves but not yet be priced. Bonds and options come later. So do caps, floors and spreads
 inside the compounding of overnight rates.

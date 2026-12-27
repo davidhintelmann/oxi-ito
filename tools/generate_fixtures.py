@@ -364,6 +364,152 @@ def overnight():
     return {"as_of": today.ISO(), "notional": 1e6, "markets": markets}
 
 
+INTERPOLATIONS = {
+    "flat_forward": ql.PiecewiseLogLinearDiscount,
+    "linear_zero": ql.PiecewiseLinearZero,
+    "monotone_cubic": ql.PiecewiseLogCubicDiscount,
+}
+TERM_SWAPS = [["2Y", 0.0223], ["3Y", 0.0231], ["5Y", 0.0245], ["7Y", 0.0257], ["10Y", 0.0271],
+              ["15Y", 0.0284], ["20Y", 0.0287], ["30Y", 0.0281]]
+CURVES = [
+    # index, quotes, convexity adjustments, whether to discount on ESTR
+    ("ESTR", [["ON", 0.0193], ["1M", 0.0194], ["3M", 0.0195], ["6M", 0.0197], ["1Y", 0.0201],
+              ["2Y", 0.0208], ["3Y", 0.0215], ["5Y", 0.0229], ["7Y", 0.0241], ["10Y", 0.0256],
+              ["15Y", 0.0270], ["20Y", 0.0274], ["30Y", 0.0268]], {}, False),
+    ("ESTR", [["1M", 0.0194], ["FUT-2026-06", 98.02], ["FUT-2026-09", 97.99],
+              ["FUT-2026-12", 97.95], ["2Y", 0.0208], ["5Y", 0.0229]],
+     {"FUT-2026-12": 0.0001}, False),
+    # The first contract has started, so part of its rate is already fixed.
+    ("SOFR", [["FUT-2025-12", 96.31], ["FUT-2026-03", 96.35], ["FUT-2026-06", 96.42],
+              ["FUT-2026-09", 96.50], ["2Y", 0.0342], ["5Y", 0.0345], ["10Y", 0.0361]],
+     {"FUT-2026-09": 0.00005}, False),
+    ("EURIBOR-6M", [["DEP-6M", 0.0213]] + TERM_SWAPS, {}, False),
+    ("EURIBOR-6M", [["DEP-6M", 0.0213], ["FRA-1X7", 0.0214], ["FRA-3X9", 0.0216],
+                    ["FRA-6X12", 0.0219], ["FRA-12X18", 0.0225]] + TERM_SWAPS, {}, True),
+    ("EURIBOR-3M", [["DEP-1M", 0.0194], ["DEP-3M", 0.0202], ["FUT-2026-06", 97.96],
+                    ["FUT-2026-09", 97.93], ["FUT-2026-12", 97.88], ["FUT-2027-03", 97.82]]
+     + TERM_SWAPS, {"FUT-2026-12": 0.00008, "FUT-2027-03": 0.00012}, True),
+]
+
+
+def curve_helper(label, quote, index, convexity, discount):
+    """The QuantLib equivalent of one curve input."""
+    kind, _, rest = label.rpartition("-") if label[:3] in ("DEP", "FRA") else ("", "", label)
+    calendar = index.fixingCalendar()
+    overnight = isinstance(index, ql.OvernightIndex)
+    if kind == "DEP":
+        return ql.DepositRateHelper(quote, ql.Period(rest), 2, calendar, ql.ModifiedFollowing,
+                                    True, index.dayCounter())
+    if kind == "FRA":
+        return ql.FraRateHelper(quote, int(rest.split("X")[0]), index)
+    if label == "ON":
+        return ql.DepositRateHelper(quote, ql.Period("1D"), 0, calendar, ql.Following, False,
+                                    index.dayCounter())
+    if label.startswith("FUT"):
+        year, month = map(int, label.split("-")[1:])
+        start = ql.Date.nthWeekday(3, ql.Wednesday, month, year)
+        adjustment = ql.QuoteHandle(ql.SimpleQuote(convexity.get(label, 0.0)))
+        if not overnight:
+            return ql.FuturesRateHelper(quote, start, index, adjustment)
+        end = start + ql.Period("3M")
+        end = ql.Date.nthWeekday(3, ql.Wednesday, end.month(), end.year())
+        return ql.OvernightIndexFutureRateHelper(quote, start, end, index, adjustment)
+    if overnight:
+        return ql.OISRateHelper(2, ql.Period(label), quote, index)
+    return ql.SwapRateHelper(quote, ql.Period(label), calendar, ql.Annual, ql.ModifiedFollowing,
+                             ql.Thirty360(ql.Thirty360.BondBasis), index, ql.QuoteHandle(),
+                             ql.Period("0D"), discount)
+
+
+def term_swap(index, handle, start, tenor, rate, spread, receive):
+    """A standard swap of a yearly fixed rate against EURIBOR."""
+    mf, backward = ql.ModifiedFollowing, ql.DateGeneration.Backward
+    end = start + ql.Period(tenor)
+    legs = [ql.Schedule(start, end, step, TARGET, mf, mf, backward, False)
+            for step in (ql.Period("1Y"), index.tenor())]
+    swap = ql.VanillaSwap(ql.Swap.Receiver if receive else ql.Swap.Payer, 1e6, legs[0], rate,
+                          ql.Thirty360(ql.Thirty360.BondBasis), legs[1], index, spread,
+                          index.dayCounter(), True)
+    swap.setPricingEngine(ql.DiscountingSwapEngine(handle))
+    return swap
+
+
+def curves():
+    """Every curve input and interpolation, on one curve and on two."""
+    today = ql.Date(16, 3, 2026)
+    ql.Settings.instance().evaluationDate = today
+    ql.IborCoupon.createIndexedCoupons()
+    past = {"SOFR": ql.Date(1, 12, 2025), "EURIBOR-3M": ql.Date(1, 1, 2025),
+            "EURIBOR-6M": ql.Date(1, 1, 2025)}
+    families = {"ESTR": ql.Estr, "SOFR": ql.Sofr, "EURIBOR-3M": ql.Euribor3M,
+                "EURIBOR-6M": ql.Euribor6M}
+    fixings = {}
+    for name, start in past.items():
+        index = families[name]()
+        index.clearFixings()
+        level = 0.0365 if name == "SOFR" else 0.021
+        days = list(index.fixingCalendar().businessDayList(start, today - 1))
+        rates = [round(level + 1e-4 * math.sin(i), 8) for i in range(len(days))]
+        index.addFixings(days, rates)
+        fixings[name] = [[d.ISO(), r] for d, r in zip(days, rates)]
+
+    def build(entry, interpolation, discount):
+        name, labels, convexity, _ = entry
+        quotes = [ql.SimpleQuote(rate) for _, rate in labels]
+        inputs = [curve_helper(label, ql.QuoteHandle(q), families[name](), convexity, discount)
+                  for (label, _), q in zip(labels, quotes)]
+        curve = INTERPOLATIONS[interpolation](today, inputs, ql.Actual365Fixed(),
+                                              ql.IterativeBootstrap(1.0e-14))
+        return quotes, curve, ql.YieldTermStructureHandle(curve)
+
+    markets = []
+    for entry in CURVES:
+        name, labels, convexity, two_curves = entry
+        for interpolation in INTERPOLATIONS:
+            base = build(CURVES[0], interpolation, ql.YieldTermStructureHandle())
+            quotes, curve, handle = build(
+                entry, interpolation, base[2] if two_curves else ql.YieldTermStructureHandle())
+            dates = [today + n for n in (1, 40, 100, 200, 300, 500, 800, 1500)]
+            dates.append(curve.dates()[-1])
+            case = {"index": name, "interpolation": interpolation, "quotes": labels,
+                    "convexity": convexity, "discount_curve": "ESTR" if two_curves else None,
+                    "nodes": [[d.ISO(), curve.discount(d)] for d in curve.dates()],
+                    "discounts": [[d.ISO(), curve.discount(d)] for d in dates], "swaps": []}
+            if name.startswith("EURIBOR"):
+                index = families[name](handle)
+                discount = base[2] if two_curves else handle
+                for start, tenor, rate, spread, receive in (
+                        ((18, 3, 2026), "10Y", 0.027, 0.0, False),
+                        ((10, 11, 2025), "5Y", 0.024, 0.001, True),
+                        ((31, 8, 2026), "18M", 0.022, 0.0, False),
+                        ((19, 9, 2025), "7Y", 0.026, -0.0005, False)):
+                    start = ql.Date(*start)
+                    swap = term_swap(index, discount, start, tenor, rate, spread, receive)
+                    result = {"npv": swap.NPV(), "fair_rate": swap.fairRate(),
+                              "fair_spread": swap.fairSpread(), "fixed_leg_npv": swap.fixedLegNPV(),
+                              "floating_leg_npv": swap.floatingLegNPV(),
+                              "fixed_leg_bps": swap.fixedLegBPS(),
+                              "floating_leg_bps": swap.floatingLegBPS()}
+                    bumped = {}
+                    sources = {name: quotes} | ({"ESTR": base[0]} if two_curves else {})
+                    for source, moved in sources.items() if not case["swaps"] else ():
+                        bumped[source] = []
+                        for quote in moved:
+                            level, values = quote.value(), []
+                            step = 1e-3 if level > 1 else 1e-5
+                            for sign in (1, -1):
+                                quote.setValue(level + sign * step)
+                                values.append(swap.NPV())
+                            quote.setValue(level)
+                            bumped[source].append((values[0] - values[1]) / (2 * step))
+                    case["swaps"].append({
+                        "start": start.ISO(), "tenor": tenor, "fixed_rate": rate, "spread": spread,
+                        "receive_fixed": receive, "result": result, "bumped": bumped})
+            markets.append(case)
+    return {"as_of": today.ISO(), "notional": 1e6, "estr": CURVES[0][1], "fixings": fixings,
+            "markets": markets}
+
+
 def close(a, b):
     """Compare nested JSON values, allowing tiny numeric noise."""
     if isinstance(a, dict) and isinstance(b, dict):
@@ -381,7 +527,7 @@ def main():
         sys.exit(f"need QuantLib {PINNED}, found {ql.__version__}")
     stale = []
     for build in (calendars, day_counts, advances, schedules, general_schedules, flat, bootstrap,
-                  indexes, overnight):
+                  indexes, overnight, curves):
         path = OUT / f"{build.__name__}.json"
         data = {"quantlib_version": ql.__version__, "script": "tools/generate_fixtures.py",
                 "data": build()}

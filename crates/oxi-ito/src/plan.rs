@@ -19,7 +19,7 @@ use oxi_ito_time::{Calendar, Convention, Date, DayCount};
 
 use crate::curve::View;
 use crate::market::Fixings;
-use crate::{Averaging, Error, OvernightAccrual, OvernightIndex, OvernightSwap, Result};
+use crate::{Averaging, Error, OvernightAccrual, OvernightIndex, OvernightSwap, RateIndex, Result};
 
 /// Turns dates into times on one curve.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -79,7 +79,7 @@ struct Period {
 
 /// Overnight interest earned over a period on a notional of 1.
 #[derive(Debug, Clone, PartialEq)]
-struct Interest {
+pub(crate) struct Interest {
     averaging: Averaging,
     /// Growth factor already fixed when compounding, interest when averaging.
     known: f64,
@@ -107,8 +107,29 @@ impl Interest {
         }
     }
 
+    /// Compounded overnight interest between two dates, for a single period.
+    #[inline(never)]
+    pub(crate) fn compounded(
+        index: OvernightIndex,
+        start: Date,
+        end: Date,
+        as_of: Date,
+        fixings: Option<&Fixings>,
+        forecast: Clock,
+    ) -> Result<Self> {
+        let observer = Observer {
+            index,
+            calendar: index.calendar(),
+            day_count: index.day_count(),
+            as_of,
+            fixings,
+            forecast,
+        };
+        observer.compounded(start, end)
+    }
+
     #[inline(always)]
-    fn value<T: Real>(&self, forecast: &View<T>) -> Result<T> {
+    pub(crate) fn value<T: Real>(&self, forecast: &View<T>) -> Result<T> {
         if self.averaging == Averaging::Simple {
             return self.simple(forecast);
         }
@@ -210,6 +231,27 @@ pub(crate) fn payment_date(index: OvernightIndex, end: Date, lag: i32) -> Result
     Ok(index.calendar().add_business_days(end, lag)?)
 }
 
+/// The published rate, or `None` if it has to be forecast.
+pub(crate) fn published(
+    index: RateIndex,
+    date: Date,
+    as_of: Date,
+    fixings: Option<&Fixings>,
+) -> Result<Option<f64>> {
+    if date > as_of {
+        return Ok(None);
+    }
+    let rate = fixings.and_then(|f| f.get(&date)).copied();
+    // Today's rate may not be published yet.
+    if rate.is_none() && date < as_of {
+        return Err(Error::MissingFixing {
+            index: index.name().to_owned(),
+            date,
+        });
+    }
+    Ok(rate)
+}
+
 /// Splits periods into interest that is already fixed and interest to forecast.
 #[derive(Clone, Copy)]
 struct Observer<'a> {
@@ -228,20 +270,8 @@ impl Observer<'_> {
         self.day_count.year_fraction(from, to)
     }
 
-    /// The published rate, or `None` if it has to be forecast.
     fn published(&self, date: Date) -> Result<Option<f64>> {
-        if date > self.as_of {
-            return Ok(None);
-        }
-        let rate = self.fixings.and_then(|f| f.get(&date)).copied();
-        // Today's rate may not be published yet.
-        if rate.is_none() && date < self.as_of {
-            return Err(Error::MissingFixing {
-                index: self.index.name().to_owned(),
-                date,
-            });
-        }
-        Ok(rate)
+        published(self.index.into(), date, self.as_of, self.fixings)
     }
 
     /// The overnight rate from `from` to `to`, earned for `accrued` years.
@@ -255,7 +285,7 @@ impl Observer<'_> {
     }
 
     /// Plain compounding, without visiting the days still to come.
-    #[inline]
+    #[inline(always)]
     fn compounded(&self, start: Date, end: Date) -> Result<Interest> {
         let calendar = self.calendar;
         let next = |d| calendar.add_business_days(d, 1);

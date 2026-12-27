@@ -25,7 +25,10 @@ Call [`curve`](crate::Market::curve) straight away to check them early.
 
 # Know the conventions
 
-- Rates are decimals, and quote sensitivities are per unit of rate.
+- Rates are decimals. Futures are quoted as prices, such as 97.95. Sensitivities are
+  per unit of the quote.
+- Curves discount their own swaps unless you name another with
+  [`with_discount_curve`](crate::TermCurve::with_discount_curve).
 - Quoted swaps are assumed to pay without a lag, as in QuantLib. The €STR market
   convention is one business day, so set
   [`with_payment_lag(1)`](crate::OisCurve::with_payment_lag) for real quotes, and

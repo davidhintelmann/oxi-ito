@@ -5,7 +5,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use oxi_ito_math::{LogLinear, Real};
+use oxi_ito_math::{Interpolation, Nodes, Real};
 use oxi_ito_time::{Date, DayCount};
 
 use crate::error::finite;
@@ -20,7 +20,7 @@ pub trait CustomCurve: Send + Sync + fmt::Debug {
 #[derive(Debug, Clone)]
 enum Shape {
     Flat(f64),
-    Nodes(Arc<LogLinear<f64>>),
+    Nodes(Arc<Nodes<f64>>),
     Custom(Arc<dyn CustomCurve>),
 }
 
@@ -70,8 +70,9 @@ impl DiscountCurve {
         Ok(Self::build(reference, day_count, shape))
     }
 
-    /// Log-linear interpolation of discount factors. The first node sets the
-    /// reference date and must have a discount factor of 1.
+    /// Discount factors on given dates, with constant forward rates in between.
+    /// The first node sets the reference date and must have a discount factor
+    /// of 1.
     pub fn from_nodes(nodes: &[(Date, f64)], day_count: DayCount) -> Result<Self> {
         let Some(&(reference, first)) = nodes.first() else {
             return Err(Error::invalid("a curve needs nodes"));
@@ -83,14 +84,27 @@ impl DiscountCurve {
         let time = |d: Date| day_count.year_fraction(reference, d);
         let times = nodes.iter().map(|&(d, _)| time(d)).collect();
         let values: Vec<f64> = nodes.iter().map(|n| n.1).collect();
-        let curve = LogLinear::new(times, &values).map_err(Error::invalid)?;
+        let curve =
+            Nodes::new(Interpolation::FlatForward, times, &values).map_err(Error::invalid)?;
         Ok(Self::from_interpolation(reference, day_count, curve))
+    }
+
+    /// Changes how a curve made by [`from_nodes`](Self::from_nodes) fills in
+    /// discount factors between nodes.
+    pub fn with_interpolation(mut self, interpolation: Interpolation) -> Result<Self> {
+        let Shape::Nodes(old) = &self.shape else {
+            return Err(Error::invalid("only curves with nodes can be interpolated"));
+        };
+        let (times, logs) = (old.times().to_vec(), old.logs().to_vec());
+        let new = Nodes::from_logs(interpolation, times, logs).map_err(Error::invalid)?;
+        self.shape = Shape::Nodes(Arc::new(new));
+        Ok(self)
     }
 
     pub(crate) fn from_interpolation(
         reference: Date,
         day_count: DayCount,
-        curve: LogLinear<f64>,
+        curve: Nodes<f64>,
     ) -> Self {
         Self::build(reference, day_count, Shape::Nodes(Arc::new(curve)))
     }
@@ -100,7 +114,7 @@ impl DiscountCurve {
         Self::build(reference, day_count, Shape::Custom(curve))
     }
 
-    /// Allows dates after the last node, continuing the last forward rate.
+    /// Allows dates after the last node, continuing the forward rate there.
     pub fn with_extrapolation(mut self) -> Self {
         self.extrapolate = true;
         self
@@ -109,6 +123,14 @@ impl DiscountCurve {
     /// Date on which the discount factor is 1.
     pub fn reference(&self) -> Date {
         self.reference
+    }
+
+    /// The nodes of a solved curve.
+    pub(crate) fn nodes(&self) -> Option<&Nodes<f64>> {
+        match &self.shape {
+            Shape::Nodes(nodes) => Some(nodes),
+            _ => None,
+        }
     }
 
     /// Day count that turns dates into curve times.
@@ -164,7 +186,7 @@ impl DiscountCurve {
     }
 }
 
-fn last_time<T: Real>(curve: &LogLinear<T>, extrapolate: bool) -> f64 {
+fn last_time<T: Real>(curve: &Nodes<T>, extrapolate: bool) -> f64 {
     if extrapolate {
         f64::INFINITY
     } else {
@@ -187,11 +209,11 @@ pub(crate) enum View<'a, T> {
     /// A curve treated as constant.
     Constant(&'a DiscountCurve),
     /// Nodes that may carry derivatives.
-    Nodes(&'a LogLinear<T>),
+    Nodes(&'a Nodes<T>),
 }
 
 impl<T: Real> View<'_, T> {
-    #[inline]
+    #[inline(always)]
     pub(crate) fn discount(&self, time: f64) -> Result<T> {
         match self {
             Self::Constant(curve) => curve.discount_at(time).map(T::from),
