@@ -224,8 +224,7 @@ sold = oi.RateFuture("SOFR", "2026-06", notional=-10_000_000, traded_price=96.40
 print(sold.price(rates).price, sold.price(rates).npv)
 ```
 
-All of these also have `quote_sensitivities`. For now, `price_many` and `scenarios`
-accept only overnight swaps.
+All of these also have `quote_sensitivities`.
 
 ## Price a book
 
@@ -237,6 +236,42 @@ book = [
     for years in range(1, 31)
 ]
 print(oi.price_many(book, market).sum())
+```
+
+A book can mix every kind of instrument, as long as the market has their curves:
+
+```python
+mixed = [euribor_swap, deposit, fra]
+print(oi.price_many(mixed, euros))
+```
+
+## Move several curves together
+
+`scenarios` also takes a dictionary with one array for each curve. Row `i` of each
+array makes up scenario `i`. Here every quote moves up in parallel, first on both
+curves and then on €STR alone:
+
+```python
+shifts = np.linspace(-0.01, 0.01, 21)[:, None]
+rows = {
+    name: np.array(list(euros.quotes(name).values())) + shifts
+    for name in ("ESTR", "EURIBOR-6M")
+}
+together = oi.scenarios(euribor_swap, euros, rows)
+discounting = oi.scenarios(euribor_swap, euros, "ESTR", rows["ESTR"])
+print(together[-1] - together[0], discounting[-1] - discounting[0])
+```
+
+Add up the sensitivities to get the first-order effect of the same move:
+
+```python
+total = sum(
+    sum(euribor_swap.quote_sensitivities(euros, name).values())
+    for name in ("ESTR", "EURIBOR-6M")
+)
+small = {name: row[10] + np.array([[-1e-6], [1e-6]]) for name, row in rows.items()}
+down, up = oi.scenarios(euribor_swap, euros, small)
+assert abs((up - down) / 2e-6 - total) < 1e-5 * abs(total)
 ```
 
 Pricing releases the GIL, so your own threads also run in parallel. Set the

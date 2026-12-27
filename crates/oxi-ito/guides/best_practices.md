@@ -14,7 +14,7 @@ repeats both.
 
 With the `parallel` feature, [`price_many`](crate::price_many) and
 [`scenarios`](crate::scenarios) use all cores. Set `RAYON_NUM_THREADS` to limit
-them. Results do not depend on the number of threads.
+them. A book can mix kinds of [`Instrument`](crate::Instrument). Results do not depend on the number of threads.
 
 # Handle errors by kind
 

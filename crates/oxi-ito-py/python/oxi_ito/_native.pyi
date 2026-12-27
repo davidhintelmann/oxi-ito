@@ -5,7 +5,7 @@ Python bindings for oxi-ito.
 
 import numpy as np
 import numpy.typing as npt
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date
 from typing import Final, SupportsFloat, SupportsIndex, final
 
@@ -828,19 +828,23 @@ class TermSwapValue:
         Net present value.
         """
 
-def price_many(swaps: Sequence[OvernightSwap], market: Market) -> npt.NDArray[np.float64]:
+def price_many(instruments: Sequence[OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture], market: Market) -> npt.NDArray[np.float64]:
     """
-    Value many swaps in one market, on all available threads.
+    Value many instruments in one market, on all available threads.
 
-    Returns one NPV per swap, in order.
+    The list can mix swaps, bonds, deposits, forward rate agreements and futures.
+    Returns their NPVs in order.
     """
 
-def scenarios(swap: OvernightSwap, market: Market, curve: str, quotes: npt.ArrayLike) -> npt.NDArray[np.float64]:
+def scenarios(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture, market: Market, curve: str | Mapping[str, npt.ArrayLike], quotes: npt.ArrayLike | None = None) -> npt.NDArray[np.float64]:
     """
-    Value one swap under many sets of quotes, on all available threads.
+    Value one instrument under many sets of quotes, on all available threads.
 
     Each row of `quotes` is one scenario, with columns in the order of
     `market.quotes(curve)`. Returns one NPV per row.
+
+    To move several curves together, give one dictionary of such arrays, by curve
+    name, in place of `curve` and `quotes`. All need the same number of rows.
     """
 
 def year_fraction(start: date, end: date, day_count: str, *, period: tuple[date, date] | None = None) -> float:

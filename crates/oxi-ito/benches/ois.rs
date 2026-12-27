@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Original to oxi-ito.
 
-//! Speed of curve building and swap pricing.
+//! Speed of curve building and pricing.
 #![allow(clippy::unwrap_used, missing_docs)]
 
 use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use oxi_ito::{
-    Date, Market, OvernightIndex::Estr, OvernightSwap, TermIndex::Euribor6M, TermSwap, price_many,
-    scenarios,
+    Bond, Date, Instrument, Market, OvernightIndex::Estr, OvernightSwap, Schedule,
+    TermIndex::Euribor6M, TermSwap, price_many, scenarios,
 };
 
 const QUOTES: [(&str, f64); 13] = [
@@ -36,6 +36,7 @@ fn benches(c: &mut Criterion) {
         swap.with_fixed_rate(0.03).unwrap()
     };
     let ten = swap("10Y");
+    let (ten_years, half_year) = ("10Y".parse().unwrap(), "6M".parse().unwrap());
     ten.price(&market).unwrap();
 
     c.bench_function("price, curve ready", |b| {
@@ -82,7 +83,39 @@ fn benches(c: &mut Criterion) {
         .flat_map(|i| QUOTES.map(|q| q.1 + f64::from(i) * 1e-6))
         .collect();
     c.bench_function("1,000 curve scenarios", |b| {
-        b.iter(|| scenarios(&ten, &market, "ESTR", &rows).unwrap())
+        b.iter(|| scenarios(&ten, &market, &[("ESTR", &rows)]).unwrap())
+    });
+
+    let forecast: Vec<f64> = (0..1000)
+        .flat_map(|i| (4..13).map(move |q| QUOTES[q].1 + f64::from(i) * 1e-6))
+        .collect();
+    c.bench_function("1,000 scenarios on two curves", |b| {
+        let quotes: [(&str, &[f64]); 2] = [("ESTR", &rows), ("EURIBOR-6M", &forecast)];
+        b.iter(|| scenarios(&term, &euros, &quotes).unwrap())
+    });
+
+    let schedule = Schedule::builder(today, today.add_tenor(ten_years).unwrap(), half_year);
+    let bond = Bond::fixed_rate(0.04, schedule.build().unwrap()).unwrap();
+    let bond = bond.with_discount_curve("ESTR");
+    let settlement = bond.settlement_date(today).unwrap();
+    c.bench_function("price a 10-year bond, curve ready", |b| {
+        b.iter(|| bond.price(black_box(&market)).unwrap())
+    });
+    c.bench_function("yield of a 10-year bond", |b| {
+        b.iter(|| bond.yield_at(black_box(101.5), settlement).unwrap())
+    });
+    c.bench_function("Z-spread of a 10-year bond", |b| {
+        b.iter(|| bond.z_spread(&market, black_box(101.5), Some(2)).unwrap())
+    });
+    let mixed: Vec<&dyn Instrument> = (0..1000)
+        .map(|i| match i % 3 {
+            0 => &ten as &dyn Instrument,
+            1 => &term,
+            _ => &bond,
+        })
+        .collect();
+    c.bench_function("price 1,000 mixed instruments", |b| {
+        b.iter(|| price_many(&mixed, &euros).unwrap())
     });
 }
 

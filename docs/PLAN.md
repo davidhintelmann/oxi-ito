@@ -269,6 +269,12 @@ Convex-monotone curves, global bootstrap, cross-currency and basis swaps, callab
 - Four Python threads price 3.4 times faster than one, against the required 2.5.
 - One quote change and reprice on a 13-quote curve takes about 76 microseconds in Rust. All 13 sensitivities as well: about 124 microseconds.
 
+**Measured during milestone 2** (same machine, 2026-12-27, limited by battery power)
+
+- Compared with milestone 1, pricing takes 5% less time, solving a curve 1% less and sensitivities 11% less. An earlier run at full power had solving 6% slower. The limit is 10% slower.
+- Four Python threads price 2.6 to 3.0 times faster than one, against the required 2.5.
+- Absolute times are left out, because low power made everything about 2.6 times slower. Run `cargo bench -p oxi-ito --features parallel` on mains power for those.
+
 **Not verified**
 
 - Whether QuantLib-Python releases the GIL, and any like-for-like speed comparison with it.

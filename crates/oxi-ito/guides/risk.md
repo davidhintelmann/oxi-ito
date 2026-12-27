@@ -19,7 +19,7 @@ assert!(change > 800.0 && change < 900.0);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-For many scenarios on one curve, [`scenarios`](crate::scenarios) takes them in a
+For many scenarios, [`scenarios`](crate::scenarios) takes them in a
 single slice, one after another:
 
 ```
@@ -34,10 +34,13 @@ let rows: Vec<f64> = shifts
     .iter()
     .flat_map(|shift| quotes.map(|(_, rate)| rate + shift))
     .collect();
-let values = scenarios(&swap, &base, "ESTR", &rows)?;
+let values = scenarios(&swap, &base, &[("ESTR", &rows)])?;
 assert_eq!(values[1], swap.price(&base)?.npv);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
+
+Name more curves in the list to move them together. Each needs the same number of
+scenarios.
 
 # Sensitivities
 

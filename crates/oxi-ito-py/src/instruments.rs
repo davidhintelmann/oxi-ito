@@ -151,7 +151,7 @@ fn from_dates<T>(
 
 /// A loan with one interest payment, made with the repayment.
 #[pyclass(frozen, module = "oxi_ito")]
-pub(crate) struct Deposit(oxi_ito::Deposit);
+pub(crate) struct Deposit(pub(crate) oxi_ito::Deposit);
 
 #[pymethods]
 impl Deposit {
@@ -246,7 +246,7 @@ impl Deposit {
 /// unless `receive_fixed` is true. The index's own curve discounts the settlement
 /// unless `discount_curve` names another.
 #[pyclass(frozen, module = "oxi_ito")]
-pub(crate) struct Fra(oxi_ito::Fra);
+pub(crate) struct Fra(pub(crate) oxi_ito::Fra);
 
 #[pymethods]
 impl Fra {
@@ -338,7 +338,7 @@ impl Fra {
 /// Gains count from `traded_price`. `convexity` is how far the future's rate lies
 /// above the forward rate; 0.0001 is one basis point.
 #[pyclass(frozen, module = "oxi_ito")]
-pub(crate) struct RateFuture(oxi_ito::RateFuture);
+pub(crate) struct RateFuture(pub(crate) oxi_ito::RateFuture);
 
 #[pymethods]
 impl RateFuture {
@@ -474,7 +474,7 @@ enum Coupons {
 /// Methods ending in `_at` convert between clean price and yield for a settlement
 /// date, and need no market. `price` discounts on a curve.
 #[pyclass(frozen, module = "oxi_ito")]
-pub(crate) struct Bond(oxi_ito::Bond);
+pub(crate) struct Bond(pub(crate) oxi_ito::Bond);
 
 #[pymethods]
 impl Bond {
@@ -701,7 +701,7 @@ impl Bond {
 /// and its day count applies unless `day_count` gives another. Other arguments mean
 /// the same as in `Bond.fixed_rate`.
 #[pyclass(frozen, module = "oxi_ito")]
-pub(crate) struct FloatingRateBond(oxi_ito::FloatingRateBond);
+pub(crate) struct FloatingRateBond(pub(crate) oxi_ito::FloatingRateBond);
 
 #[pymethods]
 impl FloatingRateBond {

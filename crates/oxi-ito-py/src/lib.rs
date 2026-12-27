@@ -16,7 +16,7 @@ use oxi_ito::{
 };
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyDate, PyDict, PyType};
+use pyo3::types::{PyDate, PyDict, PyMapping, PyType};
 
 /// Raises the matching class from `oxi_ito._exceptions`.
 fn raise(error: Error) -> PyErr {
@@ -1042,32 +1042,92 @@ impl TermSwapValue {
     }
 }
 
-/// Value many swaps in one market, on all available threads.
+/// Anything that can be priced.
+#[derive(FromPyObject)]
+enum AnyInstrument<'py> {
+    OvernightSwap(Bound<'py, OvernightSwap>),
+    TermSwap(Bound<'py, TermSwap>),
+    Bond(Bound<'py, instruments::Bond>),
+    FloatingRateBond(Bound<'py, instruments::FloatingRateBond>),
+    Deposit(Bound<'py, instruments::Deposit>),
+    Fra(Bound<'py, instruments::Fra>),
+    RateFuture(Bound<'py, instruments::RateFuture>),
+}
+
+impl AnyInstrument<'_> {
+    fn get(&self) -> &dyn oxi_ito::Instrument {
+        match self {
+            Self::OvernightSwap(x) => &x.get().0,
+            Self::TermSwap(x) => &x.get().0,
+            Self::Bond(x) => &x.get().0,
+            Self::FloatingRateBond(x) => &x.get().0,
+            Self::Deposit(x) => &x.get().0,
+            Self::Fra(x) => &x.get().0,
+            Self::RateFuture(x) => &x.get().0,
+        }
+    }
+}
+
+/// Value many instruments in one market, on all available threads.
 ///
-/// Returns one NPV per swap, in order.
+/// The list can mix swaps, bonds, deposits, forward rate agreements and futures.
+/// Returns their NPVs in order.
 #[pyfunction]
 fn price_many<'py>(
     py: Python<'py>,
-    swaps: Vec<Bound<'py, OvernightSwap>>,
+    instruments: Vec<AnyInstrument<'py>>,
     market: &Market,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-    let swaps: Vec<_> = swaps.iter().map(|s| s.get().0.clone()).collect();
-    let values = py.detach(|| oxi_ito::price_many(&swaps, &market.0));
+    let book: Vec<_> = instruments.iter().map(AnyInstrument::get).collect();
+    let values = py.detach(|| oxi_ito::price_many(&book, &market.0));
     Ok(values.map_err(raise)?.into_pyarray(py))
 }
 
-/// Value one swap under many sets of quotes, on all available threads.
+/// Value one instrument under many sets of quotes, on all available threads.
 ///
 /// Each row of `quotes` is one scenario, with columns in the order of
 /// `market.quotes(curve)`. Returns one NPV per row.
+///
+/// To move several curves together, give one dictionary of such arrays, by curve
+/// name, in place of `curve` and `quotes`. All need the same number of rows.
 #[pyfunction]
+#[pyo3(signature = (instrument, market, curve, quotes=None))]
 fn scenarios<'py>(
     py: Python<'py>,
-    swap: &OvernightSwap,
+    instrument: AnyInstrument<'py>,
     market: &Market,
-    curve: &str,
-    quotes: PyArrayLike2<'py, f64>,
+    curve: &Bound<'py, PyAny>,
+    quotes: Option<PyArrayLike2<'py, f64>>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    let mut moves: Vec<(String, Vec<f64>)> = Vec::new();
+    match (curve.cast::<PyMapping>(), quotes) {
+        (Ok(curves), None) => {
+            for item in curves.items()?.iter() {
+                let (name, quotes): (String, PyArrayLike2<'_, f64>) = item.extract()?;
+                let rows = read_rows(market, &name, &quotes)?;
+                moves.push((name, rows));
+            }
+        }
+        (Err(_), Some(quotes)) => {
+            let name: String = curve.extract()?;
+            let rows = read_rows(market, &name, &quotes)?;
+            moves.push((name, rows));
+        }
+        (Ok(_), Some(_)) => {
+            return Err(invalid(
+                "a dictionary of curves already holds the quotes".to_owned(),
+            ));
+        }
+        (Err(_), None) => return Err(invalid("quotes are missing".to_owned())),
+    }
+    let moves: Vec<_> = moves.iter().map(|(n, q)| (&n[..], &q[..])).collect();
+    let instrument = instrument.get();
+    let values = py.detach(|| oxi_ito::scenarios(instrument, &market.0, &moves));
+    Ok(values.map_err(raise)?.into_pyarray(py))
+}
+
+/// Reads scenarios of one curve, checking the number of columns.
+fn read_rows(market: &Market, curve: &str, quotes: &PyArrayLike2<'_, f64>) -> PyResult<Vec<f64>> {
     let view = quotes.as_array();
     let width = market.0.quotes(curve).map_err(raise)?.len();
     if view.ncols() != width {
@@ -1076,7 +1136,5 @@ fn scenarios<'py>(
             view.ncols()
         )));
     }
-    let rows: Vec<f64> = view.iter().copied().collect();
-    let values = py.detach(|| oxi_ito::scenarios(&swap.0, &market.0, curve, &rows));
-    Ok(values.map_err(raise)?.into_pyarray(py))
+    Ok(view.iter().copied().collect())
 }

@@ -230,10 +230,10 @@ fn batches_equal_single_prices() {
     let shifted = market.with_quotes("ESTR", up).unwrap();
     let expected = vec![one_by_one[0], swaps[0].price(&shifted).unwrap().npv];
     assert_eq!(
-        scenarios(&swaps[0], &market, "ESTR", &both).unwrap(),
+        scenarios(&swaps[0], &market, &[("ESTR", &both)]).unwrap(),
         expected
     );
-    assert!(scenarios(&swaps[0], &market, "ESTR", &both[1..]).is_err());
+    assert!(scenarios(&swaps[0], &market, &[("ESTR", &both[1..])]).is_err());
 }
 
 #[test]
