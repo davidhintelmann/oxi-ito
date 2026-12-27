@@ -17,4 +17,11 @@ In Rust:
   ```
 - `Market::with_fixings` accepts any index: `OvernightIndex`, `TermIndex` or
   `RateIndex`. Calls written for 0.1 compile unchanged.
+- `Market::with_quoted_curve` accepts `OisCurve` or the new `TermCurve`. Calls
+  written for 0.1 compile unchanged.
+- Unsuitable curve inputs, such as a swap of a few days, are refused by
+  `OisCurve::new` instead of by the market.
+- In `oxi-ito-math`, `LogLinear` is replaced by `Nodes`, which offers three
+  interpolations. `LogLinear::new(times, values)` becomes
+  `Nodes::new(Interpolation::FlatForward, times, values)`.
 - Curves reject the new `DayCount::ActualActualIsma`, which needs coupon periods.

@@ -5,10 +5,10 @@
 
 use oxi_ito_math::{Dual, Real};
 
-use crate::bootstrap::WIDTH;
+use crate::bootstrap::{Blocks, WIDTH};
 use crate::curve::View;
 use crate::plan::{Clock, Legs, SwapPlan};
-use crate::{DiscountCurve, Error, Market, OvernightSwap, Result, Side};
+use crate::{DiscountCurve, Market, OvernightSwap, Result, Side};
 
 /// A way of valuing instruments of type `I`.
 ///
@@ -172,39 +172,49 @@ fn value(swap: &OvernightSwap, legs: Legs<f64>) -> SwapValue {
     }
 }
 
+/// Derivatives of `value` with respect to each quote of `curve`. `value` is
+/// given views of the two named curves.
+pub(crate) fn gradient(
+    market: &Market,
+    curve: &str,
+    names: [&str; 2],
+    value: impl Fn(&View<Dual<WIDTH>>, &View<Dual<WIDTH>>) -> Result<Dual<WIDTH>>,
+) -> Result<Vec<f64>> {
+    let count = market.quote_count(curve)?;
+    let mut sides: Vec<(Option<&Blocks>, &DiscountCurve)> = Vec::with_capacity(2);
+    for name in names {
+        sides.push((market.lifted(name, curve)?, market.curve(name)?));
+    }
+    let mut result = Vec::with_capacity(count + WIDTH);
+    for block in 0..count.div_ceil(WIDTH) {
+        let [forecast, discount] = [sides[0], sides[1]].map(|(lifted, plain)| match lifted {
+            Some(blocks) => View::Nodes(&blocks[block]),
+            None => View::Constant(plain),
+        });
+        result.extend(value(&forecast, &discount)?.slopes());
+    }
+    result.truncate(count);
+    Ok(result)
+}
+
 impl OvernightSwap {
     /// Exact derivatives of the NPV with respect to each quote of a curve.
     ///
-    /// Entries are per unit of rate, in quote order; multiply by 1e-4 for a
-    /// one basis point move. The curve must have been built from quotes. It is
-    /// followed wherever the swap uses it, for forecasting, discounting or both.
+    /// Entries are per unit of quote, in quote order; multiply by 1e-4 for a
+    /// rate one basis point higher. The curve must have been built from quotes.
+    /// It is followed wherever the swap uses it: for forecasting, for
+    /// discounting, or as the curve on which the forecast curve's own swaps are
+    /// discounted.
     pub fn quote_sensitivities(&self, market: &Market, curve: &str) -> Result<Vec<f64>> {
-        let built = market.built(curve)?.ok_or_else(|| {
-            Error::Unsupported(format!(
-                "the {curve:?} curve was not built from quotes, so it has no quote sensitivities"
-            ))
-        })?;
-        let forecast_name = self.index().name();
-        let forecast = market.curve(forecast_name)?;
-        let discount = market.curve(self.discount_curve())?;
-        let plan = plan(self, market, forecast, discount)?;
-        let mut result = Vec::with_capacity(built.quote_count());
-        for lifted in built.lifted()? {
-            let lifted = lifted?;
-            let view = |name: &str, plain| {
-                if name == curve {
-                    View::Nodes(&lifted)
-                } else {
-                    View::Constant(plain)
-                }
-            };
-            let legs = plan.legs::<Dual<WIDTH>>(
-                &view(forecast_name, forecast),
-                &view(self.discount_curve(), discount),
-            )?;
-            result.extend(npv(self, legs).slopes());
-        }
-        result.truncate(built.quote_count());
-        Ok(result)
+        let names = [self.index().name(), self.discount_curve()];
+        let plan = plan(
+            self,
+            market,
+            market.curve(names[0])?,
+            market.curve(names[1])?,
+        )?;
+        gradient(market, curve, names, |forecast, discount| {
+            Ok(npv(self, plan.legs(forecast, discount)?))
+        })
     }
 }

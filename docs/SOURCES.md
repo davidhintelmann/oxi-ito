@@ -100,6 +100,24 @@ conventions by hand; only the last column has been confirmed there.
 Swap start dates come from QuantLib. No source was found for how often CORRA swaps
 usually pay, so the payment step is left to the user.
 
+## Futures and EURIBOR swaps
+
+The rules are in [`future`](../crates/oxi-ito/src/bootstrap.rs#L331) and
+[`TermSwap`](../crates/oxi-ito/src/term_swap.rs#L50).
+
+| Convention | Source |
+|---|---|
+| EURIBOR futures: priced at 100 less the rate, which is fixed two business days before the third Wednesday | [ICE contract page](https://www.ice.com/products/38527986/Three-Month-Euribor-Futures) |
+| SOFR futures: daily compounding from one third Wednesday to the next, and named here after the month in which that period starts | [CME filing with its regulator](https://cftc.gov/filings/ptc/ptc041918cmedcm002.pdf) |
+| EURIBOR swaps: 30/360 fixed leg, against 3-month EURIBOR for one year and 6-month EURIBOR beyond | [ICE Swap Rate](https://www.ice.com/iba/isdafix/currencies-tenors) |
+
+### Please check by hand
+
+- [ ] **Futures on €STR, SONIA, TONA, SARON and CORRA** are assumed to follow the same
+  dates as SOFR futures. Compare with each exchange's contract page.
+- [ ] **EURIBOR swaps** are assumed to pay fixed once a year and not to keep to month
+  ends. Both come from QuantLib; no public source was found.
+
 ## QuantLib
 
 Ported from [release 1.44.1](https://github.com/lballabio/QuantLib/tree/v1.44.1). Each
@@ -114,7 +132,9 @@ source file names its originals and their authors.
 | [index.rs](../crates/oxi-ito/src/index.rs) | [iborindex.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/indexes/iborindex.cpp), [estr.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/indexes/ibor/estr.cpp), [sofr.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/indexes/ibor/sofr.cpp), [sonia.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/indexes/ibor/sonia.cpp), [tonar.hpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/indexes/ibor/tonar.hpp), [saron.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/indexes/ibor/saron.cpp), [corra.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/indexes/ibor/corra.cpp), [euribor.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/indexes/ibor/euribor.cpp) |
 | [swap.rs](../crates/oxi-ito/src/swap.rs) | [makeois.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/instruments/makeois.cpp), [overnightindexedswap.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/instruments/overnightindexedswap.cpp) |
 | [plan.rs](../crates/oxi-ito/src/plan.rs) | [overnightindexedcoupon.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/cashflows/overnightindexedcoupon.cpp), [overnightindexedcouponpricer.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/cashflows/overnightindexedcouponpricer.cpp), [cashflows.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/cashflows/cashflows.cpp) |
-| [bootstrap.rs](../crates/oxi-ito/src/bootstrap.rs) | [oisratehelper.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/termstructures/yield/oisratehelper.cpp), [ratehelpers.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/termstructures/yield/ratehelpers.cpp) |
+| [bootstrap.rs](../crates/oxi-ito/src/bootstrap.rs) | [oisratehelper.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/termstructures/yield/oisratehelper.cpp), [ratehelpers.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/termstructures/yield/ratehelpers.cpp), [overnightindexfutureratehelper.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/termstructures/yield/overnightindexfutureratehelper.cpp) |
+| [term_swap.rs](../crates/oxi-ito/src/term_swap.rs) | [makevanillaswap.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/instruments/makevanillaswap.cpp), [fixedvsfloatingswap.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/instruments/fixedvsfloatingswap.cpp), [vanillaswap.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/instruments/vanillaswap.cpp), [iborcoupon.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/cashflows/iborcoupon.cpp) |
+| [interpolation.rs](../crates/oxi-ito-math/src/interpolation.rs) | [cubicinterpolation.hpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/math/interpolations/cubicinterpolation.hpp) |
 | [engine.rs](../crates/oxi-ito/src/engine.rs) | [discountingswapengine.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/pricingengines/swap/discountingswapengine.cpp) |
 | [quantlib.rs](../crates/oxi-ito/tests/quantlib.rs) | [overnightindexedswap.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/overnightindexedswap.cpp) |
 

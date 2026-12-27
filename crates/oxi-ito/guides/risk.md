@@ -63,6 +63,34 @@ assert!(per_basis_point[2] > 800.0);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
+## Several curves
+
+A curve can discount its quoted swaps on another one. Moving a quote of the second
+then changes both, and sensitivities include that:
+
+```
+use oxi_ito::{Date, Market, OvernightIndex::Estr, TermIndex::Euribor6M, TermSwap};
+
+let today = Date::new(2026, 3, 16)?;
+let market = Market::new(today)
+    .with_ois_curve(Estr, &[("1Y", 0.0201), ("10Y", 0.0256)])?
+    .with_term_curve(Euribor6M, "ESTR", &[("DEP-6M", 0.0213), ("10Y", 0.0271)])?;
+let swap = TermSwap::new(Euribor6M, today, "10Y".parse()?)?
+    .with_fixed_rate(0.0271)?
+    .with_discount_curve("ESTR");
+
+// At its quote, the swap is worth zero however it is discounted.
+let to_discounting = swap.quote_sensitivities(&market, "ESTR")?;
+assert!(to_discounting.iter().all(|s| s.abs() < 1e-9));
+let to_forecast = swap.quote_sensitivities(&market, "EURIBOR-6M")?;
+assert!(to_forecast[1] > 8.0);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+With [`MonotoneCubic`](crate::Interpolation::MonotoneCubic), a limit on the curve's
+slope can switch on or off as quotes move. Exactly at such a point the derivative
+is that of one side.
+
 ## How it works
 
 Curve building finds discount factors $x$ for which each instrument's implied
@@ -70,6 +98,10 @@ rate equals its quote, $g(x) = q$. Differentiating that equation gives
 
 $$ \frac{\partial x}{\partial q} = \left( \frac{\partial g}{\partial x} \right)^{-1} $$
 
-so the solver itself never has to be differentiated. The derivatives of $g$ come
-from [`Dual`](oxi_ito_math::Dual) numbers, which run the same pricing code as
-plain numbers.
+so the solver itself never has to be differentiated. For a curve that depends on
+the quotes $r$ of a discount curve, $g(x, r) = q$ gives
+
+$$ \frac{\partial x}{\partial r} = -\left( \frac{\partial g}{\partial x} \right)^{-1} \frac{\partial g}{\partial r} $$
+
+The derivatives of $g$ come from [`Dual`](oxi_ito_math::Dual) numbers,
+which run the same pricing code as plain numbers.

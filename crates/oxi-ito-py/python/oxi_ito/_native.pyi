@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from datetime import date
 from typing import Final, SupportsFloat, SupportsIndex, final
 
-__all__ = ["__version__", "Calendar", "Index", "Market", "OvernightSwap", "Schedule", "SwapValue", "price_many", "scenarios", "year_fraction"]
+__all__ = ["__version__", "Calendar", "Index", "Market", "OvernightSwap", "Schedule", "SwapValue", "TermSwap", "TermSwapValue", "price_many", "scenarios", "year_fraction"]
 
 __version__: Final[str]
 
@@ -21,8 +21,9 @@ class Calendar:
     Names: "TARGET", "US" (federal employees), "US-FED" (Federal Reserve Banks,
     for dollar payments), "US-GOVT", "US-SOFR", "NYSE", "CA" (banks), "TSX", "UK",
     "DE" (banks), "FRANKFURT", "XETRA", "EUREX", "EUWAX", "FR" (public holidays),
-    "PARIS", "JP", "CH", and "NONE", where every day is a business day. Join names with a plus sign, as in "US+UK", for a calendar
-    that is open only when all of them are.
+    "PARIS", "JP", "CH", and "NONE", where every day is a business day. Join names
+    with a plus sign, as in "US+UK", for a calendar that is open only when all of
+    them are.
 
     Conventions for moving a date to a business day are "unadjusted",
     "following", "modified_following", "preceding" and "modified_preceding".
@@ -176,13 +177,26 @@ class Market:
         The curve starts on `reference`, or on the evaluation date if omitted.
         `day_count` is a name accepted by `year_fraction`, except "ACT/ACT ISMA".
         """
-    def with_ois_curve(self, /, index: str, quotes: dict[str, float], *, payment_lag: SupportsIndex = 0, step: str = "1Y", averaging: str = "compounded", lookback: SupportsIndex = 0, lockout: SupportsIndex = 0, observation_shift: bool = False) -> Market:
+    def with_ois_curve(self, /, index: str, quotes: dict[str, float], *, payment_lag: SupportsIndex = 0, step: str = "1Y", averaging: str = "compounded", lookback: SupportsIndex = 0, lockout: SupportsIndex = 0, observation_shift: bool = False, discount_curve: str | None = None, interpolation: str = "flat_forward", convexity: dict[str, float] | None = None) -> Market:
         """
         Add an overnight index's curve, solved from quoted rates.
 
-        Labels are "ON", "TN" or a swap tenor such as "10Y". The curve is named
-        after the index. The other arguments describe the quoted swaps and mean
-        the same as in `OvernightSwap.from_tenor`.
+        Quote labels are:
+
+        - "ON", "TN": deposit for one business day, from today or the next one
+        - "DEP-3M": deposit from the spot date
+        - "FUT-2026-06": three-month future starting on the third Wednesday of that
+          month, quoted as a price such as 97.95
+        - "10Y": swap from the spot date
+
+        All but futures are quoted as rates. The curve is named after the index.
+        `payment_lag` to `observation_shift` describe the quoted swaps and mean the
+        same as in `OvernightSwap.from_tenor`. The curve discounts its own swaps
+        unless `discount_curve` names another.
+
+        `interpolation` is "flat_forward", "linear_zero" or "monotone_cubic".
+        `convexity` gives, by label, how far a future's rate lies above the forward
+        rate; 0.0001 is one basis point.
         """
     def with_quote(self, /, curve: str, label: str, rate: SupportsFloat | SupportsIndex) -> Market:
         """
@@ -191,6 +205,20 @@ class Market:
     def with_quotes(self, /, curve: str, rates: Sequence[float] | npt.NDArray[np.float64]) -> Market:
         """
         Change every quote of a curve. Rates follow the order of `quotes(curve)`.
+        """
+    def with_term_curve(self, /, index: str, quotes: dict[str, float], *, discount_curve: str | None = None, fixed_step: str = "1Y", fixed_day_count: str = "30/360", interpolation: str = "flat_forward", convexity: dict[str, float] | None = None) -> Market:
+        """
+        Add a term index's curve, solved from quotes.
+
+        Quote labels are those of `with_ois_curve`, where swaps now exchange a
+        fixed rate for the term index, and also "FRA-1X4": a forward rate agreement
+        starting one month and ending four months after the spot date. Futures are
+        for "EURIBOR-3M" only.
+
+        Quoted swaps are discounted on the curve that `discount_curve` names, such
+        as "ESTR", or on this curve itself if omitted. Their fixed payments are
+        `fixed_step` apart and accrue on `fixed_day_count`. `interpolation` and
+        `convexity` mean the same as in `with_ois_curve`.
         """
 
 @final
@@ -242,7 +270,9 @@ class OvernightSwap:
         """
         Exact derivative of the NPV with respect to each quote of a curve.
 
-        Values are per unit of rate; multiply by 1e-4 for one basis point.
+        Values are per unit of quote; multiply by 1e-4 for one basis point of rate.
+        `curve` can be any curve the swap depends on, including one that only
+        affects it by discounting the quotes of another curve.
         """
 
 @final
@@ -318,6 +348,106 @@ class SwapValue:
     def overnight_leg_npv(self, /) -> float:
         """
         Value of the overnight leg, including the spread.
+        """
+
+@final
+class TermSwap:
+    """
+    A swap of a fixed rate against a term rate such as EURIBOR.
+
+    The swap holds no market data, so one swap can be priced against any number of
+    markets.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def fixed_dates(self, /) -> list[date]:
+        """
+        Accrual dates of the fixed leg, first to last.
+        """
+    @property
+    def fixed_rate(self, /) -> float:
+        """
+        The fixed rate.
+        """
+    @property
+    def floating_dates(self, /) -> list[date]:
+        """
+        Accrual dates of the floating leg, first to last.
+        """
+    @staticmethod
+    def from_tenor(tenor: str, *, index: str, trade_date: date | None = None, start: date | None = None, fixed_rate: SupportsFloat | SupportsIndex = 0.0, notional: SupportsFloat | SupportsIndex = 1.0, receive_fixed: bool = False, spread: SupportsFloat | SupportsIndex = 0.0, discount_curve: str | None = None, fixed_step: str = "1Y", fixed_day_count: str = "30/360") -> TermSwap:
+        """
+        Create a swap from its length.
+
+        Give either `trade_date`, for a start two business days later, or an
+        explicit `start`. The holder pays the fixed rate unless `receive_fixed` is
+        true. The floating leg pays the index, plus `spread`, each time it matures.
+        Fixed payments are `fixed_step` apart and accrue on `fixed_day_count`. Cash
+        flows are discounted on the index's own curve unless `discount_curve`
+        names another.
+        """
+    @property
+    def notional(self, /) -> float:
+        """
+        The notional.
+        """
+    def price(self, /, market: Market) -> TermSwapValue:
+        """
+        Value the swap in a market.
+        """
+    def quote_sensitivities(self, /, market: Market, curve: str) -> dict[str, float]:
+        """
+        Exact derivative of the NPV with respect to each quote of a curve.
+
+        Values are per unit of quote; multiply by 1e-4 for one basis point of rate.
+        `curve` can be any curve the swap depends on. For the discount curve, the
+        result includes its effect on the forecast curve, if that curve's quotes
+        are discounted on it.
+        """
+
+@final
+class TermSwapValue:
+    """
+    The value of a term-rate swap and its legs.
+
+    Leg values carry the holder's sign: a paid leg is negative for positive
+    rates.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def fair_rate(self, /) -> float | None:
+        """
+        Fixed rate that makes the swap worth zero, or None if it has ended.
+        """
+    @property
+    def fair_spread(self, /) -> float | None:
+        """
+        Floating spread that makes the swap worth zero, or None if it has ended.
+        """
+    @property
+    def fixed_leg_bps(self, /) -> float:
+        """
+        Change in the fixed leg for one more basis point of fixed rate.
+        """
+    @property
+    def fixed_leg_npv(self, /) -> float:
+        """
+        Value of the fixed leg.
+        """
+    @property
+    def floating_leg_bps(self, /) -> float:
+        """
+        Change in the floating leg for one more basis point of spread.
+        """
+    @property
+    def floating_leg_npv(self, /) -> float:
+        """
+        Value of the floating leg, including the spread.
+        """
+    @property
+    def npv(self, /) -> float:
+        """
+        Net present value.
         """
 
 def price_many(swaps: Sequence[OvernightSwap], market: Market) -> npt.NDArray[np.float64]:

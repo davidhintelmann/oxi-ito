@@ -7,7 +7,10 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use oxi_ito::{Date, Market, OvernightIndex::Estr, OvernightSwap, price_many, scenarios};
+use oxi_ito::{
+    Date, Market, OvernightIndex::Estr, OvernightSwap, TermIndex::Euribor6M, TermSwap, price_many,
+    scenarios,
+};
 
 const QUOTES: [(&str, f64); 13] = [
     ("1W", 0.01245),
@@ -48,6 +51,25 @@ fn benches(c: &mut Criterion) {
         b.iter(|| {
             let moved = market.with_quote("ESTR", "10Y", black_box(0.0339)).unwrap();
             ten.quote_sensitivities(&moved, "ESTR").unwrap()
+        })
+    });
+    let euros = Market::new(today)
+        .with_ois_curve(Estr, &QUOTES)
+        .unwrap()
+        .with_term_curve(Euribor6M, "ESTR", &QUOTES[4..])
+        .unwrap();
+    let term = TermSwap::new(Euribor6M, today, "10Y".parse().unwrap());
+    let term = term.unwrap().with_discount_curve("ESTR");
+    c.bench_function("discount quote changes, reprice on two curves", |b| {
+        b.iter(|| {
+            let moved = euros.with_quote("ESTR", "10Y", black_box(0.0339)).unwrap();
+            term.price(&moved).unwrap()
+        })
+    });
+    c.bench_function("sensitivities across two curves, new curves", |b| {
+        b.iter(|| {
+            let moved = euros.with_quote("ESTR", "10Y", black_box(0.0339)).unwrap();
+            term.quote_sensitivities(&moved, "ESTR").unwrap()
         })
     });
     let book: Vec<_> = (0..1000)

@@ -185,6 +185,51 @@ def test_arrays(market, swap):
         oi.scenarios(swap, market, "ESTR", quotes[:, :4])
 
 
+def test_curves_match_quantlib():
+    data = fixture("curves")
+    as_of = date.fromisoformat(data["as_of"])
+    base = oi.Market(as_of)
+    for index, rates in data["fixings"].items():
+        base = base.with_fixings(index, {date.fromisoformat(d): r for d, r in rates})
+    for m in data["markets"]:
+        name, kind, discount = m["index"], m["interpolation"], m["discount_curve"]
+        choices = {"interpolation": kind, "convexity": m["convexity"], "discount_curve": discount}
+        market = base
+        if discount:
+            market = market.with_ois_curve("ESTR", dict(data["estr"]), interpolation=kind)
+        term = name.startswith("EURIBOR")
+        add = market.with_term_curve if term else market.with_ois_curve
+        market = add(name, dict(m["quotes"]), **choices)
+        days, expected = zip(*m["discounts"])
+        assert market.discounts(name, days) == pytest.approx(expected, abs=1e-11)
+        for case in m["swaps"]:
+            swap = oi.TermSwap.from_tenor(
+                case["tenor"], index=name, start=date.fromisoformat(case["start"]),
+                discount_curve=discount, notional=data["notional"],
+                **{k: case[k] for k in ("fixed_rate", "spread", "receive_fixed")},
+            )
+            value = swap.price(market)
+            for key, number in case["result"].items():
+                assert getattr(value, key) == pytest.approx(number, rel=1e-9, abs=1e-4), key
+            for curve, slopes in case["bumped"].items():
+                ours = swap.quote_sensitivities(market, curve)
+                assert list(ours) == list(market.quotes(curve))
+                scale = max(map(abs, slopes))
+                assert list(ours.values()) == pytest.approx(slopes, abs=1e-5 * scale)
+
+
+def test_term_swap_details():
+    swap = oi.TermSwap.from_tenor(
+        "2Y", index="EURIBOR-6M", trade_date=date(2026, 3, 16), receive_fixed=True,
+        fixed_rate=0.02, notional=5.0, fixed_step="6M", fixed_day_count="ACT/360",
+    )
+    assert swap.fixed_dates == swap.floating_dates
+    assert (swap.fixed_rate, swap.notional) == (0.02, 5.0)
+    assert repr(swap) == (
+        "TermSwap(EURIBOR-6M 2026-03-18 to 2028-03-20, receive fixed, fixed_rate=0.02, notional=5)"
+    )
+
+
 def test_date_arrays(market):
     days = [date(2010, 2, 5), date(2015, 6, 30)]
     expected = [market.discount("ESTR", d) for d in days]
@@ -212,6 +257,14 @@ def test_date_arrays(market):
          lambda m, s: m.with_ois_curve("ESTR", QUOTES, averaging="geometric")),
         (oi.InvalidInputError, ValueError,
          lambda m, s: oi.OvernightSwap.from_tenor("1Y", trade_date=TODAY, lookback=-1)),
+        (oi.InvalidInputError, ValueError,
+         lambda m, s: m.with_ois_curve("ESTR", QUOTES, interpolation="cubic")),
+        (oi.InvalidInputError, ValueError,
+         lambda m, s: m.with_term_curve("EURIBOR-6M", {"FRA-1X4": 0.02})),
+        (oi.InvalidInputError, ValueError,
+         lambda m, s: oi.TermSwap.from_tenor("1Y", index="EURIBOR-6M")),
+        (oi.UnsupportedError, NotImplementedError,
+         lambda m, s: m.with_term_curve("SOFR", QUOTES)),
         (oi.ConvergenceError, ArithmeticError,
          lambda m, s: s.price(m.with_quote("ESTR", "1Y", 1e6))),
     ],

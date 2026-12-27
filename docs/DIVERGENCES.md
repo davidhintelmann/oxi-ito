@@ -21,6 +21,9 @@ links to each source and to the code.
 | Juneteenth 2021 (`US`) | Open on 18 June 2021 | Closed, as federal offices were | `calendars_match_official_sources` |
 | Simple averaging | Cannot be combined with lookback, lockout or observation shift | Any combination | `every_combination_follows_its_definition` |
 | EURIBOR tenors | Any number of weeks or months | The five that are published: 1W, 1M, 3M, 6M and 12M | `bad_input_gives_errors` |
+| EURIBOR swap payments | By default, forecast over the payment period ("par coupons") | Forecast over the index's own dates, as the rate is defined; QuantLib's indexed coupons do the same | `curves_and_swaps_match_quantlib` |
+| Futures ending on a holiday | The curve is read at the end date itself | The last overnight rate runs to the next business day, and only its share up to the end date counts | `futures_may_end_on_a_holiday` |
+| Curves solved from cubic interpolation | Quotes are fitted one at a time, over and over | All nodes are solved together by Newton's method | `curves_and_swaps_match_quantlib` |
 | Joint calendars | Closed if any member is closed, or only if all are | Only the first rule | `joint_calendars_are_sets` |
 | Schedules whose adjusted dates are out of order | Returned as they are | An error | `general_schedules_match` |
 | Bootstrap root finder | Brent and Newton variants | Independent Brent method; roots agree within tolerance | `bootstrap_matches_quantlib` |

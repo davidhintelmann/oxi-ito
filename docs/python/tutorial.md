@@ -1,7 +1,7 @@
 # Tutorial
 
 This walks through one €STR overnight indexed swap: building the curve, pricing,
-scenarios and risk.
+scenarios and risk. Later sections cover other currencies and several curves.
 
 ## Build a market
 
@@ -100,6 +100,59 @@ A lookback on a swap that starts within days needs rates already published, whic
 print(oi.Index("EURIBOR-3M").value_date(date(2026, 3, 16)))
 print(dollars.rate("SOFR", date(2026, 6, 15)))
 ```
+
+## Use several curves
+
+A EURIBOR swap forecasts its payments on a EURIBOR curve and is usually
+discounted on €STR. Quotes can be swaps (`"10Y"`), deposits (`"DEP-6M"`), forward
+rate agreements (`"FRA-1X7"`) and, for overnight rates and three-month EURIBOR,
+futures (`"FUT-2026-06"`, quoted as a price):
+
+```python
+start = date(2026, 3, 16)
+euros = (
+    oi.Market(start)
+    .with_ois_curve("ESTR", {"1Y": 0.0201, "5Y": 0.0229, "10Y": 0.0256}, payment_lag=1)
+    .with_term_curve(
+        "EURIBOR-6M",
+        {"DEP-6M": 0.0213, "FRA-1X7": 0.0214, "2Y": 0.0223, "5Y": 0.0245, "10Y": 0.0271},
+        discount_curve="ESTR",
+    )
+)
+euribor_swap = oi.TermSwap.from_tenor(
+    "7Y", index="EURIBOR-6M", trade_date=start, fixed_rate=0.025,
+    notional=1_000_000, discount_curve="ESTR",
+)
+print(euribor_swap.price(euros).npv)
+```
+
+Moving an €STR quote also solves the EURIBOR curve again, so that its own quotes
+still hold. Sensitivities include that effect:
+
+```python
+for curve in ("ESTR", "EURIBOR-6M"):
+    print(curve, euribor_swap.quote_sensitivities(euros, curve))
+```
+
+A future's rate usually lies a little above the forward rate. Give the
+difference as a convexity adjustment, from your own model or broker. It is zero if
+left out:
+
+```python
+futures = oi.Market(start).with_ois_curve(
+    "SOFR",
+    {"1M": 0.0365, "FUT-2026-06": 96.42, "FUT-2026-09": 96.50, "2Y": 0.0342},
+    convexity={"FUT-2026-06": 0.00001, "FUT-2026-09": 0.00003},
+)
+print(futures.discount("SOFR", date(2026, 12, 16)))
+```
+
+Both kinds of curve accept `interpolation`:
+
+- `"flat_forward"`, the default: constant forward rates between quotes, so each
+  quote has a local effect.
+- `"linear_zero"`: zero rates on straight lines. Forward rates jump at quotes.
+- `"monotone_cubic"`: smooth forward rates, but every quote moves the whole curve.
 
 ## Price a book
 

@@ -14,7 +14,8 @@
 //!   sensitivities need no bumping.
 //! - **Results are checked against QuantLib 1.44.1**, within stated tolerances.
 //!
-//! It prices overnight indexed swaps in EUR, USD, GBP, JPY, CHF and CAD.
+//! It prices overnight indexed swaps in EUR, USD, GBP, JPY, CHF and CAD, and
+//! EURIBOR swaps on one or several curves.
 //!
 //! # Usage
 //!
@@ -61,18 +62,23 @@ mod error;
 mod index;
 mod market;
 mod plan;
+mod spec;
 mod swap;
+mod term_swap;
 
 pub use accrual::{Averaging, OvernightAccrual};
 pub use batch::{price_many, scenarios};
-pub use bootstrap::{CurveInput, OisCurve};
 pub use currency::Currency;
 pub use curve::{CustomCurve, DiscountCurve};
 pub use engine::{DiscountingEngine, PricingEngine, SwapValue};
 pub use error::{Error, Result};
 pub use index::{OvernightIndex, RateIndex, TermIndex};
 pub use market::Market;
+pub use spec::{CurveInput, CurveSpec, OisCurve, TermCurve};
 pub use swap::{OvernightSwap, Side};
+pub use term_swap::{TermSwap, TermSwapValue};
+
+pub use oxi_ito_math::{Interpolation, UnknownInterpolation};
 
 pub use oxi_ito_time::{
     Calendar, CalendarSet, Convention, Date, DateError, DayCount, Schedule, ScheduleBuilder, Tenor,
@@ -85,8 +91,10 @@ const _: () = {
     shared::<Market>();
     shared::<DiscountCurve>();
     shared::<OvernightSwap>();
-    shared::<OisCurve>();
+    shared::<TermSwap>();
+    shared::<CurveSpec>();
     shared::<SwapValue>();
+    shared::<TermSwapValue>();
     shared::<DiscountingEngine>();
     shared::<Schedule>();
     shared::<Error>();
