@@ -8,38 +8,19 @@ use oxi_ito::{Error, OptionKind};
 use pyo3::prelude::*;
 use pyo3::types::{PyDate, PyDict, PyFloat, PyTuple};
 
-use crate::{Market, label_slopes, raise, read_date, write_date};
+use crate::volatility::read_convention;
+use crate::{Market, label_slopes, labelled, raise, read_date, write_date};
 
-/// One volatility, or one for each expiry.
-#[derive(FromPyObject)]
-pub(crate) enum VolatilityInput<'py> {
-    Flat(f64),
-    ByExpiry(Bound<'py, PyDict>),
-}
-
-impl VolatilityInput<'_> {
-    pub(crate) fn read(&self) -> PyResult<oxi_ito::Volatility> {
-        match self {
-            Self::Flat(volatility) => oxi_ito::Volatility::flat(*volatility).map_err(raise),
-            Self::ByExpiry(by_expiry) => {
-                let nodes = by_expiry
-                    .iter()
-                    .map(|(date, v)| Ok((read_date(date.cast::<PyDate>()?)?, v.extract()?)))
-                    .collect::<PyResult<Vec<_>>>()?;
-                oxi_ito::Volatility::by_expiry(&nodes).map_err(raise)
-            }
-        }
-    }
-}
-
-fn read_kind(kind: &str) -> PyResult<OptionKind> {
+pub(crate) fn read_kind(kind: &str) -> PyResult<OptionKind> {
     kind.parse().map_err(raise)
 }
 
 /// An option that can be exercised only on its expiry date.
 ///
 /// It holds no market data. The market needs an underlying of this name with a
-/// volatility: see `Market.with_underlying`.
+/// volatility: see `Market.with_underlying` and `Market.with_fx`. On a currency
+/// pair, the strike and value are in the quote currency and the quantity in the base
+/// currency, and the option settles on the spot date of its expiry.
 #[pyclass(frozen, module = "oxi_ito")]
 pub(crate) struct EuropeanOption(pub(crate) oxi_ito::EuropeanOption);
 
@@ -129,6 +110,39 @@ impl EuropeanOption {
     ) -> PyResult<Bound<'py, PyDict>> {
         let slopes = py.detach(|| self.0.quote_sensitivities(&market.0, curve));
         label_slopes(py, market, curve, slopes.map_err(raise)?)
+    }
+
+    /// Exact derivative of the NPV with respect to each volatility quote.
+    ///
+    /// Values are per unit of quote; multiply by 0.01 for one percentage point.
+    /// Labels are those of `Market.volatility_quotes`.
+    fn volatility_sensitivities<'py>(
+        &self,
+        py: Python<'py>,
+        market: &Market,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let slopes = py.detach(|| self.0.volatility_sensitivities(&market.0));
+        let slopes = slopes.map_err(raise)?;
+        let surface = market.0.volatility_surface(self.0.underlying());
+        let labels = surface.map_err(raise)?.quotes().into_iter().map(|q| q.0);
+        labelled(py, labels.zip(slopes).collect())
+    }
+
+    /// The delta of one option bought, measured as volatility quotes measure it.
+    ///
+    /// `convention` is "spot", "forward", "spot_premium_adjusted" or
+    /// "forward_premium_adjusted". Without it, a currency pair uses its own.
+    #[pyo3(signature = (market, convention=None))]
+    fn quoted_delta(
+        &self,
+        py: Python<'_>,
+        market: &Market,
+        convention: Option<&str>,
+    ) -> PyResult<f64> {
+        let (name, expiry) = (self.0.underlying(), self.0.expiry());
+        let convention = read_convention(market, name, expiry, convention)?;
+        py.detach(|| self.0.quoted_delta(&market.0, convention))
+            .map_err(raise)
     }
 
     fn __repr__(&self) -> String {

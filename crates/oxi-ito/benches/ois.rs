@@ -8,9 +8,9 @@ use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use oxi_ito::{
-    Bond, Date, EuropeanOption, Instrument, Market, OptionKind, OvernightIndex::Estr,
-    OvernightSwap, Schedule, TermIndex::Euribor6M, TermSwap, Underlying, Volatility, black_price,
-    black_volatility, price_many, scenarios,
+    Bond, Date, DeltaConvention, DeltaSmile, EuropeanOption, Instrument, Market, OptionKind,
+    OvernightIndex::Estr, OvernightSwap, Schedule, TermIndex::Euribor6M, TermSwap, Underlying,
+    Volatility, black_price, black_volatility, price_many, scenarios,
 };
 
 const QUOTES: [(&str, f64); 13] = [
@@ -130,6 +130,36 @@ fn benches(c: &mut Criterion) {
     });
     c.bench_function("sensitivities of a European option", |b| {
         b.iter(|| option.quote_sensitivities(&shares, "ESTR").unwrap())
+    });
+    let strikes = |low: f64| (0..9).map(|i| (low + 10.0 * f64::from(i), 0.2)).collect();
+    let dates = [100, 300, 500].map(|n| shares.as_of().add_days(n).unwrap());
+    let surface = Volatility::by_strike(&dates.map(|date| (date, strikes(60.0)))).unwrap();
+    let by_strike = shares.with_volatility("ACME", surface).unwrap();
+    c.bench_function("price an option on a surface by strike", |b| {
+        b.iter(|| black_box(&option).price(&by_strike).unwrap())
+    });
+    let wings = [(0.25, -0.006, 0.002), (0.1, -0.011, 0.007)];
+    let smiles = dates.map(|date| DeltaSmile::new(date, DeltaConvention::Spot, 0.2, &wings));
+    let by_delta = shares
+        .with_volatility("ACME", Volatility::by_delta(&smiles).unwrap())
+        .unwrap();
+    c.bench_function("price an option on a smile by delta, smile ready", |b| {
+        b.iter(|| black_box(&option).price(&by_delta).unwrap())
+    });
+    c.bench_function("one smile quote changes, reprice", |b| {
+        b.iter(|| {
+            let moved = by_delta.with_volatility_quotes(
+                "ACME",
+                black_box(&[
+                    0.2, -0.006, 0.002, -0.011, 0.007, 0.2, -0.006, 0.002, -0.011, 0.007, 0.21,
+                    -0.006, 0.002, -0.011, 0.007,
+                ]),
+            );
+            option.price(&moved.unwrap()).unwrap()
+        })
+    });
+    c.bench_function("15 volatility quote sensitivities", |b| {
+        b.iter(|| option.volatility_sensitivities(&by_delta).unwrap())
     });
     let price = black_price(OptionKind::Call, 100.0, 105.0, 0.2, 1.0, 0.98).unwrap();
     c.bench_function("Black's formula", |b| {

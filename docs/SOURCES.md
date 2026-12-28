@@ -144,6 +144,29 @@ The rules are in [`Bond`](../crates/oxi-ito/src/bond.rs#L677) and
 - [ ] **Forward rate agreements** settle at the start of the period, discounted at the
   index rate. This comes from QuantLib; no public source was found.
 
+## Currency options
+
+| Convention | Code | Source |
+|---|---|---|
+| Spot dates, expiry dates and delivery dates | [fx.rs](../crates/oxi-ito/src/fx.rs) | [Foreign exchange date conventions](https://en.wikipedia.org/wiki/Foreign_exchange_date_conventions), which cites I. J. Clark, "Foreign Exchange Option Pricing" (2010), pages 1 to 11 |
+| Delta definitions; spot deltas up to one year and forward deltas after that; premium currency; delta-neutral strikes | [fx.rs](../crates/oxi-ito/src/fx.rs) | [D. Reiswich and U. Wystup, "FX volatility smile construction" (2009)](https://hdl.handle.net/10419/40186), sections 1.3 and 1.4 and tables 2 and 3 |
+| Risk reversals and brokers' strangles | [smile.rs](../crates/oxi-ito/src/smile.rs) | The same paper, "Risk Reversal" and "Market Strangle", with tables 4 to 8 |
+
+- US holidays: one on the day between trade and spot date does not delay the spot date,
+  and one on the spot date does. The page above treats spot dates of pairs without the
+  dollar the same way: they may settle on a US holiday, but not as spot trades.
+- The premium currency of `CADCHF`, `CADJPY`, `CHFJPY`, `GBPCAD`, `GBPCHF` and `GBPJPY`
+  follows from the paper's order of currencies; its table does not list these pairs.
+- In the paper's USDJPY example, the strike at the money (90.86) is that of deltas without
+  premium adjustment. Its own table 3 gives 90.52 for the adjusted deltas it uses
+  elsewhere in the example, and so does oxi-ito.
+
+### Please check by hand
+
+Clark's book was not available to read. If you have it, compare chapter 1 with
+`spot_date` and `expiry_date`, and the tables of conventions with `premium_currency`
+and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
+
 ## QuantLib
 
 Ported from [release 1.44.1](https://github.com/lballabio/QuantLib/tree/v1.44.1). Each
@@ -165,6 +188,7 @@ source file names its originals and their authors.
 | [interpolation.rs](../crates/oxi-ito-math/src/interpolation.rs) | [cubicinterpolation.hpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/math/interpolations/cubicinterpolation.hpp) |
 | [engine.rs](../crates/oxi-ito/src/engine.rs) | [discountingswapengine.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/pricingengines/swap/discountingswapengine.cpp) |
 | [quantlib.rs](../crates/oxi-ito/tests/quantlib.rs) | [overnightindexedswap.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/overnightindexedswap.cpp) |
+| [fx_delta.rs](../crates/oxi-ito/tests/fx_delta.rs) | [blackdeltacalculator.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/blackdeltacalculator.cpp) |
 | [bonds.rs](../crates/oxi-ito/tests/bonds.rs) | [bonds.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/bonds.cpp) |
 
 ## Yearly maintenance

@@ -462,7 +462,7 @@ fn volatility_by_expiry() {
     let market = Market::new(today)
         .with_volatility("X", term.clone())
         .unwrap();
-    let at = |date: &str| market.volatility("X", d(date));
+    let at = |date: &str| market.volatility("X", d(date), None);
     for (date, expected) in [
         ("2026-04-01", 0.3),
         ("2026-06-19", 0.3),
@@ -481,7 +481,7 @@ fn volatility_by_expiry() {
     let further = market
         .with_volatility("X", term.with_extrapolation())
         .unwrap();
-    assert_eq!(further.volatility("X", d("2030-01-02")), Ok(0.25));
+    assert_eq!(further.volatility("X", d("2030-01-02"), None), Ok(0.25));
 
     let falling = Volatility::by_expiry(&[(d("2026-06-19"), 0.5), (d("2026-07-17"), 0.3)]);
     let refused = market.with_volatility("X", falling.unwrap()).unwrap_err();

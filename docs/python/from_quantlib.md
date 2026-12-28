@@ -65,6 +65,11 @@ oxi-ito uses its own names. Two ideas differ most:
 | `ql.BlackScholesMertonProcess(spot, dividends, rates, vol)` | `market.with_underlying("ACME", 100.0, discount_curve="SOFR", dividend_yield=0.01, volatility=0.25)` |
 | `ql.GarmanKohlagenProcess(spot, foreign, domestic, vol)` | the same, with the foreign curve as `dividend_curve="ESTR"` |
 | `ql.BlackConstantVol(...)`, `ql.BlackVarianceCurve(...)` | `market.with_volatility("ACME", 0.25)`, or `{expiry: volatility}` |
+| `ql.BlackVarianceSurface(...)` | `market.with_volatility("ACME", {expiry: {strike: volatility}})`, with `strikes="cubic"` for `"bicubic"` |
+| `ql.GarmanKohlagenProcess(spot, foreign, domestic, vol)` | `market.with_fx("EURUSD", 1.17, base_curve="ESTR", quote_curve="SOFR", volatility=0.075)` |
+| `ql.BlackVolatilitySurfaceDelta(...)` | `market.with_fx_smile("EURUSD", {"1M": {"ATM": 0.0725, "25RR": -0.0045, "25BF": 0.0017}})` |
+| `ql.BlackDeltaCalculator(...).strikeFromDelta(d)`, `.deltaFromStrike(k)` | `market.strike_for_delta("EURUSD", "put", 0.25, expiry)`, `option.quoted_delta(market)` |
+| `ql.DeltaVolQuote.Spot`, `Fwd`, `PaSpot`, `PaFwd` | `"spot"`, `"forward"`, `"spot_premium_adjusted"`, `"forward_premium_adjusted"` |
 | `ql.VanillaOption(ql.PlainVanillaPayoff(ql.Option.Call, k), ql.EuropeanExercise(d))` | `EuropeanOption("ACME", "call", strike=k, expiry=d)` |
 | `ql.AnalyticEuropeanEngine(process, discount)` | `discount_curve="ESTR"` when creating the option |
 | `option.NPV()`, `.delta()`, `.vega()`, `.theta()` | `option.price(market)`, then `.npv`, `.delta`, `.vega`, `.theta` |
@@ -91,7 +96,7 @@ swap.price(market.with_quote("ESTR", "10Y", 0.0340)).npv
 
 ## Not available yet
 
-- American, barrier and digital options, and volatility by strike.
+- American, barrier and digital options.
 - Caps and floors, on bonds or swaps, and spreads inside the compounding of overnight
   rates.
 - Amortizing, callable and inflation bonds.

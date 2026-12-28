@@ -16,7 +16,8 @@
 //!
 //! It prices overnight indexed swaps in EUR, USD, GBP, JPY, CHF and CAD,
 //! EURIBOR swaps, bonds, deposits, forward rate agreements and futures, on one or
-//! several curves, and European options.
+//! several curves, and European options on shares, indices and currencies, with
+//! volatility by expiry, strike or delta.
 //!
 //! # Usage
 //!
@@ -54,6 +55,7 @@ pub mod guide {
 }
 
 mod accrual;
+mod arbitrage;
 mod batch;
 mod black;
 mod bond;
@@ -62,11 +64,13 @@ mod currency;
 mod curve;
 mod engine;
 mod error;
+mod fx;
 mod index;
 mod market;
 mod money_market;
 mod option;
 mod plan;
+mod smile;
 mod spec;
 mod swap;
 mod term_swap;
@@ -74,6 +78,7 @@ mod underlying;
 mod volatility;
 
 pub use accrual::{Averaging, OvernightAccrual};
+pub use arbitrage::{Arbitrage, ArbitrageKind};
 pub use batch::{Instrument, price_many, scenarios};
 pub use black::{OptionKind, black_price, black_volatility};
 pub use bond::{Bond, BondRisk, BondValue, Compounding, FloatingRateBond};
@@ -81,15 +86,17 @@ pub use currency::Currency;
 pub use curve::{CustomCurve, DiscountCurve};
 pub use engine::{DiscountingEngine, PricingEngine, SwapValue};
 pub use error::{Error, Result};
+pub use fx::{DeltaConvention, FxPair};
 pub use index::{OvernightIndex, RateIndex, TermIndex};
 pub use market::Market;
 pub use money_market::{Deposit, DepositValue, Fra, FraValue, FutureValue, RateFuture};
 pub use option::{BlackScholesEngine, EuropeanOption, OptionValue};
+pub use smile::{Butterfly, DeltaSmile};
 pub use spec::{CurveInput, CurveSpec, OisCurve, TermCurve};
 pub use swap::{OvernightSwap, Side};
 pub use term_swap::{TermSwap, TermSwapValue};
 pub use underlying::Underlying;
-pub use volatility::Volatility;
+pub use volatility::{CustomVolatility, Volatility};
 
 pub use oxi_ito_math::{Interpolation, UnknownInterpolation};
 
@@ -119,6 +126,9 @@ const _: () = {
     shared::<OptionValue>();
     shared::<Underlying>();
     shared::<Volatility>();
+    shared::<FxPair>();
+    shared::<DeltaSmile>();
+    shared::<Arbitrage>();
     shared::<Schedule>();
     shared::<Error>();
 };

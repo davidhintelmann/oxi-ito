@@ -18,6 +18,7 @@ from ._exceptions import (
     UnsupportedError,
 )
 from ._native import (
+    Arbitrage,
     Bond,
     BondRisk,
     BondValue,
@@ -29,6 +30,7 @@ from ._native import (
     Fra,
     FraValue,
     FutureValue,
+    FxPair,
     Index,
     Market,
     OptionValue,
@@ -47,6 +49,7 @@ from ._native import (
 )
 
 __all__ = [
+    "Arbitrage",
     "Bond",
     "BondRisk",
     "BondValue",
@@ -59,6 +62,7 @@ __all__ = [
     "Fra",
     "FraValue",
     "FutureValue",
+    "FxPair",
     "Index",
     "InvalidInputError",
     "Market",

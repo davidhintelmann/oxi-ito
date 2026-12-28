@@ -621,6 +621,132 @@ def test_options():
     assert further.volatility("EURUSD", date(2030, 1, 1)) == 0.08
 
 
+def fx_market(butterfly="broker"):
+    return (
+        oi.Market(date(2026, 3, 16))
+        .with_ois_curve("SOFR", {"1Y": 0.0359, "5Y": 0.0358})
+        .with_ois_curve("ESTR", {"1Y": 0.0201, "5Y": 0.0229})
+        .with_fx("EURUSD", 1.17, base_curve="ESTR", quote_curve="SOFR")
+        .with_fx_smile("EURUSD", {
+            "1M": {"ATM": 0.0725, "25RR": -0.0045, "25BF": 0.0017, "10RR": -0.0082, "10BF": 0.0055},
+            "1Y": {"10RR": -0.0130, "10BF": 0.0082, "25RR": -0.0070, "25BF": 0.0023, "ATM": 0.0765},
+            date(2028, 3, 16): {
+                "atm": 0.0785, "25rr": -0.0072, "25bf": 0.0024, "10rr": -0.0135, "10bf": 0.0088},
+        }, butterfly=butterfly)
+    )
+
+
+def test_currency_pairs():
+    pair = oi.FxPair("EURUSD")
+    assert (pair.base, pair.quote, pair.premium_currency) == ("EUR", "USD", "USD")
+    assert (str(pair), repr(pair)) == ("EURUSD", "FxPair('EURUSD')".replace("'", '"'))
+    today = date(2026, 3, 16)
+    assert pair.spot_date(today) == date(2026, 3, 18)
+    expiry = pair.expiry_date(today, "1M")
+    assert expiry == date(2026, 4, 16)
+    assert pair.delta_convention(today, expiry) == "spot"
+    later = date(2028, 3, 16)
+    assert oi.FxPair("USDJPY").delta_convention(today, later) == "forward_premium_adjusted"
+    with pytest.raises(oi.InvalidInputError, match="quotes EURUSD"):
+        oi.FxPair("USDEUR")
+
+
+def test_currency_smiles():
+    market = fx_market()
+    quotes = market.volatility_quotes("EURUSD")
+    assert list(quotes)[:3] == ["2026-04-16 ATM", "2026-04-16 25RR", "2026-04-16 25BF"]
+    assert len(quotes) == 15
+    assert market.volatility_arbitrage("EURUSD") == []
+    expiry = date(2027, 3, 16)
+    strikes = [market.strike_for_delta("EURUSD", k, 0.25, expiry) for k in ("call", "put")]
+    call, put = (market.volatility("EURUSD", expiry, k) for k in strikes)
+    assert call - put == pytest.approx(-0.0070, abs=1e-12)
+    # The average of a smile matches brokers' butterflies only roughly.
+    assert (call + put) / 2 - 0.0765 == pytest.approx(0.0023, abs=2e-4)
+    assert (call + put) / 2 - 0.0765 != pytest.approx(0.0023, abs=1e-7)
+    simple = fx_market("smile")
+    strikes = [simple.strike_for_delta("EURUSD", k, 0.25, expiry) for k in ("call", "put")]
+    call, put = (simple.volatility("EURUSD", expiry, k) for k in strikes)
+    assert (call + put) / 2 - 0.0765 == pytest.approx(0.0023, abs=1e-12)
+
+    option = oi.EuropeanOption("EURUSD", "put", strike=1.12, expiry=date(2026, 12, 18))
+    value = option.price(market).npv
+    slopes = option.volatility_sensitivities(market)
+    assert list(slopes) == list(quotes)
+    label = "2027-03-16 25RR"
+    moved = option.price(market.with_volatility_quote("EURUSD", label, -0.0069)).npv - value
+    assert moved == pytest.approx(slopes[label] * 1e-4, rel=1e-2)
+    moved = market.with_volatility_quotes("EURUSD", [v + 1e-4 for v in quotes.values()])
+    assert option.price(moved).npv > value
+    assert option.quoted_delta(market) == pytest.approx(option.quoted_delta(market, "spot"))
+    assert -0.5 < option.quoted_delta(market) < 0
+
+    # Forwards start on the spot date.
+    assert market.forward("EURUSD", oi.FxPair("EURUSD").spot_date(market.as_of)) == 1.17
+
+
+@pytest.mark.parametrize(("smile", "options", "message"), [
+    ({"ATM": 0.1, "25RR": 0.0}, {}, "both"),
+    ({"25RR": 0.0, "25BF": 0.0}, {}, "ATM"),
+    ({"ATM": 0.1, "RR25": 0.0}, {}, "named like"),
+    ({"ATM": 0.1, "25RR": 0.0, "25BF": 0.0}, {"butterfly": "market"}, "butterfly"),
+    ({"ATM": 0.1, "25RR": 0.0, "25BF": 0.0}, {"at_the_money": "spot"}, "at_the_money"),
+    ({"ATM": 0.1, "25RR": 0.0, "25BF": 0.0}, {"delta_convention": "paid"}, "convention"),
+])
+def test_bad_smiles(smile, options, message):
+    with pytest.raises(oi.InvalidInputError, match=message):
+        fx_market().with_fx_smile("EURUSD", {"1M": smile}, **options)
+
+
+def test_volatility_by_strike():
+    market = options_market()
+    near, far = date(2026, 6, 19), date(2026, 12, 18)
+    smiles = {near: {90: 0.29, 100: 0.25, 110: 0.23}, far: {80: 0.31, 100: 0.26, 120: 0.23}}
+    linear = market.with_volatility("ACME", smiles)
+    cubic = market.with_volatility("ACME", smiles, strikes="cubic")
+    assert list(linear.volatility_quotes("ACME"))[0] == "2026-06-19 90"
+    for surface in (linear, cubic):
+        assert surface.volatility("ACME", far, 80) == 0.31
+        assert surface.volatility("ACME", far, 60) == 0.31
+        assert surface.volatility_arbitrage("ACME") == []
+    assert linear.volatility("ACME", far, 90) != cubic.volatility("ACME", far, 90)
+    bad = linear.with_volatility_quote("ACME", "2026-06-19 100", 0.45)
+    found = bad.volatility_arbitrage("ACME")
+    assert (found[0].kind, found[0].expiry, found[0].strike) == ("butterfly", near, 100)
+    assert repr(found[0]) == "Arbitrage(butterfly, 2026-06-19, strike=100)"
+    with pytest.raises(oi.InvalidInputError, match="strikes"):
+        market.with_volatility("ACME", smiles, strikes="quintic")
+    with pytest.raises(oi.InvalidInputError, match="cubic"):
+        market.with_volatility("ACME", 0.2, strikes="cubic")
+    with pytest.raises(oi.MissingDataError, match="105"):
+        linear.with_volatility_quote("ACME", "2026-06-19 105", 0.2)
+    with pytest.raises(oi.InvalidInputError, match="not a currency pair"):
+        linear.strike_for_delta("ACME", "call", 0.25, far)
+    assert linear.strike_for_delta("ACME", "call", 0.25, far, convention="spot") > 100
+
+
+def test_volatility_from_a_function():
+    market = options_market().with_volatility(
+        "ACME", lambda years, strike: 0.2 + 0.01 * years - 0.1 * np.log(strike / 100))
+    expiry = date(2027, 3, 16)
+    expected = 0.21 - 0.1 * np.log(1.2)
+    assert market.volatility("ACME", expiry, 120.0) == pytest.approx(expected, rel=1e-15)
+    calls = [oi.EuropeanOption("ACME", "call", strike=k, expiry=expiry) for k in range(80, 121)]
+    npvs = oi.price_many(calls, market)
+    assert list(npvs) == [c.price(market).npv for c in calls]
+    assert market.volatility_quotes("ACME") == {}
+    with pytest.raises(oi.UnsupportedError):
+        calls[0].volatility_sensitivities(market)
+
+    def broken(years, strike):
+        raise RuntimeError("no data for this strike")
+
+    with pytest.raises(oi.InvalidInputError, match="no data for this strike"):
+        calls[0].price(market.with_volatility("ACME", broken))
+    with pytest.raises(oi.InvalidInputError, match="a function"):
+        market.with_volatility("ACME", "high")
+
+
 def test_black_on_arrays():
     strikes = np.linspace(60.0, 160.0, 11)
     years = np.array([[0.1], [1.0], [5.0]])

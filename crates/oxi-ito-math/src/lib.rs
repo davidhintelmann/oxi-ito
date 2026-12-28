@@ -23,9 +23,11 @@ mod linear;
 mod normal;
 mod real;
 mod solver;
+mod spline;
 
 pub use interpolation::{Interpolation, InterpolationError, Nodes, UnknownInterpolation};
 pub use linear::Factored;
-pub use normal::{normal_cdf, normal_density};
+pub use normal::{inverse_normal_cdf, normal_cdf, normal_density};
 pub use real::{Dual, Real};
 pub use solver::{SolverError, brent};
+pub use spline::Spline;

@@ -3,16 +3,22 @@
 // options and corporate liabilities" (1973), and R. C. Merton, "Theory of
 // rational option pricing" (1973).
 
+use oxi_ito_math::Dual;
 use oxi_ito_time::Date;
 
 use crate::black::{black, slopes};
+use crate::bootstrap::WIDTH;
 use crate::curve::View;
 use crate::engine::{PricingEngine, gradient};
 use crate::error::finite;
 use crate::underlying::Dividends;
-use crate::{Error, Market, OptionKind, Result, Underlying, black_volatility};
+use crate::{DeltaConvention, Error, Market, OptionKind, Result, Underlying, black_volatility};
 
 /// An option that can be exercised only on its expiry date.
+///
+/// On an [`Underlying::fx`], it is settled on its delivery date, the
+/// [spot date](crate::FxPair::spot_date) of its expiry. Its strike and value are in
+/// the quote currency, and its quantity in the base currency.
 ///
 /// It holds no market data. The [`Market`] must have an [`Underlying`] and a
 /// [`Volatility`](crate::Volatility) under the name given here.
@@ -126,9 +132,11 @@ impl EuropeanOption {
                 self.expiry
             )));
         }
-        let forward = market.forward(&self.underlying, self.expiry)?;
-        let discount = self.curve_name(market.underlying(&self.underlying)?);
-        let discount = market.curve(discount)?.discount(self.expiry)?;
+        let underlying = market.underlying(&self.underlying)?;
+        let settlement = underlying.settlement(self.expiry)?;
+        let forward = market.forward(&self.underlying, settlement)?;
+        let discount = market.curve(self.curve_name(underlying))?;
+        let discount = discount.discount(settlement)?;
         let years = market.volatility_years(&self.underlying, self.expiry);
         black_volatility(self.kind, price, forward, self.strike, years, discount)
     }
@@ -137,33 +145,122 @@ impl EuropeanOption {
     ///
     /// Entries are per unit of quote, in quote order. The curve must have been
     /// built from quotes. It is followed wherever the option uses it: for the
-    /// growth of the underlying, its dividends, or discounting.
+    /// growth of the underlying, its dividends, discounting, or strikes that belong
+    /// to quoted deltas. Volatilities otherwise stay the same at each strike.
     pub fn quote_sensitivities(&self, market: &Market, curve: &str) -> Result<Vec<f64>> {
         if self.expiry < market.as_of() {
             return Ok(vec![0.0; market.quote_count(curve)?]);
         }
         let underlying = market.underlying(&self.underlying)?;
-        let deviation = self.deviation(market)?.0;
+        let surface = market.volatility_surface(&self.underlying)?;
         let growth = underlying.discount_curve();
         let dividends = match underlying.dividends() {
             Dividends::Yield(_) => growth,
             Dividends::Curve(name) => name,
         };
         let names = [growth, dividends, self.curve_name(underlying)];
-        let mut times = [0.0; 3];
-        for (time, name) in times.iter_mut().zip(names) {
-            *time = market.curve(name)?.time(self.expiry);
-        }
+        let own = |i: usize, date: Date| Ok::<_, Error>(market.curve(names[i])?.time(date));
+        let (start, end) = (
+            underlying.spot_date(market)?,
+            underlying.settlement(self.expiry)?,
+        );
+        let ends = [own(0, end)?, own(1, end)?, own(2, end)?];
+        let starts = [own(0, start)?, own(1, start)?];
+        let is_fx = underlying.pair().is_some();
+        let years = market.volatility_years(&self.underlying, self.expiry);
+        let constant = self.volatility(market)?;
         gradient(market, curve, names, |views| {
-            let at = |i: usize| -> Result<_> { View::discount(&views[i], times[i]) };
-            let kept = match underlying.dividends() {
-                Dividends::Yield(_) => underlying.dividend_discount(market, self.expiry)?.into(),
-                Dividends::Curve(_) => at(1)?,
+            // Discount factor from the spot date, which for most underlyings is today.
+            let from_spot = |i: usize, time: f64| -> Result<Dual<WIDTH>> {
+                let whole = View::discount(&views[i], time)?;
+                Ok(if is_fx {
+                    whole / View::discount(&views[i], starts[i])?
+                } else {
+                    whole
+                })
             };
-            let forward = kept / at(0)? * underlying.spot();
-            let value = black(self.kind, forward, self.strike, deviation.into(), at(2)?);
+            let kept = |settlement: Date, time: f64| match underlying.dividends() {
+                Dividends::Yield(_) => underlying
+                    .dividend_discount(market, settlement)
+                    .map(Dual::from),
+                Dividends::Curve(_) => from_spot(1, time),
+            };
+            let forward = kept(end, ends[1])? / from_spot(0, ends[0])? * underlying.spot();
+            let volatility = if surface.follows_forward() {
+                let quotes: Vec<_> = surface.values().iter().map(|&q| Dual::from(q)).collect();
+                let kept = |expiry: Date| {
+                    let date = underlying.settlement(expiry)?;
+                    kept(date, own(1, date)?)
+                };
+                let (name, strike) = (&self.underlying, Some(self.strike));
+                let forward = || Ok(forward);
+                market.volatility_in(name, self.expiry, strike, &quotes, true, &forward, &kept)?
+            } else {
+                constant.into()
+            };
+            let discount = View::discount(&views[2], ends[2])?;
+            let deviation = volatility * years.sqrt();
+            let value = black(self.kind, forward, self.strike, deviation, discount);
             Ok(value * self.quantity)
         })
+    }
+
+    /// Exact derivatives of the NPV with respect to each volatility quote of the
+    /// underlying, in the order of [`Volatility::quotes`](crate::Volatility::quotes).
+    ///
+    /// Entries are per unit of quote; multiply by 0.01 for one percentage point.
+    pub fn volatility_sensitivities(&self, market: &Market) -> Result<Vec<f64>> {
+        let surface = market.volatility_surface(&self.underlying)?;
+        if surface.is_custom() {
+            return Err(Error::Unsupported(format!(
+                "the volatility of {:?} comes from user code, so it has no quotes",
+                self.underlying
+            )));
+        }
+        let values = surface.values();
+        if self.expiry < market.as_of() {
+            return Ok(vec![0.0; values.len()]);
+        }
+        let underlying = market.underlying(&self.underlying)?;
+        let vega = self.price(market)?.vega;
+        let forward = || Ok(market.option_forward(&self.underlying, self.expiry)?.into());
+        let kept = |expiry: Date| -> Result<Dual<WIDTH>> {
+            let date = underlying.settlement(expiry)?;
+            Ok(underlying.dividend_discount(market, date)?.into())
+        };
+        let mut result = Vec::with_capacity(values.len() + WIDTH);
+        for first in (0..values.len()).step_by(WIDTH) {
+            let lift = |(i, &q): (usize, &f64)| match i.checked_sub(first) {
+                Some(k) if k < WIDTH => Dual::variable(q, k),
+                _ => Dual::from(q),
+            };
+            let quotes: Vec<_> = values.iter().enumerate().map(lift).collect();
+            let (name, strike) = (&self.underlying, Some(self.strike));
+            let volatility =
+                market.volatility_in(name, self.expiry, strike, &quotes, true, &forward, &kept)?;
+            result.extend(volatility.slopes().map(|s| s * vega));
+        }
+        result.truncate(values.len());
+        Ok(result)
+    }
+
+    /// The delta of one option bought, measured as volatility quotes measure it.
+    ///
+    /// It uses the volatility at the option's strike.
+    pub fn quoted_delta(&self, market: &Market, convention: DeltaConvention) -> Result<f64> {
+        let years = market.volatility_years(&self.underlying, self.expiry);
+        let deviation = self.volatility(market)? * years.sqrt();
+        if deviation <= 0.0 {
+            return Err(Error::OutOfRange(format!(
+                "an option that expires on {} at no volatility has no quoted delta",
+                self.expiry
+            )));
+        }
+        let underlying = market.underlying(&self.underlying)?;
+        let settlement = underlying.settlement(self.expiry)?;
+        let forward = market.forward(&self.underlying, settlement)?;
+        let kept = underlying.dividend_discount(market, settlement)?;
+        Ok(convention.delta(self.kind, (self.strike / forward).ln(), deviation, kept))
     }
 
     fn curve_name<'a>(&'a self, underlying: &'a Underlying) -> &'a str {
@@ -172,12 +269,8 @@ impl EuropeanOption {
             .unwrap_or(underlying.discount_curve())
     }
 
-    /// Standard deviation of the logarithm of the price at expiry, and the
-    /// years until then.
-    fn deviation(&self, market: &Market) -> Result<(f64, f64)> {
-        let volatility = market.volatility(&self.underlying, self.expiry)?;
-        let years = market.volatility_years(&self.underlying, self.expiry);
-        Ok((volatility * years.sqrt(), years))
+    fn volatility(&self, market: &Market) -> Result<f64> {
+        market.volatility(&self.underlying, self.expiry, Some(self.strike))
     }
 }
 
@@ -191,7 +284,8 @@ impl EuropeanOption {
 pub struct OptionValue {
     /// Net present value.
     pub npv: f64,
-    /// With respect to the spot price.
+    /// With respect to the spot price. Like the other Greeks, it takes the
+    /// volatility at the option's strike as given, even if a smile would move.
     pub delta: f64,
     /// Of delta, with respect to the spot price.
     pub gamma: f64,
@@ -222,13 +316,14 @@ pub struct OptionValue {
 /// # Assumptions
 ///
 /// - Dividends are paid continuously, at a yield.
-/// - The option pays on its expiry date.
+/// - The option pays on its expiry date. On a currency it pays on the delivery
+///   date, and $P_r$ and $P_q$ run from the pair's spot date to that date.
 /// - On the expiry date itself the option is worth its intrinsic value, and theta
 ///   is zero. After it, everything is zero.
 ///
 /// # Method
 ///
-/// Closed form. The option out of the money is computed, and its counterpart comes
+/// Closed form, at the volatility of the option's strike and expiry. The option out of the money is computed, and its counterpart comes
 /// from put-call parity. Theta follows from the Black-Scholes equation, with the
 /// average rates and volatility up to expiry.
 ///
@@ -240,7 +335,8 @@ pub struct OptionValue {
 ///
 /// # QuantLib counterpart
 ///
-/// `AnalyticEuropeanEngine` with a `BlackScholesMertonProcess`.
+/// `AnalyticEuropeanEngine` with a `BlackScholesMertonProcess`, or with a
+/// `GarmanKohlagenProcess` for currencies, which ignores spot and delivery dates.
 ///
 /// # Tolerance
 ///
@@ -263,12 +359,17 @@ impl PricingEngine<EuropeanOption> for BlackScholesEngine {
         }
         let underlying = market.underlying(&option.underlying)?;
         let spot = underlying.spot();
-        let growth = market.curve(underlying.discount_curve())?;
-        let kept = underlying.dividend_discount(market, expiry)?;
-        let forward = spot * kept / growth.discount(expiry)?;
+        let growth = underlying.discount_curve();
+        let (start, end) = (
+            underlying.spot_date(market)?,
+            underlying.settlement(expiry)?,
+        );
+        let kept = underlying.dividend_discount(market, end)?;
+        let forward = spot * kept / underlying.discount_from_spot(market, growth, end)?;
         let curve = market.curve(option.curve_name(underlying))?;
-        let discount = curve.discount(expiry)?;
-        let (deviation, years) = option.deviation(market)?;
+        let discount = curve.discount(end)?;
+        let years = market.volatility_years(&option.underlying, expiry);
+        let deviation = option.volatility(market)? * years.sqrt();
 
         let s = slopes(option.kind, forward, option.strike, deviation, discount);
         let quantity = option.quantity;
@@ -276,21 +377,33 @@ impl PricingEngine<EuropeanOption> for BlackScholesEngine {
         let delta = s.forward * carry;
         let gamma = s.forward_twice * carry * carry;
         let theta = if years > 0.0 {
-            let growth_part = carry.ln() * spot * delta;
+            // Rates apply up to delivery and volatility up to expiry.
+            let to_expiry = f64::from(expiry.unix_days() - market.as_of().unix_days());
+            let rate = |change: f64, from: Date| {
+                let days = f64::from(end.unix_days() - from.unix_days());
+                if days > 0.0 {
+                    change * (to_expiry / days)
+                } else {
+                    0.0
+                }
+            };
+            let discount_part = rate(discount.ln(), market.as_of()) * s.value;
+            let growth_part = rate(carry.ln(), start) * spot * delta;
             let spread_part = 0.5 * deviation * deviation * spot * spot * gamma;
-            -(discount.ln() * s.value + growth_part + spread_part) / years
+            -(discount_part + growth_part + spread_part) / years
         } else {
             0.0
         };
         let to_forward = s.forward * forward;
+        let growth_years = underlying.years_from_spot(market, growth, end)?;
         Ok(OptionValue {
             npv: quantity * s.value,
             delta: quantity * delta,
             gamma: quantity * gamma,
             vega: quantity * s.deviation * years.sqrt(),
             theta: quantity * theta,
-            rho: quantity * (growth.time(expiry) * to_forward - curve.time(expiry) * s.value),
-            dividend_rho: -quantity * underlying.dividend_years(market, expiry)? * to_forward,
+            rho: quantity * (growth_years * to_forward - curve.time(end) * s.value),
+            dividend_rho: -quantity * underlying.dividend_years(market, end)? * to_forward,
         })
     }
 }

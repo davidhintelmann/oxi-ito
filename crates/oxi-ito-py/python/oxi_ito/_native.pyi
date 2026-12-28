@@ -5,13 +5,36 @@ Python bindings for oxi-ito.
 
 import numpy as np
 import numpy.typing as npt
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import date
 from typing import Any, Final, SupportsFloat, SupportsIndex, final
 
-__all__ = ["__version__", "Bond", "BondRisk", "BondValue", "Calendar", "Deposit", "DepositValue", "EuropeanOption", "FloatingRateBond", "Fra", "FraValue", "FutureValue", "Index", "Market", "OptionValue", "OvernightSwap", "RateFuture", "Schedule", "SwapValue", "TermSwap", "TermSwapValue", "black_price", "black_volatility", "price_many", "scenarios", "year_fraction"]
+__all__ = ["__version__", "Arbitrage", "Bond", "BondRisk", "BondValue", "Calendar", "Deposit", "DepositValue", "EuropeanOption", "FloatingRateBond", "Fra", "FraValue", "FutureValue", "FxPair", "Index", "Market", "OptionValue", "OvernightSwap", "RateFuture", "Schedule", "SwapValue", "TermSwap", "TermSwapValue", "black_price", "black_volatility", "price_many", "scenarios", "year_fraction"]
 
 __version__: Final[str]
+
+@final
+class Arbitrage:
+    """
+    A place where option prices from a volatility surface allow a riskless profit.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def expiry(self, /) -> date:
+        """
+        The expiry date, or the later of the two.
+        """
+    @property
+    def kind(self, /) -> str:
+        """
+        "butterfly" if prices at one expiry imply a negative probability, or
+        "calendar" if total variance falls from the expiry before.
+        """
+    @property
+    def strike(self, /) -> float:
+        """
+        The strike, or the middle one of three.
+        """
 
 @final
 class Bond:
@@ -275,7 +298,9 @@ class EuropeanOption:
     An option that can be exercised only on its expiry date.
 
     It holds no market data. The market needs an underlying of this name with a
-    volatility: see `Market.with_underlying`.
+    volatility: see `Market.with_underlying` and `Market.with_fx`. On a currency
+    pair, the strike and value are in the quote currency and the quantity in the base
+    currency, and the option settles on the spot date of its expiry.
     """
     def __new__(cls, /, underlying: str, kind: str, *, strike: SupportsFloat | SupportsIndex, expiry: date, quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None) -> EuropeanOption:
         """
@@ -321,6 +346,13 @@ class EuropeanOption:
         `curve` can be the one on which the underlying grows, its dividend curve or
         the discount curve.
         """
+    def quoted_delta(self, /, market: Market, convention: str | None = None) -> float:
+        """
+        The delta of one option bought, measured as volatility quotes measure it.
+
+        `convention` is "spot", "forward", "spot_premium_adjusted" or
+        "forward_premium_adjusted". Without it, a currency pair uses its own.
+        """
     @property
     def strike(self, /) -> float:
         """
@@ -330,6 +362,13 @@ class EuropeanOption:
     def underlying(self, /) -> str:
         """
         Name of the underlying.
+        """
+    def volatility_sensitivities(self, /, market: Market) -> dict[str, float]:
+        """
+        Exact derivative of the NPV with respect to each volatility quote.
+
+        Values are per unit of quote; multiply by 0.01 for one percentage point.
+        Labels are those of `Market.volatility_quotes`.
         """
 
 @final
@@ -462,6 +501,49 @@ class FutureValue:
         """
 
 @final
+class FxPair:
+    """
+    Two currencies in the order in which the market quotes them, such as "EURUSD",
+    with the dates and conventions of their options.
+    """
+    def __new__(cls, /, name: str) -> FxPair:
+        """
+        Read a pair of EUR, GBP, USD, CAD, CHF and JPY, such as "EURUSD".
+        """
+    def __repr__(self, /) -> str: ...
+    def __str__(self, /) -> str: ...
+    @property
+    def base(self, /) -> str:
+        """
+        The currency that is bought and sold.
+        """
+    def delta_convention(self, /, trade_date: date, expiry: date) -> str:
+        """
+        The delta in which the market quotes volatilities for an expiry: "spot" up
+        to one year and "forward" after that, with "_premium_adjusted" added if the
+        premium is paid in the base currency.
+        """
+    def expiry_date(self, /, trade_date: date, tenor: str) -> date:
+        """
+        Expiry date of an option quoted for a tenor, such as "1W" or "3M".
+        """
+    @property
+    def premium_currency(self, /) -> str:
+        """
+        The currency in which option premiums are usually paid.
+        """
+    @property
+    def quote(self, /) -> str:
+        """
+        The currency in which it is priced.
+        """
+    def spot_date(self, /, trade_date: date) -> date:
+        """
+        Day on which currencies bought on `trade_date` are exchanged. For an
+        option's expiry date, this is its delivery date.
+        """
+
+@final
 class Index:
     """
     A published interest rate.
@@ -554,7 +636,8 @@ class Market:
         """
     def forward(self, /, underlying: str, date: date) -> float:
         """
-        The price agreed today for an underlying to be delivered on a date.
+        The price agreed today for an underlying to be delivered on a date. For a
+        currency option, that is the spot date of its expiry.
         """
     def quotes(self, /, curve: str) -> dict[str, float]:
         """
@@ -571,14 +654,37 @@ class Market:
         """
         The spot price of an underlying.
         """
+    def strike_for_delta(self, /, underlying: str, kind: str, delta: SupportsFloat | SupportsIndex, expiry: date, *, convention: str | None = None) -> float:
+        """
+        The strike at which a "call" or "put" has a delta of a given size, such as
+        0.25, at the volatility of that strike.
+
+        `convention` works as in `EuropeanOption.quoted_delta`.
+        """
     @property
     def underlying_names(self, /) -> list[str]:
         """
         Names of the underlyings, in alphabetical order.
         """
-    def volatility(self, /, underlying: str, expiry: date) -> float:
+    def volatility(self, /, underlying: str, expiry: date, strike: SupportsFloat | SupportsIndex | None = None) -> float:
         """
-        The volatility of an underlying up to an expiry date.
+        The volatility of an underlying up to an expiry date, at a strike or, without
+        one, at the forward price.
+        """
+    def volatility_arbitrage(self, /, underlying: str) -> list[Arbitrage]:
+        """
+        Check the volatility of an underlying for arbitrage, at the expiries and
+        strikes for which it was given.
+
+        Returns what was found, so an empty list is good news. Volatilities between
+        the strikes are not checked.
+        """
+    def volatility_quotes(self, /, underlying: str) -> dict[str, float]:
+        """
+        Volatility quotes of an underlying, by label, in the order they were given.
+
+        Labels are "VOL" for a single volatility, or the expiry date, followed by the
+        strike or by "ATM", "25RR" or "25BF". A function has no quotes.
         """
     def with_fixings(self, /, index: str, rates: dict[date, float]) -> Market:
         """
@@ -590,6 +696,30 @@ class Market:
 
         The curve starts on `reference`, or on the evaluation date if omitted.
         `day_count` is a name accepted by `year_fraction`, except "ACT/ACT ISMA".
+        """
+    def with_fx(self, /, pair: str, spot: SupportsFloat | SupportsIndex, *, base_curve: str, quote_curve: str, volatility: SupportsFloat | SupportsIndex | None = None) -> Market:
+        """
+        Add a currency pair, such as "EURUSD", at its spot rate.
+
+        `base_curve` and `quote_curve` name discount curves in the two currencies.
+        The spot rate is for exchange on the pair's spot date, and options settle on
+        the spot date of their expiry. `volatility` sets one volatility for every
+        expiry and strike; for more, use `with_fx_smile` or `with_volatility`.
+        """
+    def with_fx_smile(self, /, pair: str, smiles: dict[Any, dict[str, float]], *, butterfly: str = "broker", at_the_money: str = "delta_neutral", delta_convention: str | None = None, day_count: str = "ACT/365F", extrapolate: bool = False) -> Market:
+        """
+        Set the volatility of a currency pair from quotes by delta.
+
+        `smiles` holds, for each expiry date or tenor, a dictionary of quotes: "ATM"
+        at the money, and for each delta the risk reversal and butterfly, such as
+        "25RR" and "25BF". The risk reversal is the volatility of the call less that
+        of the put.
+
+        A `butterfly` from a "broker" (the market strangle) is a single volatility,
+        added to "ATM", that prices a call and a put together. With "smile" it is the
+        average volatility of the two less "ATM". `at_the_money` is the
+        "delta_neutral" strike or the "forward". `delta_convention` replaces that of
+        `FxPair.delta_convention`.
         """
     def with_ois_curve(self, /, index: str, quotes: dict[str, float], *, payment_lag: SupportsIndex = 0, step: str = "1Y", averaging: str = "compounded", lookback: SupportsIndex = 0, lockout: SupportsIndex = 0, observation_shift: bool = False, discount_curve: str | None = None, interpolation: str = "flat_forward", convexity: dict[str, float] | None = None) -> Market:
         """
@@ -648,14 +778,28 @@ class Market:
         own interest rates. `volatility` sets one volatility for every expiry; for
         more, use `with_volatility`.
         """
-    def with_volatility(self, /, underlying: str, volatility: float | dict[date, float], *, day_count: str = "ACT/365F", extrapolate: bool = False) -> Market:
+    def with_volatility(self, /, underlying: str, volatility: float | dict[date, float] | dict[date, dict[float, float]] | Callable[[float, float], float], *, strikes: str = "linear", day_count: str = "ACT/365F", extrapolate: bool = False) -> Market:
         """
         Add or change the volatility of an underlying.
 
-        `volatility` is one number, or a dictionary of volatilities by expiry date:
-        0.2 is 20%. Between expiries, total variance is linear in time. The first
-        volatility also applies before its expiry, and the last one after it if
-        `extrapolate` is true. `day_count` measures time from the evaluation date.
+        `volatility` is one number, where 0.2 is 20%; a dictionary of volatilities by
+        expiry date; a dictionary of such dictionaries by strike for each expiry date;
+        or a function of the years to expiry and the strike.
+
+        Between expiries, total variance is linear in time. The first volatility also
+        applies before its expiry, and the last one after it if `extrapolate` is true.
+        Between strikes, variance is "linear", or a "cubic" spline if `strikes` says
+        so. Beyond the first and last strike, volatility stays the same. `day_count`
+        measures time from the evaluation date.
+        """
+    def with_volatility_quote(self, /, underlying: str, label: str, value: SupportsFloat | SupportsIndex) -> Market:
+        """
+        Change one volatility quote. `volatility_quotes` lists the labels.
+        """
+    def with_volatility_quotes(self, /, underlying: str, values: Sequence[float] | npt.NDArray[np.float64]) -> Market:
+        """
+        Change every volatility quote. Values follow the order of
+        `volatility_quotes(underlying)`.
         """
 
 @final
