@@ -8,8 +8,9 @@ use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use oxi_ito::{
-    Bond, Date, Instrument, Market, OvernightIndex::Estr, OvernightSwap, Schedule,
-    TermIndex::Euribor6M, TermSwap, price_many, scenarios,
+    Bond, Date, EuropeanOption, Instrument, Market, OptionKind, OvernightIndex::Estr,
+    OvernightSwap, Schedule, TermIndex::Euribor6M, TermSwap, Underlying, Volatility, black_price,
+    black_volatility, price_many, scenarios,
 };
 
 const QUOTES: [(&str, f64); 13] = [
@@ -116,6 +117,26 @@ fn benches(c: &mut Criterion) {
         .collect();
     c.bench_function("price 1,000 mixed instruments", |b| {
         b.iter(|| price_many(&mixed, &euros).unwrap())
+    });
+
+    let shares = euros
+        .with_underlying("ACME", Underlying::new(100.0, "ESTR").unwrap())
+        .with_volatility("ACME", Volatility::flat(0.2).unwrap())
+        .unwrap();
+    let expiry = shares.as_of().add_days(400).unwrap();
+    let option = EuropeanOption::new("ACME", OptionKind::Call, 105.0, expiry).unwrap();
+    c.bench_function("price a European option and its Greeks", |b| {
+        b.iter(|| black_box(&option).price(&shares).unwrap())
+    });
+    c.bench_function("sensitivities of a European option", |b| {
+        b.iter(|| option.quote_sensitivities(&shares, "ESTR").unwrap())
+    });
+    let price = black_price(OptionKind::Call, 100.0, 105.0, 0.2, 1.0, 0.98).unwrap();
+    c.bench_function("Black's formula", |b| {
+        b.iter(|| black_price(OptionKind::Call, 100.0, black_box(105.0), 0.2, 1.0, 0.98))
+    });
+    c.bench_function("implied volatility", |b| {
+        b.iter(|| black_volatility(OptionKind::Call, black_box(price), 100.0, 105.0, 1.0, 0.98))
     });
 }
 

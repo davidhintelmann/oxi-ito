@@ -29,6 +29,15 @@ pub enum Error {
         /// Fixing date.
         date: Date,
     },
+    /// The market has no underlying with this name.
+    #[error("the market has no underlying {0:?}")]
+    MissingUnderlying(String),
+    /// The market has no volatility for this underlying.
+    #[error("the market has no volatility for {0:?}")]
+    MissingVolatility(String),
+    /// No volatility gives this option price.
+    #[error("{0}")]
+    ImpossiblePrice(String),
     /// A date or time lies outside what a curve covers.
     #[error("{0}")]
     OutOfRange(String),
@@ -54,6 +63,9 @@ impl Error {
             Self::OutOfRange(_) => 5,
             Self::NoConvergence(_) => 6,
             Self::Unsupported(_) => 7,
+            Self::MissingUnderlying(_) => 8,
+            Self::MissingVolatility(_) => 9,
+            Self::ImpossiblePrice(_) => 10,
         }
     }
 

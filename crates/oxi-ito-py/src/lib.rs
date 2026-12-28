@@ -5,6 +5,7 @@
 //! or price an instrument releases the GIL.
 
 mod instruments;
+mod options;
 
 use std::str::FromStr;
 
@@ -21,10 +22,12 @@ use pyo3::types::{PyDate, PyDict, PyMapping, PyType};
 /// Raises the matching class from `oxi_ito._exceptions`.
 fn raise(error: Error) -> PyErr {
     let name = match error {
-        Error::InvalidInput(_) => "InvalidInputError",
-        Error::MissingCurve(_) | Error::MissingQuote { .. } | Error::MissingFixing { .. } => {
-            "MissingDataError"
-        }
+        Error::InvalidInput(_) | Error::ImpossiblePrice(_) => "InvalidInputError",
+        Error::MissingCurve(_)
+        | Error::MissingQuote { .. }
+        | Error::MissingFixing { .. }
+        | Error::MissingUnderlying(_)
+        | Error::MissingVolatility(_) => "MissingDataError",
         Error::OutOfRange(_) => "OutOfRangeError",
         Error::NoConvergence(_) => "ConvergenceError",
         Error::Unsupported(_) => "UnsupportedError",
@@ -145,6 +148,8 @@ mod _native {
         Bond, BondRisk, BondValue, Deposit, DepositValue, FloatingRateBond, Fra, FraValue,
         FutureValue, RateFuture,
     };
+    #[pymodule_export]
+    use super::options::{EuropeanOption, OptionValue, black_price, black_volatility};
     #[pymodule_export]
     use super::{
         Calendar, Index, Market, OvernightSwap, Schedule, SwapValue, TermSwap, TermSwapValue,
@@ -420,7 +425,8 @@ impl Index {
     }
 }
 
-/// An immutable snapshot of the evaluation date, curves and fixings.
+/// An immutable snapshot of the evaluation date, curves, fixings, underlyings and
+/// their volatilities.
 ///
 /// Methods starting with `with_` return a new market and leave this one as it
 /// was. Curves are solved the first time they are needed, and curves whose
@@ -598,6 +604,101 @@ impl Market {
         py.detach(|| self.0.rate(index, date)).map_err(raise)
     }
 
+    /// Add something that options are written on: a share, an index or a currency.
+    ///
+    /// The price is expected to grow at the rates of `discount_curve`, less
+    /// dividends. Give those as a continuously compounded `dividend_yield` in
+    /// ACT/365F, or name a `dividend_curve`; for a currency, that is a curve of its
+    /// own interest rates. `volatility` sets one volatility for every expiry; for
+    /// more, use `with_volatility`.
+    #[pyo3(signature = (name, spot, *, discount_curve, dividend_yield=None, dividend_curve=None,
+        volatility=None))]
+    fn with_underlying(
+        &self,
+        name: &str,
+        spot: f64,
+        discount_curve: &str,
+        dividend_yield: Option<f64>,
+        dividend_curve: Option<&str>,
+        volatility: Option<f64>,
+    ) -> PyResult<Self> {
+        let underlying = oxi_ito::Underlying::new(spot, discount_curve).map_err(raise)?;
+        let underlying = match (dividend_yield, dividend_curve) {
+            (None, None) => underlying,
+            (Some(rate), None) => underlying.with_dividend_yield(rate).map_err(raise)?,
+            (None, Some(curve)) => underlying.with_dividend_curve(curve),
+            (Some(_), Some(_)) => {
+                return Err(invalid(
+                    "give either dividend_yield or dividend_curve, not both".to_owned(),
+                ));
+            }
+        };
+        let market = self.0.with_underlying(name, underlying);
+        Ok(Self(match volatility {
+            Some(v) => oxi_ito::Volatility::flat(v)
+                .and_then(|v| market.with_volatility(name, v))
+                .map_err(raise)?,
+            None => market,
+        }))
+    }
+
+    /// Change the spot price of an underlying.
+    fn with_spot(&self, underlying: &str, spot: f64) -> PyResult<Self> {
+        self.0.with_spot(underlying, spot).map(Self).map_err(raise)
+    }
+
+    /// Add or change the volatility of an underlying.
+    ///
+    /// `volatility` is one number, or a dictionary of volatilities by expiry date:
+    /// 0.2 is 20%. Between expiries, total variance is linear in time. The first
+    /// volatility also applies before its expiry, and the last one after it if
+    /// `extrapolate` is true. `day_count` measures time from the evaluation date.
+    #[pyo3(signature = (underlying, volatility, *, day_count="ACT/365F", extrapolate=false))]
+    fn with_volatility(
+        &self,
+        underlying: &str,
+        volatility: options::VolatilityInput<'_>,
+        day_count: &str,
+        extrapolate: bool,
+    ) -> PyResult<Self> {
+        let volatility = volatility
+            .read()?
+            .with_day_count(read(day_count)?)
+            .map_err(raise)?;
+        let volatility = if extrapolate {
+            volatility.with_extrapolation()
+        } else {
+            volatility
+        };
+        let market = self.0.with_volatility(underlying, volatility);
+        market.map(Self).map_err(raise)
+    }
+
+    /// Names of the underlyings, in alphabetical order.
+    #[getter]
+    fn underlying_names(&self) -> Vec<String> {
+        self.0.underlying_names().map(str::to_owned).collect()
+    }
+
+    /// The spot price of an underlying.
+    fn spot(&self, underlying: &str) -> PyResult<f64> {
+        Ok(self.0.underlying(underlying).map_err(raise)?.spot())
+    }
+
+    /// The volatility of an underlying up to an expiry date.
+    fn volatility(&self, underlying: &str, expiry: &Bound<'_, PyDate>) -> PyResult<f64> {
+        self.0
+            .volatility(underlying, read_date(expiry)?)
+            .map_err(raise)
+    }
+
+    /// The price agreed today for an underlying to be delivered on a date.
+    fn forward(&self, py: Python<'_>, underlying: &str, date: &Bound<'_, PyDate>) -> PyResult<f64> {
+        let date = read_date(date)?;
+        py.detach(|| self.0.forward(underlying, date))
+            .map_err(raise)
+    }
+
     /// Quotes of a curve, by label, in the order they were given.
     fn quotes<'py>(&self, py: Python<'py>, curve: &str) -> PyResult<Bound<'py, PyDict>> {
         labelled(py, self.0.quotes(curve).map_err(raise)?)
@@ -640,7 +741,16 @@ impl Market {
 
     fn __repr__(&self) -> String {
         let names: Vec<&str> = self.0.curve_names().collect();
-        format!("Market(as_of={}, curves={names:?})", self.0.as_of())
+        let underlyings: Vec<&str> = self.0.underlying_names().collect();
+        let underlyings = if underlyings.is_empty() {
+            String::new()
+        } else {
+            format!(", underlyings={underlyings:?}")
+        };
+        format!(
+            "Market(as_of={}, curves={names:?}{underlyings})",
+            self.0.as_of()
+        )
     }
 }
 
@@ -1052,6 +1162,7 @@ enum AnyInstrument<'py> {
     Deposit(Bound<'py, instruments::Deposit>),
     Fra(Bound<'py, instruments::Fra>),
     RateFuture(Bound<'py, instruments::RateFuture>),
+    EuropeanOption(Bound<'py, options::EuropeanOption>),
 }
 
 impl AnyInstrument<'_> {
@@ -1064,13 +1175,15 @@ impl AnyInstrument<'_> {
             Self::Deposit(x) => &x.get().0,
             Self::Fra(x) => &x.get().0,
             Self::RateFuture(x) => &x.get().0,
+            Self::EuropeanOption(x) => &x.get().0,
         }
     }
 }
 
 /// Value many instruments in one market, on all available threads.
 ///
-/// The list can mix swaps, bonds, deposits, forward rate agreements and futures.
+/// The list can mix swaps, bonds, deposits, forward rate agreements, futures and
+/// options.
 /// Returns their NPVs in order.
 #[pyfunction]
 fn price_many<'py>(

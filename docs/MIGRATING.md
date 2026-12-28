@@ -1,3 +1,10 @@
+# Moving from 0.2 to 0.3
+
+Python code written for 0.2 runs unchanged.
+
+In Rust, only number types of your own change: `Real` in `oxi-ito-math` also needs
+`sqrt` and `normal_cdf`.
+
 # Moving from 0.1 to 0.2
 
 In Python, only calls that name these arguments change:

@@ -21,17 +21,25 @@ NUMBERS = "SupportsGetItem[int, SupportsFloat | SupportsIndex]"
 REPLACEMENTS = [
     ("from _typeshed import Incomplete, SupportsGetItem\n",
      "import numpy as np\nimport numpy.typing as npt\nfrom collections.abc import Mapping, Sequence\n", 1),
-    ("from typing import Any, Final,", "from typing import Final,", 1),
     (") -> Incomplete:", ") -> npt.NDArray[np.float64]:", 3),
     ("quotes: Incomplete", "quotes: npt.ArrayLike", 1),
     ("dates: Any", "dates: npt.ArrayLike", 1),
     ("rates: dict", "rates: dict[date, float]", 1),
     ("quotes: dict", "quotes: dict[str, float]", 2),
     ("convexity: dict", "convexity: dict[str, float]", 2),
-    (") -> dict:", ") -> dict[str, float]:", 8),
+    (") -> dict:", ") -> dict[str, float]:", 9),
     (f"rates: {NUMBERS}", "rates: Sequence[float] | npt.NDArray[np.float64]", 1),
     ("instruments: SupportsGetItem[int, ", "instruments: Sequence[", 1),
     ("curve: Any", "curve: str | Mapping[str, npt.ArrayLike]", 1),
+    ("volatility: SupportsFloat | SupportsIndex | dict", "volatility: float | dict[date, float]", 1),
+    ("def black_price(kind: Any, forward: Any, strike: Any, volatility: Any, years: Any, "
+     "discount: Any | None",
+     "def black_price(kind: npt.ArrayLike, forward: npt.ArrayLike, strike: npt.ArrayLike, "
+     "volatility: npt.ArrayLike, years: npt.ArrayLike, discount: npt.ArrayLike | None", 1),
+    ("def black_volatility(kind: Any, price: Any, forward: Any, strike: Any, years: Any, "
+     "discount: Any | None",
+     "def black_volatility(kind: npt.ArrayLike, price: npt.ArrayLike, forward: npt.ArrayLike, "
+     "strike: npt.ArrayLike, years: npt.ArrayLike, discount: npt.ArrayLike | None", 1),
     (f" | {NUMBERS},", " | Sequence[float],", 1),
     ("dates: SupportsGetItem[int, date]", "dates: Sequence[date]", 1),
     ("regular: SupportsGetItem[int, bool]", "regular: Sequence[bool]", 1),

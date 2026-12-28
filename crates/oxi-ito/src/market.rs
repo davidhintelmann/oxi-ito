@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
-use oxi_ito_time::Date;
+use oxi_ito_time::{Date, DayCount};
 
 use crate::bootstrap::{Blocks, BuiltCurve, CurvePlan, quoted_clock};
 use crate::engine::clock;
@@ -13,7 +13,7 @@ use crate::error::finite;
 use crate::plan::Clock;
 use crate::{
     CurveInput, CurveSpec, DiscountCurve, Error, OisCurve, OvernightIndex, RateIndex, Result,
-    TermCurve, TermIndex,
+    TermCurve, TermIndex, Underlying, Volatility,
 };
 
 /// Published rates of one index by date.
@@ -73,6 +73,8 @@ struct Data {
     as_of: Date,
     curves: BTreeMap<String, Source>,
     fixings: BTreeMap<RateIndex, Arc<Fixings>>,
+    underlyings: BTreeMap<String, Underlying>,
+    volatilities: BTreeMap<String, Volatility>,
 }
 
 impl Data {
@@ -144,6 +146,8 @@ impl fmt::Debug for Market {
             .field("as_of", &self.0.as_of)
             .field("curves", &self.0.curves.keys())
             .field("fixings", &self.0.fixings.keys())
+            .field("underlyings", &self.0.underlyings.keys())
+            .field("volatilities", &self.0.volatilities.keys())
             .finish()
     }
 }
@@ -155,6 +159,8 @@ impl Market {
             as_of,
             curves: BTreeMap::new(),
             fixings: BTreeMap::new(),
+            underlyings: BTreeMap::new(),
+            volatilities: BTreeMap::new(),
         }))
     }
 
@@ -266,6 +272,34 @@ impl Market {
         }))
     }
 
+    /// Adds or replaces an underlying. Its curves can be added later.
+    pub fn with_underlying(&self, name: impl Into<String>, underlying: Underlying) -> Self {
+        self.change(|m| {
+            m.underlyings.insert(name.into(), underlying);
+        })
+    }
+
+    /// Changes the spot price of an underlying.
+    pub fn with_spot(&self, name: &str, spot: f64) -> Result<Self> {
+        let moved = self.underlying(name)?.clone().with_spot(spot)?;
+        Ok(self.with_underlying(name, moved))
+    }
+
+    /// Adds or replaces the volatility of an underlying.
+    ///
+    /// Expiries must be after the evaluation date, and total variance must not
+    /// fall from one to the next.
+    pub fn with_volatility(
+        &self,
+        underlying: impl Into<String>,
+        volatility: Volatility,
+    ) -> Result<Self> {
+        volatility.check_from(self.0.as_of)?;
+        Ok(self.change(|m| {
+            m.volatilities.insert(underlying.into(), volatility);
+        }))
+    }
+
     /// The evaluation date.
     pub fn as_of(&self) -> Date {
         self.0.as_of
@@ -322,6 +356,45 @@ impl Market {
         let end = index.maturity_date(start)?;
         let growth = curve.discount(start)? / curve.discount(end)?;
         Ok((growth - 1.0) / index.day_count().year_fraction(start, end))
+    }
+
+    /// Names of the underlyings, in alphabetical order.
+    pub fn underlying_names(&self) -> impl Iterator<Item = &str> {
+        self.0.underlyings.keys().map(String::as_str)
+    }
+
+    /// An underlying by name.
+    pub fn underlying(&self, name: &str) -> Result<&Underlying> {
+        let found = self.0.underlyings.get(name);
+        found.ok_or_else(|| Error::MissingUnderlying(name.to_owned()))
+    }
+
+    /// The price agreed today for an underlying to be delivered on a date.
+    pub fn forward(&self, underlying: &str, date: Date) -> Result<f64> {
+        let found = self.underlying(underlying)?;
+        let growth = self.curve(found.discount_curve())?.discount(date)?;
+        Ok(found.spot() * found.dividend_discount(self, date)? / growth)
+    }
+
+    /// The volatility of an underlying up to an expiry.
+    pub fn volatility(&self, underlying: &str, expiry: Date) -> Result<f64> {
+        if expiry < self.0.as_of {
+            return Err(Error::OutOfRange(format!(
+                "expiry {expiry} is before the market date {}",
+                self.0.as_of
+            )));
+        }
+        let found = self.0.volatilities.get(underlying);
+        let found = found.ok_or_else(|| Error::MissingVolatility(underlying.to_owned()))?;
+        found.at(self.0.as_of, expiry)
+    }
+
+    /// Years to an expiry, as the volatility of an underlying measures them.
+    pub(crate) fn volatility_years(&self, underlying: &str, expiry: Date) -> f64 {
+        match self.0.volatilities.get(underlying) {
+            Some(volatility) => volatility.years(self.0.as_of, expiry),
+            None => DayCount::Actual365Fixed.year_fraction(self.0.as_of, expiry),
+        }
     }
 
     pub(crate) fn fixings(&self, index: RateIndex) -> Option<&Fixings> {

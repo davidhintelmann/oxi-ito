@@ -146,7 +146,7 @@ impl Deposit {
     pub fn quote_sensitivities(&self, market: &Market, curve: &str) -> Result<Vec<f64>> {
         let name = self.discount_curve();
         let clock = clock(market.curve(name)?);
-        gradient(market, curve, [name, name], |_, discount| {
+        gradient(market, curve, [name, name], |[_, discount]| {
             self.npv(discount, clock.reference, |d| clock.time(d))
         })
     }
@@ -338,7 +338,7 @@ impl Fra {
     pub fn quote_sensitivities(&self, market: &Market, curve: &str) -> Result<Vec<f64>> {
         let plan = self.plan(market)?;
         let names = [self.index.name(), self.discount_curve()];
-        gradient(market, curve, names, |forecast, discount| match &plan {
+        gradient(market, curve, names, |[forecast, discount]| match &plan {
             Some((rate, pay)) => {
                 let amount = self.amount(rate.value(forecast)?);
                 Ok(amount * discount.discount(*pay)?)
@@ -534,7 +534,7 @@ impl RateFuture {
     pub fn quote_sensitivities(&self, market: &Market, curve: &str) -> Result<Vec<f64>> {
         let rate = self.rate(market)?;
         let name = self.index.name();
-        gradient(market, curve, [name, name], |forecast, _| {
+        gradient(market, curve, [name, name], |[forecast, _]| {
             let price = self.quoted(rate.value(forecast)?);
             Ok(self.gain(price))
         })

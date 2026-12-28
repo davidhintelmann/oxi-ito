@@ -175,7 +175,7 @@ Every milestone ships its Python surface, guide pages, fixtures and notices. "Su
 
 Left out of M1: arithmetic averaging, lookback, lockout and observation shift. All four arrived in M2.
 
-### Milestone 2 task list (0.2)
+### Milestone 2 (done, released as 0.2.0)
 
 Goal: price swaps, bonds, deposits, forward rate agreements (FRAs) and futures in six currencies (EUR, USD, GBP, JPY, CHF, CAD), on several curves at once, with exact sensitivities to every quote.
 
@@ -234,6 +234,60 @@ Convex-monotone curves, global bootstrap, cross-currency and basis swaps, callab
 
 1. **Currencies?** Decided: EUR, USD, GBP, JPY, CHF and CAD are all required in 0.2.
 2. **May 0.2 change the 0.1 API where needed?** Decided: yes, with a short migration note. `OvernightSwap` and `with_ois_curve` should keep working as they are.
+
+### Milestone 3 task list (0.3)
+
+Goal: price equity and FX options: European, American, barrier and digital, by closed form and by finite differences, on volatility surfaces, with your own payoffs from Python.
+
+Work is organised as in milestone 2: branch `milestone-3`, one pull request for each group, fixtures before code.
+
+**Pull request 1: Black-Scholes**
+
+1. Normal distribution and square root in the number type, so that option formulas have exact curve sensitivities.
+2. Spots, dividend yields and volatilities in `Market`: an underlying grows on one curve and pays a yield, as a rate or on a second curve. Volatility is constant or varies with expiry.
+3. European options: value, Greeks, and sensitivities to curve quotes.
+4. Implied volatility. Black's formula and its inverse on NumPy arrays.
+
+**Pull request 2: volatility surfaces and FX**
+
+5. Surfaces by expiry and strike, with checks for arbitrage, and surfaces defined by user code.
+6. FX pairs: spot dates, delivery dates, premium currency and the usual delta definitions. Smiles from at-the-money, risk reversal and butterfly quotes.
+7. FX options, valued to their delivery date, with sensitivities to volatility quotes.
+
+**Pull request 3: closed forms beyond Black-Scholes**
+
+8. Digital options, paying cash or the asset, at expiry or on touch.
+9. American options by the Andersen, Lake and Offengenden method, which is fast and accurate enough to be the default.
+10. Barrier options, single and double, with rebates. A correction for barriers watched only once a day.
+
+**Pull request 4: finite differences**
+
+11. A one-dimensional solver for European, American, Bermudan and barrier options.
+12. Cash dividends on known dates, for every exercise style.
+13. Payoffs written in Python, called once per grid rather than once per point.
+
+**Pull request 5: scale and release**
+
+14. `scenarios` moves spots and volatilities as well as curves; ladders of spots and volatilities on NumPy arrays.
+15. Tutorials for equity and FX options, the QuantLib lookup page, benchmarks, then release 0.3.0 after your approval.
+
+**Done when**
+
+- Ported QuantLib tests for European, American, barrier, digital and FX delta cases pass at QuantLib's own tolerances. Cases outside this milestone are listed as skipped, with the reason.
+- Closed forms match QuantLib within 1e-12 relative. Finite differences match the closed forms and QuantLib within the error the grid allows, stated for each case.
+- Implied volatility recovers the volatility it was given wherever the price determines it.
+- Array pricing equals scalar pricing exactly.
+- A Python payoff matches its built-in twin exactly on the same grid. Its overhead is measured and published.
+- Milestone 1 and 2 benchmarks are no more than 10% slower than in 0.2.0.
+
+**Left for later**
+
+Local volatility, Asian, lookback, basket and quanto options, variance swaps. Monte Carlo and Heston are milestone 4.
+
+**Risks**
+
+- Calls into Python may be slow. Passing whole arrays is the control; if a payoff written in Python still costs more than twice its built-in twin, I bring you options.
+- FX quoting conventions differ by pair and expiry. Each one needs a published source, listed in `docs/SOURCES.md`.
 
 ## 10. CI and releases
 

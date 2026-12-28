@@ -62,6 +62,15 @@ oxi-ito uses its own names. Two ideas differ most:
 | a loop over instruments calling `NPV()` | `price_many([swap, bond, deposit], market)` |
 | a loop over `quote.setValue(...)` and `NPV()` | `scenarios(swap, market, "ESTR", rows)`, or `{"ESTR": rows, "EURIBOR-6M": rows}` for several curves |
 | bumping each quote for its sensitivity | `swap.quote_sensitivities(market, "ESTR")` |
+| `ql.BlackScholesMertonProcess(spot, dividends, rates, vol)` | `market.with_underlying("ACME", 100.0, discount_curve="SOFR", dividend_yield=0.01, volatility=0.25)` |
+| `ql.GarmanKohlagenProcess(spot, foreign, domestic, vol)` | the same, with the foreign curve as `dividend_curve="ESTR"` |
+| `ql.BlackConstantVol(...)`, `ql.BlackVarianceCurve(...)` | `market.with_volatility("ACME", 0.25)`, or `{expiry: volatility}` |
+| `ql.VanillaOption(ql.PlainVanillaPayoff(ql.Option.Call, k), ql.EuropeanExercise(d))` | `EuropeanOption("ACME", "call", strike=k, expiry=d)` |
+| `ql.AnalyticEuropeanEngine(process, discount)` | `discount_curve="ESTR"` when creating the option |
+| `option.NPV()`, `.delta()`, `.vega()`, `.theta()` | `option.price(market)`, then `.npv`, `.delta`, `.vega`, `.theta` |
+| `option.impliedVolatility(price, process)` | `option.implied_volatility(market, price)` |
+| `ql.blackFormula(ql.Option.Call, k, f, stdDev, df)` | `black_price("call", f, k, volatility, years, df)`, also on arrays |
+| `ql.blackFormulaImpliedStdDev(...)` | `black_volatility("call", price, f, k, years, df)`, also on arrays |
 | `RuntimeError` | `OxiItoError` and its subclasses |
 
 ## The same trade in both
@@ -82,7 +91,7 @@ swap.price(market.with_quote("ESTR", "10Y", 0.0340)).npv
 
 ## Not available yet
 
-- Options.
+- American, barrier and digital options, and volatility by strike.
 - Caps and floors, on bonds or swaps, and spreads inside the compounding of overnight
   rates.
 - Amortizing, callable and inflation bonds.

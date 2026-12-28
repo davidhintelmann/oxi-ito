@@ -10,6 +10,9 @@ repository.workspace = true
 keywords = ["finance", "quantlib", "pricing", "derivatives"]
 categories = ["finance", "mathematics"]
 
+[dependencies]
+libm = { workspace = true }
+
 [dev-dependencies]
 proptest = { workspace = true }
 
