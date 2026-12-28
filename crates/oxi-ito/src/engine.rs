@@ -173,25 +173,25 @@ fn value(swap: &OvernightSwap, legs: Legs<f64>) -> SwapValue {
 }
 
 /// Derivatives of `value` with respect to each quote of `curve`. `value` is
-/// given views of the two named curves.
-pub(crate) fn gradient(
+/// given views of the named curves.
+pub(crate) fn gradient<const N: usize>(
     market: &Market,
     curve: &str,
-    names: [&str; 2],
-    value: impl Fn(&View<Dual<WIDTH>>, &View<Dual<WIDTH>>) -> Result<Dual<WIDTH>>,
+    names: [&str; N],
+    value: impl Fn(&[View<Dual<WIDTH>>; N]) -> Result<Dual<WIDTH>>,
 ) -> Result<Vec<f64>> {
     let count = market.quote_count(curve)?;
-    let mut sides: Vec<(Option<&Blocks>, &DiscountCurve)> = Vec::with_capacity(2);
+    let mut sides: Vec<(Option<&Blocks>, &DiscountCurve)> = Vec::with_capacity(N);
     for name in names {
         sides.push((market.lifted(name, curve)?, market.curve(name)?));
     }
     let mut result = Vec::with_capacity(count + WIDTH);
     for block in 0..count.div_ceil(WIDTH) {
-        let [forecast, discount] = [sides[0], sides[1]].map(|(lifted, plain)| match lifted {
-            Some(blocks) => View::Nodes(&blocks[block]),
-            None => View::Constant(plain),
+        let views = std::array::from_fn(|i| match sides[i] {
+            (Some(blocks), _) => View::Nodes(&blocks[block]),
+            (None, plain) => View::Constant(plain),
         });
-        result.extend(value(&forecast, &discount)?.slopes());
+        result.extend(value(&views)?.slopes());
     }
     result.truncate(count);
     Ok(result)
@@ -213,7 +213,7 @@ impl OvernightSwap {
             market.curve(names[0])?,
             market.curve(names[1])?,
         )?;
-        gradient(market, curve, names, |forecast, discount| {
+        gradient(market, curve, names, |[forecast, discount]| {
             Ok(npv(self, plan.legs(forecast, discount)?))
         })
     }

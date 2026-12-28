@@ -197,7 +197,7 @@ impl TermSwap {
     pub fn quote_sensitivities(&self, market: &Market, curve: &str) -> Result<Vec<f64>> {
         let plan = self.plan(market)?;
         let names = [self.index.name(), self.discount_curve()];
-        gradient(market, curve, names, |forecast, discount| {
+        gradient(market, curve, names, |[forecast, discount]| {
             Ok(self.npv(plan.legs(forecast, discount)?))
         })
     }

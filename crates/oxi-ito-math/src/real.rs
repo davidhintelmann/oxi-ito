@@ -30,6 +30,10 @@ pub trait Real:
     fn exp(self) -> Self;
     /// Natural logarithm.
     fn ln(self) -> Self;
+    /// Square root.
+    fn sqrt(self) -> Self;
+    /// Probability that a standard normal variable is below this number.
+    fn normal_cdf(self) -> Self;
 }
 
 impl Real for f64 {
@@ -41,6 +45,12 @@ impl Real for f64 {
     }
     fn ln(self) -> Self {
         f64::ln(self)
+    }
+    fn sqrt(self) -> Self {
+        f64::sqrt(self)
+    }
+    fn normal_cdf(self) -> Self {
+        crate::normal_cdf(self)
     }
 }
 
@@ -113,6 +123,16 @@ impl<const N: usize> Real for Dual<N> {
     }
     fn ln(self) -> Self {
         self.chain(self.value.ln(), self.value.recip())
+    }
+    fn sqrt(self) -> Self {
+        let root = self.value.sqrt();
+        self.chain(root, 0.5 / root)
+    }
+    fn normal_cdf(self) -> Self {
+        self.chain(
+            crate::normal_cdf(self.value),
+            crate::normal_density(self.value),
+        )
     }
 }
 
@@ -204,6 +224,7 @@ mod tests {
         let mut z = (x * y + 1.5).ln() / (y - x * 0.25) - (-x).exp() * 2.0;
         z += x / 3.0;
         z *= y - 0.5;
+        z += (x - y * 0.5).normal_cdf() * (x + y).sqrt();
         z
     }
 

@@ -3,7 +3,8 @@
 
 Start with `Market`, which holds the evaluation date, curves and fixings. Swaps
 (`OvernightSwap`, `TermSwap`), bonds (`Bond`, `FloatingRateBond`), `Deposit`, `Fra`
-and `RateFuture` are priced against it. Rates are decimals: 0.03 is 3%.
+and `RateFuture` are priced against it, as are options (`EuropeanOption`). Rates and
+volatilities are decimals: 0.03 is 3%.
 
 oxi-ito is a port of QuantLib and is not affiliated with it.
 """
@@ -23,12 +24,14 @@ from ._native import (
     Calendar,
     Deposit,
     DepositValue,
+    EuropeanOption,
     FloatingRateBond,
     Fra,
     FraValue,
     FutureValue,
     Index,
     Market,
+    OptionValue,
     OvernightSwap,
     RateFuture,
     Schedule,
@@ -36,6 +39,8 @@ from ._native import (
     TermSwap,
     TermSwapValue,
     __version__,
+    black_price,
+    black_volatility,
     price_many,
     scenarios,
     year_fraction,
@@ -49,6 +54,7 @@ __all__ = [
     "ConvergenceError",
     "Deposit",
     "DepositValue",
+    "EuropeanOption",
     "FloatingRateBond",
     "Fra",
     "FraValue",
@@ -57,6 +63,7 @@ __all__ = [
     "InvalidInputError",
     "Market",
     "MissingDataError",
+    "OptionValue",
     "OutOfRangeError",
     "OvernightSwap",
     "OxiItoError",
@@ -67,6 +74,8 @@ __all__ = [
     "TermSwapValue",
     "UnsupportedError",
     "__version__",
+    "black_price",
+    "black_volatility",
     "price_many",
     "scenarios",
     "year_fraction",

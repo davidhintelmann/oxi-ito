@@ -136,4 +136,33 @@ assert!((value.clean_price - price).abs() < 1e-9);
 
 `FloatingRateBond`, `Deposit`, `Fra` and `RateFuture` are priced the same way.
 
+# Options
+
+An option names its underlying. The market holds the
+[`Underlying`](crate::Underlying) and its [`Volatility`](crate::Volatility):
+
+```
+use oxi_ito::{Date, EuropeanOption, Market, OptionKind::Put, OvernightIndex::{Estr, Sofr}};
+use oxi_ito::{Underlying, Volatility};
+
+let today = Date::new(2026, 3, 16)?;
+let market = Market::new(today)
+    .with_ois_curve(Sofr, &[("1Y", 0.036), ("5Y", 0.0358)])?
+    .with_ois_curve(Estr, &[("1Y", 0.0201), ("5Y", 0.0229)])?
+    // Euros priced in dollars: the euro's interest is its dividend.
+    .with_underlying("EURUSD", Underlying::new(1.17, "SOFR")?.with_dividend_curve("ESTR"))
+    .with_volatility("EURUSD", Volatility::flat(0.075)?)?;
+
+let put = EuropeanOption::new("EURUSD", Put, 1.15, Date::new(2027, 3, 18)?)?
+    .with_quantity(1_000_000.0)?;
+let value = put.price(&market)?;
+assert!(value.delta < 0.0 && value.vega > 0.0);
+let to_rates = put.quote_sensitivities(&market, "ESTR")?;
+assert!(to_rates[0] > 0.0); // more interest on euros, lower forward
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+[`black_price`](crate::black_price) and [`black_volatility`](crate::black_volatility)
+work on plain numbers, without a market.
+
 Next: [scenarios and sensitivities](crate::guide::risk).

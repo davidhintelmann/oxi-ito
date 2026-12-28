@@ -25,7 +25,7 @@ enum Shape {
 }
 
 /// Rejects day counts whose times do not add up from one date to the next.
-fn additive(day_count: DayCount) -> Result<DayCount> {
+pub(crate) fn additive(day_count: DayCount) -> Result<DayCount> {
     match day_count {
         DayCount::ActualActualIsma => Err(Error::invalid(format!(
             "{day_count} needs coupon periods, so it cannot measure time on a curve"

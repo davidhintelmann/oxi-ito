@@ -30,4 +30,7 @@ links to each source and to the code.
 | Curves solved from cubic interpolation | Quotes are fitted one at a time, over and over | All nodes are solved together by Newton's method | `curves_and_swaps_match_quantlib` |
 | Joint calendars | Closed if any member is closed, or only if all are | Only the first rule | `joint_calendars_are_sets` |
 | Schedules whose adjusted dates are out of order | Returned as they are | An error | `general_schedules_match` |
+| Options on their expiry date | Worth nothing | Worth their intrinsic value until the day ends | `expiry_day_is_worth_the_intrinsic_value` |
+| Rho with a separate discount curve | Both curves' times are measured in the discount curve's day count | Each curve uses its own | `greeks_match_differences` |
+| Implied volatility | Brent's method on the whole pricing engine, between bounds you give | Newton's method on the logarithm of the price, without bounds; prices no volatility gives are errors | `implied_volatility_inverts_the_price` |
 | Root finders for curves, yields and spreads | Brent and Newton variants | Independent methods; roots agree within tolerance | `bootstrap_matches_quantlib`, `yields_match_quantlib` |

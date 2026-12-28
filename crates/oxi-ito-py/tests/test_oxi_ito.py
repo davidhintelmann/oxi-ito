@@ -540,3 +540,114 @@ def test_documented_examples_run(page):
     code = "\n".join(re.findall(r"```python\n(.*?)```", (ROOT / page).read_text(), re.S))
     assert code
     subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True)
+
+
+def options_market():
+    return (
+        oi.Market(date(2026, 3, 16))
+        .with_ois_curve("SOFR", {"1Y": 0.0359, "5Y": 0.0358})
+        .with_ois_curve("ESTR", {"1Y": 0.0201, "5Y": 0.0229})
+        .with_underlying("ACME", 100.0, discount_curve="SOFR", dividend_yield=0.01, volatility=0.25)
+        .with_underlying("EURUSD", 1.17, discount_curve="SOFR", dividend_curve="ESTR")
+        .with_volatility("EURUSD", {date(2026, 9, 18): 0.075, date(2028, 3, 17): 0.08})
+    )
+
+
+def test_european_options_match_quantlib():
+    data = fixture("european_options")
+    today = date.fromisoformat(data["as_of"])
+    base = oi.Market(today)
+    for case in data["cases"]:
+        if case["rate"] is None:
+            continue
+        market = base.with_flat_curve("USD", case["rate"], day_count="ACT/360").with_underlying(
+            "X", case["spot"], discount_curve="USD", dividend_yield=case["dividend_yield"],
+            volatility=case["volatility"])
+        for kind in ("call", "put"):
+            option = oi.EuropeanOption(
+                "X", kind, strike=case["strike"], expiry=date.fromisoformat(case["expiry"]))
+            value = option.price(market)
+            for name, expected in case[kind].items():
+                assert getattr(value, name) == pytest.approx(expected, abs=1e-9, rel=1e-11), name
+
+
+def test_options():
+    market = options_market()
+    assert market.underlying_names == ["ACME", "EURUSD"]
+    assert "ACME" in repr(market)
+    assert market.spot("ACME") == 100.0
+    expiry = date(2027, 6, 18)
+    assert 0.075 < market.volatility("EURUSD", expiry) < 0.08
+    growth = market.discount("ESTR", expiry) / market.discount("SOFR", expiry)
+    assert market.forward("EURUSD", expiry) == pytest.approx(1.17 * growth, rel=1e-15)
+
+    call = oi.EuropeanOption("EURUSD", "call", strike=1.2, expiry=expiry, quantity=1e6)
+    assert (call.underlying, call.kind, call.strike, call.expiry, call.quantity) == (
+        "EURUSD", "call", 1.2, expiry, 1e6)
+    value = call.price(market)
+    found = call.implied_volatility(market, value.npv / 1e6)
+    assert found == pytest.approx(market.volatility("EURUSD", expiry), abs=1e-12)
+    # One basis point on every quote of the dividend curve is close to dividend rho.
+    total = sum(call.quote_sensitivities(market, "ESTR").values())
+    assert total == pytest.approx(value.dividend_rho, rel=0.03)
+
+    moved = market.with_spot("EURUSD", 1.1701)
+    change = call.price(moved).npv - value.npv
+    assert change == pytest.approx(1e-4 * value.delta, rel=1e-3)
+    assert market.spot("EURUSD") == 1.17
+    put = oi.EuropeanOption("ACME", "PUT", strike=90, expiry=expiry, discount_curve="ESTR")
+    npvs = oi.price_many([call, put], market)
+    assert list(npvs) == [value.npv, put.price(market).npv]
+    assert repr(put) == "EuropeanOption(ACME put, strike=90, expiry=2027-06-18, quantity=1)"
+
+    with pytest.raises(oi.MissingDataError, match="no volatility"):
+        call.price(oi.Market(market.as_of).with_flat_curve("SOFR", 0.03).with_underlying(
+            "EURUSD", 1.0, discount_curve="SOFR"))
+    with pytest.raises(oi.MissingDataError, match="underlying"):
+        market.with_spot("OTHER", 1.0)
+    with pytest.raises(oi.InvalidInputError, match="not both"):
+        market.with_underlying(
+            "X", 1.0, discount_curve="SOFR", dividend_yield=0.0, dividend_curve="ESTR")
+    with pytest.raises(oi.InvalidInputError, match="call"):
+        oi.EuropeanOption("ACME", "straddle", strike=90, expiry=expiry)
+    with pytest.raises(oi.InvalidInputError, match="intrinsic"):
+        put.implied_volatility(market.with_spot("ACME", 50.0), 1.0)
+    with pytest.raises(oi.InvalidInputError, match="arbitrage"):
+        market.with_volatility("ACME", {date(2026, 6, 19): 0.5, date(2026, 7, 17): 0.3})
+    with pytest.raises(oi.OutOfRangeError):
+        market.volatility("EURUSD", date(2030, 1, 1))
+    further = market.with_volatility(
+        "EURUSD", {expiry: 0.08}, day_count="ACT/ACT ISDA", extrapolate=True)
+    assert further.volatility("EURUSD", date(2030, 1, 1)) == 0.08
+
+
+def test_black_on_arrays():
+    strikes = np.linspace(60.0, 160.0, 11)
+    years = np.array([[0.1], [1.0], [5.0]])
+    prices = oi.black_price("call", 100.0, strikes, 0.2, years, 0.97)
+    assert prices.shape == (3, 11)
+    # Arrays and single values run the same code.
+    for i, t in enumerate(years[:, 0]):
+        for j, k in enumerate(strikes):
+            single = oi.black_price("call", 100.0, k, 0.2, t, 0.97)
+            assert isinstance(single, float)
+            assert prices[i, j] == single
+    kinds = np.where(strikes < 100.0, "put", "call")
+    prices = oi.black_price(kinds, 100.0, strikes, 0.2, years)
+    found = oi.black_volatility(kinds, prices, 100.0, strikes, years)
+    assert found == pytest.approx(np.full((3, 11), 0.2), abs=1e-13)
+    assert oi.black_price(["call", "put"], 100, 100, 0.2, 1).shape == (2,)
+    # Arrays that are not contiguous, and empty ones.
+    assert (oi.black_price("call", 100, strikes[::-2], 0.2, 1.0)
+            == oi.black_price("call", 100, strikes, 0.2, 1.0)[::-2]).all()
+    assert oi.black_price("call", 100.0, [], 0.2, 1.0).shape == (0,)
+
+    odd = oi.black_volatility("call", [9.0, 10.0, 100.0, np.nan, 12.0], 100.0, 90.0, 1.0)
+    assert np.isnan(odd[[0, 2, 3]]).all()
+    assert odd[1] == 0.0 and odd[4] > 0.1
+    with pytest.raises(oi.InvalidInputError, match="forward"):
+        oi.black_price("call", [100.0, -1.0], 100.0, 0.2, 1.0)
+    with pytest.raises(oi.InvalidInputError, match="call"):
+        oi.black_price(["call", "other"], 100.0, 100.0, 0.2, 1.0)
+    with pytest.raises(ValueError, match="broadcast"):
+        oi.black_price("call", [1.0, 2.0], [1.0, 2.0, 3.0], 0.2, 1.0)

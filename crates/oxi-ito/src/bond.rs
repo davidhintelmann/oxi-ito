@@ -643,7 +643,7 @@ macro_rules! common_settings {
         /// per unit of quote and in quote order. Any z-spread stays as it is.
         pub fn quote_sensitivities(&self, market: &Market, curve: &str) -> Result<Vec<f64>> {
             let plan = self.plan(market)?;
-            gradient(market, curve, self.curves()?, |forecast, discount| {
+            gradient(market, curve, self.curves()?, |[forecast, discount]| {
                 Ok(plan.npv(forecast, discount)? * (self.terms.face / 100.0))
             })
         }

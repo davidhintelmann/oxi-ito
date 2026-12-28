@@ -1,8 +1,8 @@
 # Tutorial
 
 This walks through one €STR overnight indexed swap: building the curve, pricing,
-scenarios and risk. Later sections cover other currencies, several curves, bonds
-and money market instruments.
+scenarios and risk. Later sections cover other currencies, several curves, bonds,
+money market instruments and options.
 
 ## Build a market
 
@@ -225,6 +225,73 @@ print(sold.price(rates).price, sold.price(rates).npv)
 ```
 
 All of these also have `quote_sensitivities`.
+
+## Price options
+
+An option names its underlying. The market holds the spot price, how the underlying
+grows and its volatility:
+
+```python
+shares = rates.with_underlying(
+    "ACME", 100.0, discount_curve="SOFR", dividend_yield=0.01, volatility=0.25
+)
+call = oi.EuropeanOption("ACME", "call", strike=105, expiry=date(2027, 3, 19), quantity=10)
+worth = call.price(shares)
+print(worth.npv, worth.delta, worth.gamma)
+print(worth.vega * 0.01, "per point of volatility")
+print(worth.theta / 365, "per day")
+print(call.quote_sensitivities(shares, "SOFR"))
+```
+
+`with_spot` and `with_volatility` return a new market, as `with_quote` does.
+Volatility can differ by expiry:
+
+```python
+by_expiry = shares.with_volatility(
+    "ACME", {date(2026, 6, 19): 0.31, date(2026, 12, 18): 0.28, date(2027, 6, 18): 0.27}
+)
+print(by_expiry.volatility("ACME", date(2027, 3, 19)))
+print(call.price(by_expiry.with_spot("ACME", 98.0)).npv)
+```
+
+A currency is an underlying whose dividends are its own interest rates. Here euros
+are priced in dollars:
+
+```python
+currencies = (
+    rates.with_ois_curve("ESTR", {"1Y": 0.0201, "5Y": 0.0229})
+    .with_underlying(
+        "EURUSD", 1.17, discount_curve="SOFR", dividend_curve="ESTR", volatility=0.075
+    )
+)
+print(currencies.forward("EURUSD", date(2027, 3, 19)))
+```
+
+`implied_volatility` finds the volatility behind a price, for one option bought:
+
+```python
+print(call.implied_volatility(shares, 9.5))
+```
+
+For option chains, `black_price` and its inverse `black_volatility` work on NumPy
+arrays. They take a forward instead of a spot price:
+
+```python
+expiry = date(2027, 3, 19)
+strikes = np.arange(80.0, 125.0, 5.0)
+kinds = np.where(strikes < 100, "put", "call")
+years = oi.year_fraction(shares.as_of, expiry, "ACT/365F")
+market_inputs = (shares.forward("ACME", expiry), strikes)
+prices = oi.black_price(
+    kinds, *market_inputs, 0.25, years, shares.discount("SOFR", expiry)
+)
+implied = oi.black_volatility(
+    kinds, prices, *market_inputs, years, shares.discount("SOFR", expiry)
+)
+assert np.allclose(implied, 0.25)
+```
+
+Prices that no volatility gives come back as NaN.
 
 ## Price a book
 

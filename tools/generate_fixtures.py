@@ -719,6 +719,56 @@ def bonds():
     return data
 
 
+def european_options():
+    """European options under Black-Scholes, with their Greeks."""
+    today = ql.Date(16, 3, 2026)
+    ql.Settings.instance().evaluationDate = today
+    a365, a360, null = ql.Actual365Fixed(), ql.Actual360(), ql.NullCalendar()
+    # The dividend and funding curves use different day counts on purpose.
+    flat = lambda rate, dc: ql.FlatForward(today, rate, dc)
+    rate_nodes = [("2026-03-16", 1.0), ("2026-09-16", 0.982), ("2027-03-16", 0.9655),
+                  ("2031-03-17", 0.835)]
+    vol_nodes = [("2026-06-19", 0.31), ("2027-03-19", 0.27), ("2029-03-16", 0.255)]
+    sloped_rate = ql.DiscountCurve([date_of(d) for d, _ in rate_nodes],
+                                   [v for _, v in rate_nodes], a365)
+    sloped_vol = ql.BlackVarianceCurve(today, [date_of(d) for d, _ in vol_nodes],
+                                       [v for _, v in vol_nodes], a365)
+    cases = []
+
+    def add(spot, strike, expiry, rate, dividend, vol, discount=None):
+        funding = flat(rate, a360) if rate is not None else sloped_rate
+        surface = ql.BlackConstantVol(today, null, vol, a365) if vol is not None else sloped_vol
+        process = ql.BlackScholesMertonProcess(
+            ql.QuoteHandle(ql.SimpleQuote(spot)),
+            ql.YieldTermStructureHandle(flat(dividend, a365)),
+            ql.YieldTermStructureHandle(funding), ql.BlackVolTermStructureHandle(surface))
+        engine = ql.AnalyticEuropeanEngine(process) if discount is None else \
+            ql.AnalyticEuropeanEngine(process, ql.YieldTermStructureHandle(flat(discount, a360)))
+        result = {}
+        for kind, side in (("call", ql.Option.Call), ("put", ql.Option.Put)):
+            option = ql.VanillaOption(ql.PlainVanillaPayoff(side, strike),
+                                      ql.EuropeanExercise(date_of(expiry)))
+            option.setPricingEngine(engine)
+            result[kind] = {"npv": option.NPV(), "delta": option.delta(), "gamma": option.gamma(),
+                            "vega": option.vega(), "theta": option.theta(), "rho": option.rho(),
+                            "dividend_rho": option.dividendRho()}
+        cases.append({"spot": spot, "strike": strike, "expiry": expiry, "rate": rate,
+                      "dividend_yield": dividend, "volatility": vol, "discount_rate": discount,
+                      **result})
+
+    for expiry in ("2026-03-17", "2026-06-19", "2027-03-19", "2031-03-17"):
+        for strike in (60.0, 90.0, 100.0, 110.0, 180.0):
+            for rate, dividend in ((0.04, 0.0), (-0.005, 0.03)):
+                for vol in (0.08, 0.2, 0.7):
+                    add(100.0, strike, expiry, rate, dividend, vol)
+    for expiry in ("2026-04-17", "2026-06-19", "2026-12-18", "2028-06-16", "2029-03-16"):
+        for strike in (80.0, 100.0, 125.0):
+            add(100.0, strike, expiry, None, 0.015, None)
+            add(100.0, strike, expiry, None, 0.015, None, 0.045)
+    return {"as_of": today.ISO(), "rate_nodes": rate_nodes, "volatility_nodes": vol_nodes,
+            "cases": cases}
+
+
 def close(a, b):
     """Compare nested JSON values, allowing tiny numeric noise."""
     if isinstance(a, dict) and isinstance(b, dict):
@@ -736,7 +786,7 @@ def main():
         sys.exit(f"need QuantLib {PINNED}, found {ql.__version__}")
     stale = []
     for build in (calendars, day_counts, advances, schedules, general_schedules, flat, bootstrap,
-                  indexes, overnight, curves, money_market, bonds):
+                  indexes, overnight, curves, money_market, bonds, european_options):
         path = OUT / f"{build.__name__}.json"
         data = {"quantlib_version": ql.__version__, "script": "tools/generate_fixtures.py",
                 "data": build()}

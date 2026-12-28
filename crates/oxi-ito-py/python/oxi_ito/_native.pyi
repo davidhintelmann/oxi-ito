@@ -7,9 +7,9 @@ import numpy as np
 import numpy.typing as npt
 from collections.abc import Mapping, Sequence
 from datetime import date
-from typing import Final, SupportsFloat, SupportsIndex, final
+from typing import Any, Final, SupportsFloat, SupportsIndex, final
 
-__all__ = ["__version__", "Bond", "BondRisk", "BondValue", "Calendar", "Deposit", "DepositValue", "FloatingRateBond", "Fra", "FraValue", "FutureValue", "Index", "Market", "OvernightSwap", "RateFuture", "Schedule", "SwapValue", "TermSwap", "TermSwapValue", "price_many", "scenarios", "year_fraction"]
+__all__ = ["__version__", "Bond", "BondRisk", "BondValue", "Calendar", "Deposit", "DepositValue", "EuropeanOption", "FloatingRateBond", "Fra", "FraValue", "FutureValue", "Index", "Market", "OptionValue", "OvernightSwap", "RateFuture", "Schedule", "SwapValue", "TermSwap", "TermSwapValue", "black_price", "black_volatility", "price_many", "scenarios", "year_fraction"]
 
 __version__: Final[str]
 
@@ -270,6 +270,69 @@ class DepositValue:
         """
 
 @final
+class EuropeanOption:
+    """
+    An option that can be exercised only on its expiry date.
+
+    It holds no market data. The market needs an underlying of this name with a
+    volatility: see `Market.with_underlying`.
+    """
+    def __new__(cls, /, underlying: str, kind: str, *, strike: SupportsFloat | SupportsIndex, expiry: date, quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None) -> EuropeanOption:
+        """
+        Create an option.
+
+        `kind` is "call" or "put". `quantity` counts units of the underlying, and is
+        negative for options sold. The option is discounted on the curve on which
+        the underlying grows unless `discount_curve` names another, such as that of
+        the collateral.
+        """
+    def __repr__(self, /) -> str: ...
+    @property
+    def expiry(self, /) -> date:
+        """
+        The expiry date.
+        """
+    def implied_volatility(self, /, market: Market, price: SupportsFloat | SupportsIndex) -> float:
+        """
+        The volatility at which one option, bought, is worth `price`.
+
+        Time to expiry is measured as the market's volatility for the underlying
+        measures it, or in ACT/365F if it has none.
+        """
+    @property
+    def kind(self, /) -> str:
+        """
+        "call" or "put".
+        """
+    def price(self, /, market: Market) -> OptionValue:
+        """
+        Value the option in a market, by the Black-Scholes formula.
+        """
+    @property
+    def quantity(self, /) -> float:
+        """
+        Number of units of the underlying.
+        """
+    def quote_sensitivities(self, /, market: Market, curve: str) -> dict[str, float]:
+        """
+        Exact derivative of the NPV with respect to each quote of a curve.
+
+        Values are per unit of quote; multiply by 1e-4 for one basis point of rate.
+        `curve` can be the one on which the underlying grows, its dividend curve or
+        the discount curve.
+        """
+    @property
+    def strike(self, /) -> float:
+        """
+        The strike.
+        """
+    @property
+    def underlying(self, /) -> str:
+        """
+        Name of the underlying.
+        """
+
+@final
 class FloatingRateBond:
     """
     A bond whose coupons follow a published rate, plus a spread.
@@ -456,7 +519,8 @@ class Index:
 @final
 class Market:
     """
-    An immutable snapshot of the evaluation date, curves and fixings.
+    An immutable snapshot of the evaluation date, curves, fixings, underlyings and
+    their volatilities.
 
     Methods starting with `with_` return a new market and leave this one as it
     was. Curves are solved the first time they are needed, and curves whose
@@ -488,6 +552,10 @@ class Market:
         Accepts anything NumPy can turn into a datetime64 array, including a
         pandas DatetimeIndex. Times of day are dropped.
         """
+    def forward(self, /, underlying: str, date: date) -> float:
+        """
+        The price agreed today for an underlying to be delivered on a date.
+        """
     def quotes(self, /, curve: str) -> dict[str, float]:
         """
         Quotes of a curve, by label, in the order they were given.
@@ -498,6 +566,19 @@ class Market:
 
         Past rates come from fixings and future ones from the curve named after
         the index. Today's is forecast unless its fixing is present.
+        """
+    def spot(self, /, underlying: str) -> float:
+        """
+        The spot price of an underlying.
+        """
+    @property
+    def underlying_names(self, /) -> list[str]:
+        """
+        Names of the underlyings, in alphabetical order.
+        """
+    def volatility(self, /, underlying: str, expiry: date) -> float:
+        """
+        The volatility of an underlying up to an expiry date.
         """
     def with_fixings(self, /, index: str, rates: dict[date, float]) -> Market:
         """
@@ -539,6 +620,10 @@ class Market:
         """
         Change every quote of a curve. Rates follow the order of `quotes(curve)`.
         """
+    def with_spot(self, /, underlying: str, spot: SupportsFloat | SupportsIndex) -> Market:
+        """
+        Change the spot price of an underlying.
+        """
     def with_term_curve(self, /, index: str, quotes: dict[str, float], *, discount_curve: str | None = None, fixed_step: str = "1Y", fixed_day_count: str = "30/360", interpolation: str = "flat_forward", convexity: dict[str, float] | None = None) -> Market:
         """
         Add a term index's curve, solved from quotes.
@@ -552,6 +637,70 @@ class Market:
         as "ESTR", or on this curve itself if omitted. Their fixed payments are
         `fixed_step` apart and accrue on `fixed_day_count`. `interpolation` and
         `convexity` mean the same as in `with_ois_curve`.
+        """
+    def with_underlying(self, /, name: str, spot: SupportsFloat | SupportsIndex, *, discount_curve: str, dividend_yield: SupportsFloat | SupportsIndex | None = None, dividend_curve: str | None = None, volatility: SupportsFloat | SupportsIndex | None = None) -> Market:
+        """
+        Add something that options are written on: a share, an index or a currency.
+
+        The price is expected to grow at the rates of `discount_curve`, less
+        dividends. Give those as a continuously compounded `dividend_yield` in
+        ACT/365F, or name a `dividend_curve`; for a currency, that is a curve of its
+        own interest rates. `volatility` sets one volatility for every expiry; for
+        more, use `with_volatility`.
+        """
+    def with_volatility(self, /, underlying: str, volatility: float | dict[date, float], *, day_count: str = "ACT/365F", extrapolate: bool = False) -> Market:
+        """
+        Add or change the volatility of an underlying.
+
+        `volatility` is one number, or a dictionary of volatilities by expiry date:
+        0.2 is 20%. Between expiries, total variance is linear in time. The first
+        volatility also applies before its expiry, and the last one after it if
+        `extrapolate` is true. `day_count` measures time from the evaluation date.
+        """
+
+@final
+class OptionValue:
+    """
+    The value of an option and its Greeks, for the whole quantity.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def delta(self, /) -> float:
+        """
+        Change in value per unit of spot price.
+        """
+    @property
+    def dividend_rho(self, /) -> float:
+        """
+        Change in value per unit of dividend yield, or of the dividend curve's rate.
+        """
+    @property
+    def gamma(self, /) -> float:
+        """
+        Change in delta per unit of spot price.
+        """
+    @property
+    def npv(self, /) -> float:
+        """
+        Net present value.
+        """
+    @property
+    def rho(self, /) -> float:
+        """
+        Change in value per unit of interest rate, moving the curve on which the
+        underlying grows and the discount curve together.
+        """
+    @property
+    def theta(self, /) -> float:
+        """
+        Change in value per year that passes, if nothing else changes. Divide by 365
+        for one day.
+        """
+    @property
+    def vega(self, /) -> float:
+        """
+        Change in value per unit of volatility. Multiply by 0.01 for one percentage
+        point.
         """
 
 @final
@@ -828,15 +977,36 @@ class TermSwapValue:
         Net present value.
         """
 
-def price_many(instruments: Sequence[OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture], market: Market) -> npt.NDArray[np.float64]:
+def black_price(kind: npt.ArrayLike, forward: npt.ArrayLike, strike: npt.ArrayLike, volatility: npt.ArrayLike, years: npt.ArrayLike, discount: npt.ArrayLike | None = None) -> Any:
+    """
+    Price European options on a forward, by Black's formula.
+
+    Every argument can be one value or an array; shapes are matched as NumPy does.
+    `kind` is "call" or "put", `volatility` is per square root of a year, `years`
+    the time to expiry and `discount` the discount factor to payment. Returns a
+    number if every argument is one, and an array otherwise.
+    """
+
+def black_volatility(kind: npt.ArrayLike, price: npt.ArrayLike, forward: npt.ArrayLike, strike: npt.ArrayLike, years: npt.ArrayLike, discount: npt.ArrayLike | None = None) -> Any:
+    """
+    Find the volatilities at which `black_price` gives these prices.
+
+    Arguments work as in `black_price`. The result is NaN where the price is, and
+    where no volatility gives the price because it is below the intrinsic value or
+    above what the option can be worth. It is zero where the price equals the
+    intrinsic value.
+    """
+
+def price_many(instruments: Sequence[OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | EuropeanOption], market: Market) -> npt.NDArray[np.float64]:
     """
     Value many instruments in one market, on all available threads.
 
-    The list can mix swaps, bonds, deposits, forward rate agreements and futures.
+    The list can mix swaps, bonds, deposits, forward rate agreements, futures and
+    options.
     Returns their NPVs in order.
     """
 
-def scenarios(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture, market: Market, curve: str | Mapping[str, npt.ArrayLike], quotes: npt.ArrayLike | None = None) -> npt.NDArray[np.float64]:
+def scenarios(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | EuropeanOption, market: Market, curve: str | Mapping[str, npt.ArrayLike], quotes: npt.ArrayLike | None = None) -> npt.NDArray[np.float64]:
     """
     Value one instrument under many sets of quotes, on all available threads.
 
