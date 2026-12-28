@@ -245,15 +245,15 @@ fn each<'py>(
     }
     let views: Vec<_> = arrays.iter().map(|a| a.as_array()).collect();
     let shape = views[0].raw_dim();
+    let kinds = single.map_or(kinds, |kind| vec![kind; views[0].len()]);
     let values = py.detach(|| {
         let mut columns: Vec<_> = views.iter().map(|v| v.iter()).collect();
-        let mut values = Vec::with_capacity(views[0].len());
-        for i in 0..views[0].len() {
+        let mut values = Vec::with_capacity(kinds.len());
+        for &kind in &kinds {
             let mut x = [0.0; 5];
             for (x, column) in x.iter_mut().zip(&mut columns) {
                 *x = column.next().copied().unwrap_or(f64::NAN);
             }
-            let kind = single.unwrap_or_else(|| kinds[i]);
             values.push(f(kind, x)?);
         }
         Ok(values)
