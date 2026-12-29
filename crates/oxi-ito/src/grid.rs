@@ -319,7 +319,8 @@ pub(crate) struct Knocked {
     pub(crate) always: bool,
 }
 
-/// What is valued, by node.
+/// What is valued, by node. If the last step ends with a dividend, the payoff is by price
+/// before it.
 #[derive(Debug, Clone)]
 pub(crate) struct Claim {
     pub(crate) payoff: Vec<f64>,
@@ -327,6 +328,8 @@ pub(crate) struct Claim {
     /// What exercise pays, which can differ from the payoff where that is averaged.
     pub(crate) exercised: Vec<f64>,
     pub(crate) knocked: Option<Knocked>,
+    /// The same by price before it falls by a dividend, for each amount.
+    pub(crate) dropped: Vec<(f64, Knocked)>,
 }
 
 /// The equations of one step: each node's value from itself and its neighbours.
@@ -529,8 +532,10 @@ impl Claim {
         (k.always && k.share[i] >= 1.0).then_some(k.value[i])
     }
 
-    fn look<T: Real>(&self, values: &mut [T]) {
-        if let Some(k) = &self.knocked {
+    /// Applies the levels to values by price before a dividend.
+    fn look<T: Real>(&self, values: &mut [T], drop: f64) {
+        let shifted = self.dropped.iter().find(|x| x.0 == drop).map(|x| &x.1);
+        if let Some(k) = shifted.or(self.knocked.as_ref()) {
             for (i, x) in values.iter_mut().enumerate() {
                 if k.share[i] > 0.0 {
                     *x = *x * (1.0 - k.share[i]) + k.share[i] * k.value[i];
@@ -564,25 +569,23 @@ impl Claim {
     /// exercise is best at the spot price.
     pub(crate) fn solve<T: Real>(&self, mesh: &Mesh, steps: &[Step<T>]) -> (Vec<T>, bool) {
         let mut values: Vec<T> = self.payoff.iter().map(|&x| T::from(x)).collect();
-        self.look(&mut values);
         let mut best = vec![false; values.len()];
-        let mut is_last = true;
-        for step in steps.iter().rev() {
-            let event = step.event;
+        for (k, step) in steps.iter().enumerate().rev() {
+            let (event, is_last) = (step.event, k + 1 == steps.len());
             if !is_last {
                 if event.exercise && self.exercise == Exercise::Sometimes {
                     self.exercise(&mut values);
                 }
-                if event.look && self.knocked.as_ref().is_some_and(|k| !k.always) {
-                    self.look(&mut values);
+                if event.drop > 0.0 {
+                    values = mesh.dropped(&values, event.drop);
                 }
             }
-            is_last = false;
-            if event.drop > 0.0 {
-                values = mesh.dropped(&values, event.drop);
-                if self.exercise == Exercise::Always {
-                    self.exercise(&mut values);
-                }
+            // Values jump at a level only after a look, so the dividend comes first.
+            if is_last || event.look && self.knocked.as_ref().is_some_and(|k| !k.always) {
+                self.look(&mut values, event.drop);
+            }
+            if event.drop > 0.0 && self.exercise == Exercise::Always {
+                self.exercise(&mut values);
             }
             let rows = Rows::new(mesh, step);
             let right: Vec<T> = values.iter().map(|&x| x * step.discount).collect();

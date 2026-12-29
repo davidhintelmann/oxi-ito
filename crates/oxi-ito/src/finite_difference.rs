@@ -69,6 +69,21 @@ impl Profile {
         }
     }
 
+    /// The same by the price before it falls by a dividend.
+    fn before(&self, drop: f64) -> Self {
+        match self {
+            _ if drop == 0.0 => self.clone(),
+            Self::Lines(lines) => {
+                let one = |&(p, a, b): &(f64, f64, f64)| (p + drop, a - b * drop, b);
+                Self::Lines(lines.iter().map(one).collect())
+            }
+            Self::Custom(payoff) => Self::Custom(Arc::new(Before {
+                payoff: payoff.clone(),
+                drop,
+            })),
+        }
+    }
+
     /// Amounts at the nodes of a mesh, and averages around them.
     ///
     /// Averages keep the error small where the payoff jumps or bends between nodes.
@@ -163,6 +178,20 @@ fn custom(payoff: &dyn CustomPayoff, prices: &[f64]) -> Result<Vec<f64>> {
     }
 }
 
+/// A payoff by the price before a dividend. Prices do not fall below zero.
+#[derive(Debug)]
+struct Before {
+    payoff: Arc<dyn CustomPayoff>,
+    drop: f64,
+}
+
+impl CustomPayoff for Before {
+    fn values(&self, prices: &[f64]) -> Result<Vec<f64>> {
+        let after: Vec<f64> = prices.iter().map(|p| (p - self.drop).max(0.0)).collect();
+        self.payoff.values(&after)
+    }
+}
+
 /// Levels that end a claim when the price touches them.
 #[derive(Debug, Clone)]
 pub(crate) struct Levels {
@@ -178,15 +207,17 @@ impl Levels {
         self.lower.is_some_and(|l| price <= l) || self.upper.is_some_and(|u| price >= u)
     }
 
-    fn on(&self, mesh: &Mesh) -> Knocked {
+    /// Whether levels count at each node, by price before it falls by a dividend.
+    fn on(&self, mesh: &Mesh, drop: f64) -> Knocked {
         let share = |i: usize| {
             let price = mesh.prices[i];
-            if !self.daily {
+            if !self.daily && drop == 0.0 {
                 return f64::from(u8::from(self.is_outside(price)));
             }
             let (low, high) = mesh.cell(i);
-            let below = self.lower.map_or(0.0, |l| l.min(high) - low).max(0.0);
-            let above = self.upper.map_or(0.0, |u| high - u.max(low)).max(0.0);
+            let (lower, upper) = (self.lower.map(|l| l + drop), self.upper.map(|u| u + drop));
+            let below = lower.map_or(0.0, |l| l.min(high) - low).max(0.0);
+            let above = upper.map_or(0.0, |u| high - u.max(low)).max(0.0);
             ((below + above) / (high - low)).min(1.0)
         };
         Knocked {
@@ -194,7 +225,7 @@ impl Levels {
             value: mesh
                 .prices
                 .iter()
-                .map(|p| self.paid.0 + self.paid.1 * p)
+                .map(|p| self.paid.0 + self.paid.1 * (p - drop))
                 .collect(),
             always: !self.daily,
         }
@@ -347,6 +378,7 @@ pub(crate) trait Gridded {
 ///
 /// For a price of 100 and expiries up to about a year, values are within 0.001 of
 /// closed forms, 0.003 for American options and 0.005 for a payout of 100 on a touch.
+/// If the touch is watched daily, that is 0.02.
 /// Asian and lookback options are within 0.002, or 0.01 if watched daily.
 /// Errors are up to five times larger after four years.
 /// [`precise`](Self::precise) is about ten times more accurate.
@@ -1095,6 +1127,11 @@ impl<'a> Job<'a> {
             Rights::On(_) => Exercise::Sometimes,
             Rights::Always => Exercise::Always,
         };
+        // Dividends on days on which levels are looked at or the option ends.
+        let last_drop = events.get(&self.days).map_or(0.0, |e| e.drop);
+        let looked = events.values().filter(|e| e.look && e.drop > 0.0);
+        let mut drops: Vec<f64> = looked.map(|e| e.drop).collect();
+        drops.extend(Some(last_drop).filter(|&d| d > 0.0));
         for part in &self.parts {
             let levels = part.levels.as_ref();
             if let Some(levels) = levels.filter(|l| !l.daily && l.is_outside(spot)) {
@@ -1106,12 +1143,16 @@ impl<'a> Job<'a> {
             // error of the fine one.
             for (i, share) in SHARES.into_iter().enumerate() {
                 let mesh = &meshes[i].0;
-                let (exercised, payoff) = part.payoff.on(mesh)?;
+                let (exercised, _) = part.payoff.on(mesh)?;
+                let (_, payoff) = part.payoff.before(last_drop).on(mesh)?;
                 let claim = Claim {
                     payoff,
                     exercise,
                     exercised,
-                    knocked: levels.map(|l| l.on(mesh)),
+                    knocked: levels.map(|l| l.on(mesh, 0.0)),
+                    dropped: levels.map_or_else(Vec::new, |l| {
+                        drops.iter().map(|&d| (d, l.on(mesh, d))).collect()
+                    }),
                 };
                 let (values, best) = claim.solve(mesh, &solutions[i]);
                 let plain: Vec<f64> = values.iter().map(|x| x.value()).collect();
