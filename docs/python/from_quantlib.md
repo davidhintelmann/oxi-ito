@@ -71,6 +71,13 @@ oxi-ito uses its own names. Two ideas differ most:
 | `ql.BlackDeltaCalculator(...).strikeFromDelta(d)`, `.deltaFromStrike(k)` | `market.strike_for_delta("EURUSD", "put", 0.25, expiry)`, `option.quoted_delta(market)` |
 | `ql.DeltaVolQuote.Spot`, `Fwd`, `PaSpot`, `PaFwd` | `"spot"`, `"forward"`, `"spot_premium_adjusted"`, `"forward_premium_adjusted"` |
 | `ql.VanillaOption(ql.PlainVanillaPayoff(ql.Option.Call, k), ql.EuropeanExercise(d))` | `EuropeanOption("ACME", "call", strike=k, expiry=d)` |
+| the same with `ql.AmericanExercise(today, d)` and `ql.QdFpAmericanEngine(process)` | `AmericanOption("ACME", "put", strike=k, expiry=d)` |
+| the same with `ql.CashOrNothingPayoff(ql.Option.Call, k, 100)` or `ql.AssetOrNothingPayoff(...)` | `DigitalOption("ACME", "call", strike=k, expiry=d, payout=100)`, or `payout="asset"` |
+| `ql.CashOrNothingPayoff(...)` with `ql.AmericanExercise(today, d, False)` and `ql.AnalyticDigitalAmericanEngine(process)` | `TouchOption("ACME", "one_touch", expiry=d, upper=k, payout=100)`, with `paid="expiry"` for `True` |
+| `ql.AnalyticDigitalAmericanKOEngine(process)` | `TouchOption("ACME", "no_touch", ...)` |
+| `ql.BarrierOption(ql.Barrier.DownOut, h, rebate, payoff, exercise)` | `BarrierOption("ACME", "call", "out", strike=k, expiry=d, lower=h, rebate=rebate)` |
+| `ql.DoubleBarrierOption(ql.DoubleBarrier.KnockIn, l, u, 0.0, payoff, exercise)` | `BarrierOption("ACME", "call", "in", strike=k, expiry=d, lower=l, upper=u)` |
+| `ql.AnalyticDoubleBarrierBinaryEngine(process)` | `TouchOption(..., lower=l, upper=u)` |
 | `ql.AnalyticEuropeanEngine(process, discount)` | `discount_curve="ESTR"` when creating the option |
 | `option.NPV()`, `.delta()`, `.vega()`, `.theta()` | `option.price(market)`, then `.npv`, `.delta`, `.vega`, `.theta` |
 | `option.impliedVolatility(price, process)` | `option.implied_volatility(market, price)` |
@@ -96,7 +103,7 @@ swap.price(market.with_quote("ESTR", "10Y", 0.0340)).npv
 
 ## Not available yet
 
-- American, barrier and digital options.
+- Bermudan options, cash dividends, and barriers on American options.
 - Caps and floors, on bonds or swaps, and spreads inside the compounding of overnight
   rates.
 - Amortizing, callable and inflation bonds.

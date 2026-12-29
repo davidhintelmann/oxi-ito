@@ -163,6 +163,10 @@ assert!(to_rates[0] > 0.0); // more interest on euros, lower forward
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
+[`AmericanOption`](crate::AmericanOption), [`DigitalOption`](crate::DigitalOption),
+[`BarrierOption`](crate::BarrierOption) and [`TouchOption`](crate::TouchOption) are
+priced the same way.
+
 Volatility can differ by expiry, by strike or, as currency options are quoted, by
 delta: see [`by_strike`](crate::Volatility::by_strike) and
 [`by_delta`](crate::Volatility::by_delta). `volatility_sensitivities` gives the exact

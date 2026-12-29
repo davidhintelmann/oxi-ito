@@ -304,6 +304,56 @@ assert np.allclose(implied, 0.25)
 
 Prices that no volatility gives come back as NaN.
 
+## Price other kinds of options
+
+American options can be exercised on any day, as most options on single shares can.
+`implied_volatility` turns their prices into volatilities:
+
+```python
+american = oi.AmericanOption("ACME", "put", strike=110, expiry=date(2027, 3, 19))
+print(american.price(shares).npv, american.implied_volatility(shares, 15.0))
+```
+
+A digital option pays an amount, or the underlying, if the price ends beyond the strike.
+Its value follows the slope of a smile, as that of a narrow call spread would:
+
+```python
+digital = oi.DigitalOption("ACME", "call", strike=110, expiry=date(2027, 3, 19), payout=100)
+print(digital.price(shares).npv, digital.price(smiles).npv)
+```
+
+A barrier option starts or ends when the price touches a level. Give a `lower` barrier, an
+`upper` one, or both. A rebate is paid if the option ends, or never starts:
+
+```python
+knock_out = oi.BarrierOption(
+    "ACME", "call", "out", strike=100, expiry=date(2027, 3, 19), lower=80, rebate=2
+)
+at_the_close = oi.BarrierOption(
+    "ACME", "call", "out", strike=100, expiry=date(2027, 3, 19), lower=80, rebate=2,
+    watched="daily",
+)
+print(knock_out.price(shares).npv, at_the_close.price(shares).npv)
+```
+
+A touch option pays if a barrier is touched, or if none is:
+
+```python
+stays_inside = oi.TouchOption(
+    "ACME", "no_touch", expiry=date(2026, 9, 18), lower=75, upper=130, payout=100
+)
+print(stays_inside.price(shares).npv)
+```
+
+Keep in mind:
+
+- Barrier and touch options use one volatility, that of the strike or the barrier. With a
+  pronounced smile, market prices differ.
+- They do not know past prices. If a barrier was touched before today, a knock-in is now
+  a `EuropeanOption` and a knock-out is over.
+- Barriers watched daily are approximate, most of all when the price is within a day's
+  move of one.
+
 ## Price currency options
 
 `with_fx` adds a pair at its spot rate, with a discount curve for each currency. The

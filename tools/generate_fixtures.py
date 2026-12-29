@@ -852,6 +852,171 @@ def volatility_surfaces():
     return {"as_of": today.ISO(), "deltas": deltas, "by_strike": by_strike, "by_delta": by_delta}
 
 
+def digital_and_barrier_options():
+    """Digital, touch and barrier options at a flat volatility."""
+    today = ql.Date(16, 3, 2026)
+    ql.Settings.instance().evaluationDate = today
+    a365, null = ql.Actual365Fixed(), ql.NullCalendar()
+    calls = (("call", ql.Option.Call), ("put", ql.Option.Put))
+    spot = 100.0
+    markets, digitals, touches, barriers = [], [], [], []
+
+    def value(option, engine):
+        option.setPricingEngine(engine)
+        npv = option.NPV()
+        # QuantLib has no value for a payment on touch at some negative rates.
+        return None if math.isnan(npv) else npv
+
+    for rate, dividend, vol in ((0.04, 0.01, 0.2), (0.01, 0.06, 0.35), (-0.005, 0.0, 0.1),
+                                (0.05, 0.05, 0.6)):
+        markets.append({"rate": rate, "dividend_yield": dividend, "volatility": vol})
+        market = len(markets) - 1
+        flat = lambda x: ql.YieldTermStructureHandle(ql.FlatForward(today, x, a365))
+        process = ql.BlackScholesMertonProcess(
+            ql.QuoteHandle(ql.SimpleQuote(spot)), flat(dividend), flat(rate),
+            ql.BlackVolTermStructureHandle(ql.BlackConstantVol(today, null, vol, a365)))
+        for expiry in ("2026-04-17", "2026-12-18", "2029-03-16"):
+            day = date_of(expiry)
+            european = ql.EuropeanExercise(day)
+            for strike in (80.0, 100.0, 115.0):
+                for kind, side in calls:
+                    for payout, payoff in ((10.0, ql.CashOrNothingPayoff(side, strike, 10.0)),
+                                           ("asset", ql.AssetOrNothingPayoff(side, strike))):
+                        option = ql.VanillaOption(payoff, european)
+                        option.setPricingEngine(ql.AnalyticEuropeanEngine(process))
+                        digitals.append({
+                            "market": market, "expiry": expiry, "strike": strike, "kind": kind,
+                            "payout": payout, "npv": option.NPV(), "delta": option.delta(),
+                            "gamma": option.gamma(), "vega": option.vega(), "theta": option.theta(),
+                            "rho": option.rho(), "dividend_rho": option.dividendRho()})
+
+            for level, side in ((80.0, ql.Option.Put), (97.0, ql.Option.Put), (103.0, ql.Option.Call),
+                                (130.0, ql.Option.Call)):
+                for payout, payoff in ((10.0, ql.CashOrNothingPayoff(side, level, 10.0)),
+                                       ("asset", ql.AssetOrNothingPayoff(side, level))):
+                    row = {"market": market, "expiry": expiry, "payout": payout,
+                           "lower": level if level < spot else None,
+                           "upper": level if level > spot else None}
+                    for name, at_expiry, engine in (
+                            ("one_touch", False, ql.AnalyticDigitalAmericanEngine),
+                            ("one_touch_at_expiry", True, ql.AnalyticDigitalAmericanEngine),
+                            ("no_touch", True, ql.AnalyticDigitalAmericanKOEngine)):
+                        option = ql.VanillaOption(payoff, ql.AmericanExercise(today, day, at_expiry))
+                        row[name] = value(option, engine(process))
+                    touches.append(row)
+            for lower, upper in ((90.0, 115.0), (70.0, 135.0), (96.0, 200.0)):
+                payoff = ql.CashOrNothingPayoff(ql.Option.Call, 100.0, 10.0)
+                row = {"market": market, "expiry": expiry, "payout": 10.0, "lower": lower, "upper": upper}
+                engine = ql.AnalyticDoubleBarrierBinaryEngine(process)
+                try:
+                    for name, kind in (("no_touch", ql.DoubleBarrier.KnockOut),
+                                       ("one_touch_at_expiry", ql.DoubleBarrier.KnockIn)):
+                        row[name] = value(ql.DoubleBarrierOption(kind, lower, upper, 0.0, payoff,
+                                                                 european), engine)
+                    # Touching one level first, or the other first, at the moment of the touch.
+                    row["one_touch"] = sum(
+                        value(ql.DoubleBarrierOption(kind, lower, upper, 0.0, payoff,
+                                                     ql.AmericanExercise(today, day)), engine)
+                        for kind in (ql.DoubleBarrier.KIKO, ql.DoubleBarrier.KOKI))
+                except RuntimeError:  # QuantLib's series did not converge
+                    continue
+                touches.append(row)
+
+            for strike in (85.0, 100.0, 120.0):
+                for kind, side in calls:
+                    payoff = ql.PlainVanillaPayoff(side, strike)
+                    base = {"market": market, "expiry": expiry, "strike": strike, "kind": kind}
+                    for level in (75.0, 95.0, 105.0, 130.0):
+                        below = level < spot
+                        for rebate in (0.0, 3.0):
+                            for knock, barrier in (
+                                    ("out", ql.Barrier.DownOut if below else ql.Barrier.UpOut),
+                                    ("in", ql.Barrier.DownIn if below else ql.Barrier.UpIn)):
+                                option = ql.BarrierOption(barrier, level, rebate, payoff, european)
+                                barriers.append({
+                                    **base, "knock": knock, "rebate": rebate,
+                                    "lower": level if below else None, "upper": None if below else level,
+                                    "npv": value(option, ql.AnalyticBarrierEngine(process))})
+                    ordinary = ql.VanillaOption(payoff, european)
+                    ordinary.setPricingEngine(ql.AnalyticEuropeanEngine(process))
+                    for lower, upper in ((90.0, 115.0), (70.0, 135.0)):
+                        # AnalyticDoubleBarrierEngine is wrong for strikes outside the levels. The
+                        # option is then one at the nearest level and cash, or never pays.
+                        inside = min(max(strike, lower), upper)
+                        extra = (inside - strike) * (1 if kind == "call" else -1)
+                        out = 0.0
+                        if extra >= 0:
+                            option = ql.DoubleBarrierOption(
+                                ql.DoubleBarrier.KnockOut, lower, upper, 0.0,
+                                ql.PlainVanillaPayoff(side, inside), european)
+                            out = value(option, ql.AnalyticDoubleBarrierEngine(process, 25))
+                        if extra > 0:
+                            option = ql.DoubleBarrierOption(
+                                ql.DoubleBarrier.KnockOut, lower, upper, 0.0,
+                                ql.CashOrNothingPayoff(side, inside, extra), european)
+                            out += value(option, ql.AnalyticDoubleBarrierBinaryEngine(process))
+                        for knock, npv in (("out", out), ("in", ordinary.NPV() - out)):
+                            barriers.append({**base, "knock": knock, "rebate": 0.0, "lower": lower,
+                                             "upper": upper, "npv": npv})
+    return {"as_of": today.ISO(), "spot": spot, "markets": markets, "digitals": digitals,
+            "touches": touches, "barriers": barriers}
+
+
+def american_options():
+    """American options, by QuantLib's most precise scheme."""
+    today = ql.Date(16, 3, 2026)
+    ql.Settings.instance().evaluationDate = today
+    a365, null = ql.Actual365Fixed(), ql.NullCalendar()
+    scheme = ql.QdFpTanhSinhIterationScheme(25, 30, 1e-10)
+    cases = []
+    for rate, dividend in ((0.04, 0.0), (0.03, 0.05), (0.05, 0.05), (0.0, 0.03), (0.02, -0.01),
+                           (-0.005, 0.02), (0.09, 0.02)):
+        for vol in (0.1, 0.25, 0.7):
+            flat = lambda x: ql.YieldTermStructureHandle(ql.FlatForward(today, x, a365))
+            process = ql.BlackScholesMertonProcess(
+                ql.QuoteHandle(ql.SimpleQuote(100.0)), flat(dividend), flat(rate),
+                ql.BlackVolTermStructureHandle(ql.BlackConstantVol(today, null, vol, a365)))
+            engine = ql.QdFpAmericanEngine(process, scheme)
+            for expiry in ("2026-03-23", "2026-06-19", "2027-03-19", "2031-03-17"):
+                exercise = ql.AmericanExercise(today, date_of(expiry))
+                for strike in (80.0, 100.0, 125.0):
+                    row = {"rate": rate, "dividend_yield": dividend, "volatility": vol,
+                           "expiry": expiry, "strike": strike}
+                    for kind, side in (("call", ql.Option.Call), ("put", ql.Option.Put)):
+                        option = ql.VanillaOption(ql.PlainVanillaPayoff(side, strike), exercise)
+                        option.setPricingEngine(engine)
+                        row[kind] = option.NPV()
+                    cases.append(row)
+    # Mostly from testQdAmericanEngines of QuantLib's test suite, where expected values
+    # come from the less accurate QD+ scheme.
+    extremes = []
+    for kind, spot, strike, days, vol, rate, dividend in (
+            ("put", 100.0, 120.0, 3650, 0.25, 0.10, 0.03), ("call", 120.0, 100.0, 3650, 0.25, 0.03, 0.10),
+            ("put", 100.0, 1e-8, 365, 0.25, 0.02, 0.02), ("call", 100.0, 1e-7, 365, 0.25, 0.05, 0.01),
+            ("call", 100.0, 50.0, 365, 0.0, 0.05, 0.01), ("put", 100.0, 120.0, 14600, 0.0, 0.01, 0.50),
+            ("put", 100.0, 120.0, 365, 0.0, 0.05, 0.01), ("put", 100.0, 120.0, 365, 0.0, 0.0, 0.05),
+            ("put", 100.0, 120.0, 365, 0.01, 0.01, 0.05), ("call", 100.0, 100.0, 365, 0.005, 0.03, 0.05),
+            ("put", 1e-6, 120.0, 365, 0.25, -0.075, 0.05), ("call", 1e-6, 120.0, 365, 0.25, 0.075, 0.05),
+            ("put", 100.0, 120.0, 1, 0.25, 0.05, 0.0), ("put", 100.0, 100.0, 1, 0.25, 0.05, 0.0),
+            ("call", 100.0, 100.0, 365, 0.25, 0.0, 0.025), ("call", 100.0, 100.0, 365, 0.25, 0.05, 0.0),
+            ("call", 1e10, 100.0, 365, 0.25, 0.01, 0.05), ("call", 100.0, 1e10, 365, 0.25, 0.01, 0.05),
+            ("call", 100.0, 100.0, 365, 5.0, 0.01, 0.05), ("call", 100.0, 100.0, 365, 0.25, 0.10, 2.0),
+            ("call", 100.0, 100.0, 62050, 0.25, 0.01, 0.002), ("put", 100.0, 90.0, 547, 0.4, 0.5, -0.5),
+            ("put", 100.0, 90.0, 547, 0.4, 1e-6, -0.05)):
+        flat = lambda x: ql.YieldTermStructureHandle(ql.FlatForward(today, x, a365))
+        process = ql.BlackScholesMertonProcess(
+            ql.QuoteHandle(ql.SimpleQuote(spot)), flat(dividend), flat(rate),
+            ql.BlackVolTermStructureHandle(ql.BlackConstantVol(today, null, vol, a365)))
+        side = ql.Option.Call if kind == "call" else ql.Option.Put
+        option = ql.VanillaOption(ql.PlainVanillaPayoff(side, strike),
+                                  ql.AmericanExercise(today, today + days))
+        option.setPricingEngine(ql.QdFpAmericanEngine(process, scheme))
+        extremes.append({"kind": kind, "spot": spot, "strike": strike, "days": days,
+                         "volatility": vol, "rate": rate, "dividend_yield": dividend,
+                         "npv": option.NPV()})
+    return {"as_of": today.ISO(), "spot": 100.0, "cases": cases, "extremes": extremes}
+
+
 def close(a, b):
     """Compare nested JSON values, allowing tiny numeric noise."""
     if isinstance(a, dict) and isinstance(b, dict):
@@ -870,7 +1035,7 @@ def main():
     stale = []
     for build in (calendars, day_counts, advances, schedules, general_schedules, flat, bootstrap,
                   indexes, overnight, curves, money_market, bonds, european_options,
-                  volatility_surfaces):
+                  volatility_surfaces, digital_and_barrier_options, american_options):
         path = OUT / f"{build.__name__}.json"
         data = {"quantlib_version": ql.__version__, "script": "tools/generate_fixtures.py",
                 "data": build()}

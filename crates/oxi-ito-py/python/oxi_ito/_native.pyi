@@ -9,9 +9,79 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import date
 from typing import Any, Final, SupportsFloat, SupportsIndex, final
 
-__all__ = ["__version__", "Arbitrage", "Bond", "BondRisk", "BondValue", "Calendar", "Deposit", "DepositValue", "EuropeanOption", "FloatingRateBond", "Fra", "FraValue", "FutureValue", "FxPair", "Index", "Market", "OptionValue", "OvernightSwap", "RateFuture", "Schedule", "SwapValue", "TermSwap", "TermSwapValue", "black_price", "black_volatility", "price_many", "scenarios", "year_fraction"]
+__all__ = ["__version__", "AmericanOption", "Arbitrage", "BarrierOption", "Bond", "BondRisk", "BondValue", "Calendar", "Deposit", "DepositValue", "DigitalOption", "EuropeanOption", "FloatingRateBond", "Fra", "FraValue", "FutureValue", "FxPair", "Index", "Market", "OptionValue", "OvernightSwap", "RateFuture", "Schedule", "SwapValue", "TermSwap", "TermSwapValue", "TouchOption", "black_price", "black_volatility", "price_many", "scenarios", "year_fraction"]
 
 __version__: Final[str]
+
+@final
+class AmericanOption:
+    """
+    An option that can be exercised on any day up to its expiry date.
+
+    The market needs an underlying of this name with a volatility. On a currency pair,
+    exercise settles on the spot date of the day of exercise.
+    """
+    def __new__(cls, /, underlying: str, kind: str, *, strike: SupportsFloat | SupportsIndex, expiry: date, quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None) -> AmericanOption:
+        """
+        Create an option.
+
+        Arguments are those of `EuropeanOption`.
+        """
+    def __repr__(self, /) -> str: ...
+    @property
+    def expiry(self, /) -> date:
+        """
+        The expiry date.
+        """
+    def implied_volatility(self, /, market: Market, price: SupportsFloat | SupportsIndex) -> float:
+        """
+        The volatility at which one option, bought, is worth `price`.
+
+        The price must be above the value of exercising at once, which implies no
+        volatility. Time to expiry is measured as the market's volatility for the
+        underlying measures it, or in ACT/365F if it has none.
+        """
+    @property
+    def kind(self, /) -> str:
+        """
+        "call" or "put".
+        """
+    def price(self, /, market: Market, *, precise: bool = False) -> OptionValue:
+        """
+        Value the option in a market, by the method of Andersen, Lake and Offengenden.
+
+        Values are within a millionth of the strike for expiries up to ten years.
+        `precise=True` is about a hundred times more accurate and six times slower.
+        """
+    @property
+    def quantity(self, /) -> float:
+        """
+        Number of units.
+        """
+    def quote_sensitivities(self, /, market: Market, curve: str) -> dict[str, float]:
+        """
+        Exact derivative of the NPV with respect to each quote of a curve.
+
+        Values are per unit of quote; multiply by 1e-4 for one basis point of
+        rate.
+        """
+    @property
+    def strike(self, /) -> float:
+        """
+        The strike.
+        """
+    @property
+    def underlying(self, /) -> str:
+        """
+        Name of the underlying.
+        """
+    def volatility_sensitivities(self, /, market: Market) -> dict[str, float]:
+        """
+        Exact derivative of the NPV with respect to each volatility quote.
+
+        Values are per unit of quote; multiply by 0.01 for one percentage point.
+        Labels are those of `Market.volatility_quotes`.
+        """
 
 @final
 class Arbitrage:
@@ -34,6 +104,108 @@ class Arbitrage:
     def strike(self, /) -> float:
         """
         The strike, or the middle one of three.
+        """
+
+@final
+class BarrierOption:
+    """
+    A European option that starts or ends when the price of its underlying touches a
+    barrier.
+
+    It does not know past prices. If a barrier was touched before the market date, a
+    knock-in has become a `EuropeanOption` and a knock-out has ended.
+
+    One volatility is used, that of the strike. With a pronounced smile, market prices
+    differ.
+    """
+    def __new__(cls, /, underlying: str, kind: str, knock: str, *, strike: SupportsFloat | SupportsIndex, expiry: date, lower: SupportsFloat | SupportsIndex | None = None, upper: SupportsFloat | SupportsIndex | None = None, rebate: SupportsFloat | SupportsIndex = 0.0, rebate_paid: str = "touch", watched: str = "continuously", quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None) -> BarrierOption:
+        """
+        Create an option.
+
+        `kind` is "call" or "put". `knock` is "in" for an option that starts when a barrier
+        is touched and "out" for one that ends. Give a `lower` barrier, an `upper` one, or
+        both.
+
+        `rebate` is paid for each unit if the option ends or never starts. A knock-out
+        pays it at once with `rebate_paid="touch"` and at expiry with "expiry"; a knock-in
+        always pays it at expiry.
+
+        Barriers are watched "continuously" or "daily". Daily means once each weekday, and
+        values are then approximate.
+        """
+    def __repr__(self, /) -> str: ...
+    @property
+    def expiry(self, /) -> date:
+        """
+        The expiry date.
+        """
+    @property
+    def kind(self, /) -> str:
+        """
+        "call" or "put".
+        """
+    @property
+    def knock(self, /) -> str:
+        """
+        "in" or "out".
+        """
+    @property
+    def lower(self, /) -> float | None:
+        """
+        The barrier below the price, if there is one.
+        """
+    def price(self, /, market: Market) -> OptionValue:
+        """
+        Value the option in a market, in closed form.
+        """
+    @property
+    def quantity(self, /) -> float:
+        """
+        Number of units.
+        """
+    def quote_sensitivities(self, /, market: Market, curve: str) -> dict[str, float]:
+        """
+        Exact derivative of the NPV with respect to each quote of a curve.
+
+        Values are per unit of quote; multiply by 1e-4 for one basis point of
+        rate.
+        """
+    @property
+    def rebate(self, /) -> float:
+        """
+        Amount paid for each unit if the option ends or never starts.
+        """
+    @property
+    def rebate_paid(self, /) -> str:
+        """
+        When the rebate is paid: "touch" or "expiry".
+        """
+    @property
+    def strike(self, /) -> float:
+        """
+        The strike.
+        """
+    @property
+    def underlying(self, /) -> str:
+        """
+        Name of the underlying.
+        """
+    @property
+    def upper(self, /) -> float | None:
+        """
+        The barrier above the price, if there is one.
+        """
+    def volatility_sensitivities(self, /, market: Market) -> dict[str, float]:
+        """
+        Exact derivative of the NPV with respect to each volatility quote.
+
+        Values are per unit of quote; multiply by 0.01 for one percentage point.
+        Labels are those of `Market.volatility_quotes`.
+        """
+    @property
+    def watched(self, /) -> str:
+        """
+        "continuously" or "daily".
         """
 
 @final
@@ -290,6 +462,72 @@ class DepositValue:
     def npv(self, /) -> float:
         """
         Net present value.
+        """
+
+@final
+class DigitalOption:
+    """
+    An option that pays a set amount, or the underlying, if the price is beyond the
+    strike at expiry.
+
+    A call pays above the strike and a put below. Its value takes the slope of a smile
+    into account. For an option that pays when a level is touched, see `TouchOption`.
+    """
+    def __new__(cls, /, underlying: str, kind: str, *, strike: SupportsFloat | SupportsIndex, expiry: date, payout: SupportsFloat | SupportsIndex | str = 1.0, quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None) -> DigitalOption:
+        """
+        Create an option.
+
+        `payout` is an amount of money for each unit of `quantity`, or "asset" for one unit
+        of the underlying. Other arguments are those of `EuropeanOption`.
+        """
+    def __repr__(self, /) -> str: ...
+    @property
+    def expiry(self, /) -> date:
+        """
+        The expiry date.
+        """
+    @property
+    def kind(self, /) -> str:
+        """
+        "call" or "put".
+        """
+    @property
+    def payout(self, /) -> float | str:
+        """
+        The amount it pays, or "asset".
+        """
+    def price(self, /, market: Market) -> OptionValue:
+        """
+        Value the option in a market, in closed form.
+        """
+    @property
+    def quantity(self, /) -> float:
+        """
+        Number of units.
+        """
+    def quote_sensitivities(self, /, market: Market, curve: str) -> dict[str, float]:
+        """
+        Exact derivative of the NPV with respect to each quote of a curve.
+
+        Values are per unit of quote; multiply by 1e-4 for one basis point of
+        rate.
+        """
+    @property
+    def strike(self, /) -> float:
+        """
+        The strike.
+        """
+    @property
+    def underlying(self, /) -> str:
+        """
+        Name of the underlying.
+        """
+    def volatility_sensitivities(self, /, market: Market) -> dict[str, float]:
+        """
+        Exact derivative of the NPV with respect to each volatility quote.
+
+        Values are per unit of quote; multiply by 0.01 for one percentage point.
+        Labels are those of `Market.volatility_quotes`.
         """
 
 @final
@@ -1121,6 +1359,97 @@ class TermSwapValue:
         Net present value.
         """
 
+@final
+class TouchOption:
+    """
+    An option that pays if a barrier is touched before expiry, or if none is.
+
+    With two barriers these are known as double one-touch and double no-touch options.
+    It does not know past prices: if a barrier was touched before the market date, the
+    outcome is already certain.
+
+    One volatility is used, that of the barrier, or of the geometric mean of two. With a
+    pronounced smile, market prices differ.
+    """
+    def __new__(cls, /, underlying: str, pays_on: str, *, expiry: date, lower: SupportsFloat | SupportsIndex | None = None, upper: SupportsFloat | SupportsIndex | None = None, payout: SupportsFloat | SupportsIndex | str = 1.0, paid: str | None = None, watched: str = "continuously", quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None) -> TouchOption:
+        """
+        Create an option.
+
+        `pays_on` is "one_touch" or "no_touch". Give a `lower` barrier, an `upper` one, or
+        both. `payout` is an amount of money for each unit of `quantity`, or "asset" for one
+        unit of the underlying.
+
+        `paid` is "touch" for payment when a barrier is touched, which is usual for
+        "one_touch", or "expiry". A "no_touch" option pays at expiry.
+
+        Barriers are watched "continuously" or "daily". Daily means once each weekday, and
+        values are then approximate.
+        """
+    def __repr__(self, /) -> str: ...
+    @property
+    def expiry(self, /) -> date:
+        """
+        The expiry date.
+        """
+    @property
+    def lower(self, /) -> float | None:
+        """
+        The barrier below the price, if there is one.
+        """
+    @property
+    def paid(self, /) -> str:
+        """
+        When it pays: "touch" or "expiry".
+        """
+    @property
+    def payout(self, /) -> float | str:
+        """
+        The amount it pays, or "asset".
+        """
+    @property
+    def pays_on(self, /) -> str:
+        """
+        "one_touch" or "no_touch".
+        """
+    def price(self, /, market: Market) -> OptionValue:
+        """
+        Value the option in a market, in closed form.
+        """
+    @property
+    def quantity(self, /) -> float:
+        """
+        Number of units.
+        """
+    def quote_sensitivities(self, /, market: Market, curve: str) -> dict[str, float]:
+        """
+        Exact derivative of the NPV with respect to each quote of a curve.
+
+        Values are per unit of quote; multiply by 1e-4 for one basis point of
+        rate.
+        """
+    @property
+    def underlying(self, /) -> str:
+        """
+        Name of the underlying.
+        """
+    @property
+    def upper(self, /) -> float | None:
+        """
+        The barrier above the price, if there is one.
+        """
+    def volatility_sensitivities(self, /, market: Market) -> dict[str, float]:
+        """
+        Exact derivative of the NPV with respect to each volatility quote.
+
+        Values are per unit of quote; multiply by 0.01 for one percentage point.
+        Labels are those of `Market.volatility_quotes`.
+        """
+    @property
+    def watched(self, /) -> str:
+        """
+        "continuously" or "daily".
+        """
+
 def black_price(kind: npt.ArrayLike, forward: npt.ArrayLike, strike: npt.ArrayLike, volatility: npt.ArrayLike, years: npt.ArrayLike, discount: npt.ArrayLike | None = None) -> Any:
     """
     Price European options on a forward, by Black's formula.
@@ -1141,7 +1470,7 @@ def black_volatility(kind: npt.ArrayLike, price: npt.ArrayLike, forward: npt.Arr
     intrinsic value.
     """
 
-def price_many(instruments: Sequence[OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | EuropeanOption], market: Market) -> npt.NDArray[np.float64]:
+def price_many(instruments: Sequence[OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption], market: Market) -> npt.NDArray[np.float64]:
     """
     Value many instruments in one market, on all available threads.
 
@@ -1150,7 +1479,7 @@ def price_many(instruments: Sequence[OvernightSwap | TermSwap | Bond | FloatingR
     Returns their NPVs in order.
     """
 
-def scenarios(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | EuropeanOption, market: Market, curve: str | Mapping[str, npt.ArrayLike], quotes: npt.ArrayLike | None = None) -> npt.NDArray[np.float64]:
+def scenarios(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption, market: Market, curve: str | Mapping[str, npt.ArrayLike], quotes: npt.ArrayLike | None = None) -> npt.NDArray[np.float64]:
     """
     Value one instrument under many sets of quotes, on all available threads.
 

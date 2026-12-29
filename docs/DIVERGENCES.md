@@ -37,4 +37,13 @@ links to each source and to the code.
 | Butterflies of currency options | `BlackVolatilitySurfaceDelta` needs a volatility for each delta | Read as brokers' strangles, which the smile must reprice; `butterfly="smile"` gives QuantLib's smile | `smiles_reproduce_their_quotes`, `surfaces_by_delta_match_quantlib` |
 | Cubic volatility surfaces | Also curved between expiries | Curved between strikes; total variance is linear in time | `surfaces_by_strike_match_quantlib` compares them on the quoted expiries |
 | Strikes for a delta | Nine digits, from an approximate inverse of the normal distribution | Full precision | `deltas_and_strikes_match_quantlib`, `strikes_return_their_delta` |
+| Digital options on a smile | The volatility of the strike only | The slope of the smile counts too, as in a narrow spread of ordinary options | `digitals_follow_the_smile` |
+| Double knock-out options with a strike outside the barriers | `AnalyticDoubleBarrierEngine` gives wrong values, unlike QuantLib's Suo-Wang engine for calls and its trees | The payoff between the barriers, whatever the strike | `values_match_quantlib` in barriers.rs, which adds up QuantLib's values of two simpler options |
+| Images for two barriers | Five on each side by default | As many as full precision needs | `two_levels_match_an_independent_series` |
+| Payment on touch at some negative rates | NaN | Integrated over time | `two_levels_match_an_independent_series` |
+| A price already beyond a barrier | An error | The barrier counts as touched | `published_values_with_one_barrier` |
+| Rebates | At touch for knock-out and at expiry for knock-in options, on one barrier | Knock-out rebates also at expiry, and on two barriers | `parts_add_up_to_the_whole` covers their parts |
+| Barriers watched daily | Only by simulation | A correction in closed form | `daily_watching_is_corrected_for` |
+| American options | `QdFpAmericanEngine` loses precision where the boundary behaves like a square root | Integrals are transformed to be smooth there, and the boundary is solved at all times together | `standard_grid_agrees_with_the_precise_one`, `values_match_quantlib` in american.rs |
+| Greeks of American options | None from `QdFpAmericanEngine` | Exact derivatives | `greeks_match_differences` in american.rs |
 | Root finders for curves, yields and spreads | Brent and Newton variants | Independent methods; roots agree within tolerance | `bootstrap_matches_quantlib`, `yields_match_quantlib` |
