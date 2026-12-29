@@ -182,6 +182,9 @@ and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
 | Lookback options | [lookback.rs](../crates/oxi-ito/src/lookback.rs) | Derived from the distribution of the highest price, as in B. Goldman, H. Sosin and M. Gatto, ["Path dependent options: buy at the low, sell at the high"](https://scilit.com/publications/792f35abbce59788c510654a18c8347b), Journal of Finance 34 (1979). Checked against QuantLib, published values and touch options |
 | Lookback prices watched daily | [lookback.rs](../crates/oxi-ito/src/lookback.rs) | M. Broadie, P. Glasserman and S. Kou, ["Connecting discrete and continuous path-dependent options"](https://ideas.repec.org/a/spr/finsto/v3y1999i1p55-82.html), Finance and Stochastics 3 (1999) |
 | Variance swaps | [variance_swap.rs](../crates/oxi-ito/src/variance_swap.rs) | K. Demeterfi, E. Derman, M. Kamal and J. Zou, ["A guide to volatility and variance swaps"](https://www.econbiz.de/Record/a-guide-to-volatility-and-variance-swaps/10007338975), Journal of Derivatives 6 (1999). The payoff and vega notional are as in [this overview](https://en.wikipedia.org/wiki/Variance_swap) |
+| Dividends in variance swaps | [variance_swap.rs](../crates/oxi-ito/src/variance_swap.rs) | S. White, ["Equity Variance Swaps with Dividends"](https://quant.opengamma.io/Equity-Variance-Swaps-with-Dividends-OpenGamma.pdf), OpenGamma. That the close before the ex-date is lowered by the dividend, if the parties agree so: [GlobalCapital](https://www.globalcapital.com/article/k65fp0vccs2x/streamlining-variance-swaps-trading-standardizing-documentation-in-the-interdealer-market) |
+| Caps and jumps in variance swaps | [variance_swap.rs](../crates/oxi-ito/src/variance_swap.rs) | Original to oxi-ito: Black's formula on the variance, and the squared less the hedged part of a jump. Checked against integrals and a model with known jumps |
+| Averages and extremes on a grid | [course.rs](../crates/oxi-ito/src/course.rs) | Original to oxi-ito. Checked against closed forms, integrals and a simulation |
 
 ### Please check by hand
 
@@ -191,6 +194,10 @@ and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
   variance, only abstracts were read; the methods were derived again and tested against
   independent calculations. For daily prices, moving the highest price by 0.5826 of a day's
   standard deviation was tested against a grid and a simulation.
+- [ ] Whether dividends are taken out of returns depends on the contract. By default they are,
+  which search results describe as usual for single shares, with caps at 2.5 times the strike,
+  while index swaps usually leave dividends in. No term sheet was read, and the documents
+  linked above were seen only as extracts.
 - [ ] Variance swaps follow the usual terms: 252 days, no mean subtracted, and division by
   the number of returns. Compare them with a term sheet of yours, also for what happens on
   days when a market is closed unexpectedly, which oxi-ito leaves to your list of dates.

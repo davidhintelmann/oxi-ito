@@ -21,7 +21,8 @@ use crate::{Error, Market, OptionValue, Result, Underlying};
 pub(crate) struct Point {
     pub(crate) date: Date,
     pub(crate) strike: f64,
-    /// Derivative with respect to the forward, times the forward.
+    /// Derivative with respect to the logarithm of the growth up to the date. Without cash
+    /// dividends, that is the one with respect to the forward, times the forward.
     pub(crate) carry: f64,
     /// Derivative with respect to the total variance.
     pub(crate) variance: f64,
@@ -38,7 +39,75 @@ pub(crate) struct Outlook {
     pub(crate) spot: f64,
     /// Second derivative with respect to the spot price, times its square.
     pub(crate) curvature: f64,
+    /// Vega and theta that do not come from points.
+    pub(crate) vega: f64,
+    pub(crate) theta: f64,
     pub(crate) points: Vec<Point>,
+}
+
+/// A forward and the cash dividends that lower it.
+pub(crate) struct Forward {
+    pub(crate) value: f64,
+    /// Relative change of the forward for one of the spot price.
+    pub(crate) lever: f64,
+    /// Ex-dates, with the relative change of the forward for one in the growth up to them.
+    paid: Vec<(Date, f64)>,
+}
+
+impl Forward {
+    pub(crate) fn new(market: &Market, name: &str, date: Date) -> Result<Self> {
+        let value = market.option_forward(name, date)?;
+        let underlying = market.underlying(name)?;
+        let paid: Vec<_> = underlying
+            .cash_dividends_between(market.as_of(), date)
+            .collect();
+        if paid.is_empty() {
+            return Ok(Self {
+                value,
+                lever: 1.0,
+                paid: Vec::new(),
+            });
+        }
+        let growth = |date| growth(market, underlying, date);
+        let whole = growth(date)?;
+        let mut shares = Vec::with_capacity(paid.len());
+        for (date, amount) in paid {
+            shares.push((date, amount * whole / (growth(date)? * value)));
+        }
+        Ok(Self {
+            value,
+            lever: underlying.spot() * whole / value,
+            paid: shares,
+        })
+    }
+
+    /// Adds points for what the dividends make of a derivative with respect to the
+    /// forward, times the forward. That on its own date is left to the caller.
+    pub(crate) fn pass_on(&self, carry: f64, points: &mut Vec<Point>) {
+        let one = |&(date, share): &(Date, f64)| Point::growth(date, carry * share);
+        points.extend(self.paid.iter().map(one));
+    }
+}
+
+/// Growth of the price from the spot date to the settlement of an expiry, without cash
+/// dividends.
+pub(crate) fn growth(market: &Market, underlying: &Underlying, expiry: Date) -> Result<f64> {
+    let date = underlying.settlement(expiry)?;
+    let discount = underlying.discount_from_spot(market, underlying.discount_curve(), date)?;
+    Ok(underlying.dividend_discount(market, date)? / discount)
+}
+
+impl Point {
+    /// A point that only depends on the growth up to a date.
+    pub(crate) fn growth(date: Date, carry: f64) -> Self {
+        Self {
+            date,
+            strike: 0.0,
+            carry,
+            variance: 0.0,
+            volatility: 0.0,
+        }
+    }
 }
 
 /// A contract that depends on several dates or strikes.
@@ -65,7 +134,6 @@ fn prepare<'a>(path: &impl Path, market: &'a Market) -> Result<Option<Set<'a>>> 
     if contract.expiry < market.as_of() {
         return Ok(None);
     }
-    contract.refuse_cash(market, underlying)?;
     let end = underlying.settlement(contract.expiry)?;
     let discount = market.curve(contract.curve_name(underlying))?;
     Ok(Some(Set {
@@ -94,16 +162,17 @@ pub(crate) fn price(path: &impl Path, market: &Market) -> Result<OptionValue> {
         value,
         spot: direct,
         curvature,
+        mut vega,
+        mut theta,
         points,
     } = set.outlook;
-    let (mut delta, mut vega, mut theta) = (direct, 0.0, 0.0);
+    let mut delta = direct;
     let (mut rho, mut dividend_rho) = (0.0, 0.0);
     // Points often share a date.
     let mut last: Option<(Date, [f64; 4])> = None;
     for p in &points {
         delta += p.carry;
-        let years = market.volatility_years(name, p.date);
-        if years <= 0.0 {
+        if p.date <= as_of {
             continue;
         }
         let shared = match last {
@@ -114,8 +183,13 @@ pub(crate) fn price(path: &impl Path, market: &Market) -> Result<OptionValue> {
                 let carry = (underlying.dividend_discount(market, settled)? / grown).ln();
                 // Rates apply up to delivery and volatility up to the date.
                 let share = days(as_of, p.date) / days(start, settled).max(1.0);
+                let years = market.volatility_years(name, p.date);
                 [
-                    carry * share / years,
+                    if years > 0.0 {
+                        carry * share / years
+                    } else {
+                        0.0
+                    },
                     underlying.years_from_spot(market, growth, settled)?,
                     underlying.dividend_years(market, settled)?,
                     years,
@@ -264,6 +338,20 @@ fn weighted<T: Real>(
 
 /// The methods of a contract that is a [`Path`].
 macro_rules! path_methods {
+    ($name:ident, grid, $engine:literal) => {
+        crate::contract::contract_terms!($name);
+        crate::contract::option_values!(
+            $name,
+            grid,
+            |x: &$name, market: &Market| crate::path::price(x, market),
+            |x: &$name, market: &Market| crate::path::npv(x, market),
+            |x: &$name, market: &Market, curve: &str| {
+                crate::path::quote_sensitivities(x, market, curve)
+            },
+            |x: &$name, market: &Market| crate::path::volatility_sensitivities(x, market),
+            $engine
+        );
+    };
     ($name:ident, $engine:literal) => {
         crate::contract::common_terms!($name);
         crate::contract::values!(

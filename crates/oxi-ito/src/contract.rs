@@ -100,6 +100,12 @@ struct Setting<'a> {
     root_day: f64,
 }
 
+/// Whether a day, counted from 1970-01-01, is a weekday.
+pub(crate) fn is_weekday(day: i32) -> bool {
+    // That day was a Thursday.
+    (day + 3).rem_euclid(7) < 5
+}
+
 /// Weekdays after one date, up to and including another.
 fn weekdays(from: Date, to: Date) -> i32 {
     // 1970-01-01 was a Thursday. Counts weekdays up to a day.

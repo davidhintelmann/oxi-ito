@@ -9,11 +9,11 @@ use std::sync::Arc;
 
 use oxi_ito::{
     AsianEngine, AsianOption, Barrier, Calendar, CustomVolatility, Date, DayCount, DeltaConvention,
-    DeltaSmile, DiscountCurve, Error, EuropeanOption, FiniteDifferenceEngine, LookbackOption,
-    Market,
+    DeltaSmile, DiscountCurve, Error, EuropeanOption, FiniteDifferenceEngine, LookbackEngine,
+    LookbackOption, Market,
     OptionKind::{self, Call, Put},
-    OptionValue, OvernightIndex, Payout, Result, TouchOption, Underlying, VarianceSwap, Volatility,
-    price_many,
+    OptionValue, OvernightIndex, Payout, PricingEngine, Result, TouchOption, Underlying,
+    VarianceSwap, Volatility, price_many,
 };
 use serde_json::Value;
 
@@ -536,24 +536,16 @@ fn bad_terms_are_refused() {
             .is_err()
     );
 
-    // Cash dividends need a method that these do not have.
+    // With cash dividends, the closed form needs volatilities quoted by strike.
     let share = Underlying::new(100.0, "r").unwrap();
     let share = share.with_cash_dividends(&[(dates[0], 1.0)]).unwrap();
     let paying = market.with_underlying("S", share);
     let asian = AsianOption::new("S", Call, 100.0, dates[1], &dates).unwrap();
+    let result = AsianEngine::Choi.price(&asian, &paying);
+    assert!(matches!(result, Err(Error::Unsupported(_))), "{result:?}");
     let lookback = LookbackOption::floating("S", Call, dates[1]);
-    let swap = VarianceSwap::new("S", 0.2, &dates).unwrap();
-    for result in [
-        asian.price(&paying),
-        lookback.price(&paying),
-        swap.price(&paying),
-    ] {
-        assert!(matches!(result, Err(Error::Unsupported(_))), "{result:?}");
-    }
-    assert!(matches!(
-        swap.fair_strike(&paying),
-        Err(Error::Unsupported(_))
-    ));
+    let result = LookbackEngine.price(&lookback, &paying);
+    assert!(matches!(result, Err(Error::Unsupported(_))), "{result:?}");
 
     // Variance that falls cannot come from prices of one underlying.
     let falling = [
@@ -568,9 +560,6 @@ fn bad_terms_are_refused() {
         error.contains("falls between 2026-04-17 and 2026-05-15"),
         "{error}"
     );
-
-    let mixed: [&dyn oxi_ito::Instrument; 2] = [&lookback, &swap];
-    assert_eq!(price_many(&mixed, &paying).ok(), None);
 }
 
 fn quoted_market() -> Market {

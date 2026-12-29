@@ -980,7 +980,8 @@ option_class! {
 /// price is the spot price, unless it is among them.
 ///
 /// One volatility is used for each date, at the strike that the prices still to come
-/// must average for the option to be at the money. Cash dividends are not supported.
+/// must average for the option to be at the money. `finite_differences` with
+/// `local_volatility=True` uses the whole smile instead.
 AsianOption {
     /// Create an option.
     ///
@@ -991,10 +992,14 @@ AsianOption {
     /// `method` applies to arithmetic averages. "choi" is accurate and takes up to
     /// milliseconds. "turnbull-wakeman" takes microseconds and is off by about 0.05 for a
     /// price of 100, a volatility of 25% and one year, and by more for higher ones.
+    ///
+    /// `finite_differences` values the option on a grid, which takes a few tenths of a
+    /// second, or up to about a second for daily prices. That happens by itself with cash
+    /// dividends if the average is geometric or volatility is the same at all strikes.
     #[new]
     #[pyo3(signature = (
         underlying, kind, *, strike, expiry, dates, average="arithmetic", method="choi",
-        quantity=1.0, discount_curve=None
+        quantity=1.0, discount_curve=None, finite_differences=None
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -1007,6 +1012,7 @@ AsianOption {
         method: &str,
         quantity: f64,
         discount_curve: Option<String>,
+        finite_differences: Option<Bound<'_, FiniteDifferences>>,
     ) -> PyResult<Self> {
         let (kind, expiry, dates) = (read_kind(kind)?, read_date(expiry)?, read_dates(&dates)?);
         let option = oxi_ito::AsianOption::new(underlying, kind, strike, expiry, &dates);
@@ -1029,7 +1035,7 @@ AsianOption {
                 )));
             }
         };
-        Ok(Self(with_terms!(option, quantity, discount_curve)))
+        Ok(Self(with_terms!(option, quantity, discount_curve, finite_differences)))
     }
 
     /// "call" or "put".
@@ -1084,9 +1090,10 @@ option_class! {
 /// lowest price is below it. Without one, a call buys at the lowest price and a put sells at
 /// the highest.
 ///
-/// One volatility is used: that of the strike or, if better or without a strike, of the
-/// best price so far. With a pronounced smile, market prices differ. Cash dividends are not
-/// supported.
+/// In closed form, one volatility is used: that of the strike or, if better or without a
+/// strike, of the best price so far. With a pronounced smile, market prices differ. Use
+/// `finite_differences`, which takes the whole smile into account and about 10
+/// milliseconds. With cash dividends, that happens by itself.
 LookbackOption {
     /// Create an option.
     ///
@@ -1095,12 +1102,12 @@ LookbackOption {
     /// the highest for a floating put and a fixed call. Without it, prices count from now
     /// on.
     ///
-    /// Prices are watched "continuously" or "daily". Daily means once each weekday, and
-    /// values are then approximate.
+    /// Prices are watched "continuously" or "daily". Daily means once each weekday. Values
+    /// in closed form are then approximate, and those by finite differences are not.
     #[new]
     #[pyo3(signature = (
         underlying, kind, *, expiry, strike=None, extreme=None, watched="continuously",
-        quantity=1.0, discount_curve=None
+        quantity=1.0, discount_curve=None, finite_differences=None
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -1112,6 +1119,7 @@ LookbackOption {
         watched: &str,
         quantity: f64,
         discount_curve: Option<String>,
+        finite_differences: Option<Bound<'_, FiniteDifferences>>,
     ) -> PyResult<Self> {
         let (kind, expiry) = (read_kind(kind)?, read_date(expiry)?);
         let mut option = match strike {
@@ -1125,7 +1133,7 @@ LookbackOption {
         if read_watched(watched)? {
             option = option.watched_daily();
         }
-        Ok(Self(with_terms!(option, quantity, discount_curve)))
+        Ok(Self(with_terms!(option, quantity, discount_curve, finite_differences)))
     }
 
     /// "call" or "put".
@@ -1152,7 +1160,7 @@ LookbackOption {
         write_watched(self.0.is_watched_daily())
     }
 
-    /// Value the option in a market, in closed form.
+    /// Value the option in a market.
     fn price(&self, py: Python<'_>, market: &Market) -> PyResult<OptionValue> {
         let value = py.detach(|| self.0.price(&market.0));
         value.map(OptionValue).map_err(raise)
@@ -1177,7 +1185,7 @@ option_class! {
 /// less the square of the strike. Past prices come from `Market.with_past_prices`.
 ///
 /// The variance still to come is worth options at all strikes of the volatility surface.
-/// Cash dividends are not supported.
+/// That assumes no jumps: see `jumps`.
 VarianceSwap {
     /// Create a swap that receives realised variance.
     ///
@@ -1186,10 +1194,25 @@ VarianceSwap {
     /// for a payment on each 1.00 of variance, or as `vega_notional`, the approximate gain
     /// for each percentage point of volatility above the strike. Either is negative for
     /// variance sold.
+    ///
+    /// `dividends` is "removed" if the price before an ex-date is first lowered by the
+    /// cash dividend, as is usual for single shares, or "included" if the fall counts as a
+    /// return, as is usual for indices. `Market.with_underlying` must then also know the
+    /// dividends paid since the first date.
+    ///
+    /// `cap` limits the realised variance to the square of a volatility. It needs
+    /// `volatility_of_variance`, the annual volatility of the variance expected at any
+    /// moment, which option prices do not say.
+    ///
+    /// `jumps` is a pair of the return of a jump, such as -0.2, and the number of them to
+    /// expect in a year. It adds the variance that options do not pay for.
+    /// `quoted_volatility` is the market's own fair strike over the remaining dates, to
+    /// use in place of options.
     #[new]
     #[pyo3(signature = (
         underlying, *, strike, dates, quantity=None, vega_notional=None, annual_days=252.0,
-        discount_curve=None
+        dividends="removed", cap=None, volatility_of_variance=None, jumps=None,
+        quoted_volatility=None, discount_curve=None
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -1199,11 +1222,42 @@ VarianceSwap {
         quantity: Option<f64>,
         vega_notional: Option<f64>,
         annual_days: f64,
+        dividends: &str,
+        cap: Option<f64>,
+        volatility_of_variance: Option<f64>,
+        jumps: Option<(f64, f64)>,
+        quoted_volatility: Option<f64>,
         discount_curve: Option<String>,
     ) -> PyResult<Self> {
         let swap = oxi_ito::VarianceSwap::new(underlying, strike, &read_dates(&dates)?)
             .and_then(|s| s.with_annual_days(annual_days))
             .map_err(raise)?;
+        let swap = match dividends {
+            "removed" => swap,
+            "included" => swap.with_dividends_in_returns(),
+            _ => {
+                return Err(invalid(format!(
+                    "dividends must be \"removed\" or \"included\", got {dividends:?}"
+                )));
+            }
+        };
+        let swap = match (cap, volatility_of_variance) {
+            (None, None) => swap,
+            (Some(cap), Some(moves)) => swap.with_cap(cap, moves).map_err(raise)?,
+            _ => {
+                return Err(invalid(
+                    "give cap and volatility_of_variance together".to_owned(),
+                ));
+            }
+        };
+        let swap = match jumps {
+            Some((size, per_year)) => swap.with_jumps(size, per_year).map_err(raise)?,
+            None => swap,
+        };
+        let swap = match quoted_volatility {
+            Some(level) => swap.with_quoted_volatility(level).map_err(raise)?,
+            None => swap,
+        };
         let (swap, quantity) = match (quantity, vega_notional) {
             (Some(_), Some(_)) => {
                 return Err(invalid("give quantity or vega_notional, not both".to_owned()));
@@ -1224,6 +1278,12 @@ VarianceSwap {
         self.0.strike()
     }
 
+    /// The highest variance that counts, as a volatility.
+    #[getter]
+    fn cap(&self) -> Option<f64> {
+        self.0.cap()
+    }
+
     /// The dates on which prices are taken.
     #[getter]
     fn dates<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDate>>> {
@@ -1236,7 +1296,7 @@ VarianceSwap {
         value.map(OptionValue).map_err(raise)
     }
 
-    /// The strike at which the swap is worth nothing, given the prices so far.
+    /// The strike at which the swap is worth nothing, given the prices so far and the cap.
     fn fair_strike(&self, py: Python<'_>, market: &Market) -> PyResult<f64> {
         py.detach(|| self.0.fair_strike(&market.0)).map_err(raise)
     }

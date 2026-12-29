@@ -59,7 +59,10 @@ links to each source and to the code.
 | Rates in geometric averages | One rate, that of the expiry | The forward to each date | `sensitivities_match_differences` in averages.rs |
 | Lookback options if the forward equals the spot price | NaN, from a division by zero | A formula without that division | `lookbacks_agree_where_formulas_meet` |
 | Volatility for lookback options | At a fixed strike, even if the best price so far has passed it | At the best price so far in that case, because only prices beyond it matter | `smiles_are_read_where_it_matters` |
-| Lookback prices watched daily | Only by simulation | A correction in closed form | `lookbacks_are_worth_touch_options` |
+| Lookback prices watched daily | Only by simulation | A correction in closed form, or the real days on a grid | `lookbacks_are_worth_touch_options`, `daily_lookbacks_match_a_simulation` |
 | Variance swaps | A sum over strikes that you give, without past prices | An integral over all strikes, with the returns so far, and swaps that start later | `variance_swaps_match_quantlib`, `variance_follows_its_definition` |
+| Asian and lookback options with cash dividends or a smile | Cash dividends for averages only; local volatility only by simulation | Finite differences with both, and a closed form for averages if volatilities are quoted by strike | `lookbacks_with_a_dividend_match_an_integral`, `averages_with_one_volatility_match_an_integral`, `local_volatility_reproduces_a_known_model` in paths.rs |
+| Variance swaps with cash dividends | Not taken into account | Taken out of returns, or left in as for an index | `variance_with_dividends_follows_its_definition` |
+| Caps and jumps in variance swaps | None | A cap at a volatility of variance that you give, and jumps of your choice | `caps_limit_the_variance`, `jumps_add_the_variance_that_options_miss` |
 | Greeks of American options | None from `QdFpAmericanEngine` | Exact derivatives | `greeks_match_differences` in american.rs |
 | Root finders for curves, yields and spreads | Brent and Newton variants | Independent methods; roots agree within tolerance | `bootstrap_matches_quantlib`, `yields_match_quantlib` |

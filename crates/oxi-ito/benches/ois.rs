@@ -173,7 +173,7 @@ fn benches(c: &mut Criterion) {
     c.bench_function("price an average of 52 prices by Choi's method", |b| {
         b.iter(|| black_box(&asian).price(&shares).unwrap())
     });
-    let quick = asian.with_engine(AsianEngine::TurnbullWakeman);
+    let quick = asian.clone().with_engine(AsianEngine::TurnbullWakeman);
     c.bench_function("price an average of 52 prices by Turnbull-Wakeman", |b| {
         b.iter(|| black_box(&quick).price(&shares).unwrap())
     });
@@ -182,6 +182,14 @@ fn benches(c: &mut Criterion) {
         b.iter(|| black_box(&lookback).price(&shares).unwrap())
     });
     let swap = VarianceSwap::new("ACME", 0.2, &weeks).unwrap();
+    let on_grid = lookback.clone().with_finite_differences(grid);
+    c.bench_function("price a lookback option by finite differences", |b| {
+        b.iter(|| black_box(&on_grid).price(&shares).unwrap())
+    });
+    let on_grid = asian.clone().with_finite_differences(grid);
+    c.bench_function("price an average of 52 prices by finite differences", |b| {
+        b.iter(|| black_box(&on_grid).price(&shares).unwrap())
+    });
     c.bench_function("price a variance swap on a surface by strike", |b| {
         b.iter(|| black_box(&swap).price(&by_strike).unwrap())
     });

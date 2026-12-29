@@ -11,7 +11,9 @@ use oxi_ito_math::{Real, gauss_legendre};
 use oxi_ito_time::Date;
 
 use crate::barrier::DAILY_SHIFT;
-use crate::contract::{Contract, Formula, Terms, check_level, common_terms, values};
+use crate::contract::{Contract, Formula, Terms, check_level, option_methods};
+use crate::course::{Course, Extreme};
+use crate::finite_difference::{Gridded, Part};
 use crate::walk::weighted_cdf;
 use crate::{Market, OptionKind, OptionValue, PricingEngine, Result};
 
@@ -143,17 +145,36 @@ impl LookbackOption {
     }
 }
 
-common_terms!(LookbackOption);
-values!(
-    LookbackOption,
-    |x: &LookbackOption, market: &Market| x.contract.price(x, market),
-    |x: &LookbackOption, market: &Market| x.contract.npv(x, market),
-    |x: &LookbackOption, market: &Market, curve: &str| {
-        x.contract.quote_sensitivities(x, market, curve)
-    },
-    |x: &LookbackOption, market: &Market| x.contract.volatility_sensitivities(x, market),
-    "[`LookbackEngine`]"
-);
+option_methods!(LookbackOption);
+
+impl Gridded for LookbackOption {
+    fn parts(&self) -> Vec<Part> {
+        Vec::new()
+    }
+
+    fn course(&self, market: &Market) -> Result<Option<Course>> {
+        let side = self.side();
+        let spot = market.underlying(&self.contract.underlying)?.spot();
+        let so_far = self.so_far(spot);
+        let fixed = self.strike.filter(|&k| self.better(k, so_far) == k);
+        let level = fixed.unwrap_or(so_far);
+        Ok(Some(Course::Extreme(Extreme {
+            side,
+            level,
+            trails: fixed.is_none() && so_far == spot,
+            daily: self.daily,
+            line: match self.strike {
+                Some(strike) => ((level - strike) * side, 0.0),
+                None => (level * side, -side),
+            },
+        })))
+    }
+
+    /// Prices at all levels matter, not only those at one strike.
+    fn single_strike(&self) -> Option<f64> {
+        None
+    }
+}
 
 /// Expected distance by which a walk gets beyond a level, over the price at its start.
 ///
@@ -252,8 +273,10 @@ impl Formula for LookbackOption {
 ///   [watched daily](LookbackOption::watched_daily), the highest is on average lower by a
 ///   factor of $e^{0.5826\,\sigma\sqrt{\Delta t}}$, with $\Delta t$ from one weekday to the
 ///   next.
-/// - Lookback options depend strongly on the smile, of which this uses one point.
-/// - Cash dividends before expiry are not supported.
+/// - Lookback options depend strongly on the smile, of which this uses one point. A
+///   [`FiniteDifferenceEngine`](crate::FiniteDifferenceEngine) uses all of it.
+/// - There are no cash dividends before expiry. With them, options use that engine by
+///   themselves.
 ///
 /// # Tolerance
 ///

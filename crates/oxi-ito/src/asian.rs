@@ -5,8 +5,12 @@ use oxi_ito_time::Date;
 
 use crate::average::{Expected, choi, geometric, turnbull_wakeman};
 use crate::contract::{Contract, check_level};
-use crate::path::{self, Outlook, Path, Point, path_methods};
+use crate::course::{Average, Course};
+use crate::finite_difference::{FiniteDifferenceEngine, Gridded, Part};
+use crate::path::{self, Outlook, Path, Point, growth, path_methods};
+use crate::rest::rest_variance;
 use crate::{Error, Market, OptionKind, OptionValue, PricingEngine, Result};
+use oxi_ito_math::{Dual, Real};
 
 /// An option on the average price over given dates, paid at expiry.
 ///
@@ -116,6 +120,35 @@ impl AsianOption {
         self.engine
     }
 
+    fn last_date(&self) -> Date {
+        self.dates[self.dates.len() - 1]
+    }
+
+    /// Whether cash dividends change any price that is averaged.
+    fn sees_cash(&self, market: &Market) -> Result<bool> {
+        let underlying = market.underlying(&self.contract.underlying)?;
+        let mut paid = underlying.cash_dividends_between(market.as_of(), self.last_date());
+        Ok(paid.next().is_some())
+    }
+
+    /// The grid to use, if there is one or if only a grid will do.
+    fn grid(&self, market: &Market) -> Result<Option<FiniteDifferenceEngine>> {
+        // Once all prices are known, the average is certain.
+        if self.last_date() <= market.as_of() {
+            return Ok(None);
+        }
+        if self.contract.engine.is_some() {
+            return Ok(self.contract.engine);
+        }
+        if !self.sees_cash(market)? {
+            return Ok(None);
+        }
+        let name = &self.contract.underlying;
+        let quoted = market.volatility_surface(name)?.has_smile();
+        let closed = quoted && !self.geometric;
+        Ok((!closed).then(FiniteDifferenceEngine::default))
+    }
+
     fn known<'a>(&'a self, market: &'a Market) -> Result<Vec<f64>> {
         let past = self.dates.iter().take_while(|&&d| d <= market.as_of());
         let name = &self.contract.underlying;
@@ -127,7 +160,42 @@ impl AsianOption {
     }
 }
 
-path_methods!(AsianOption, "[`AsianEngine`] it holds");
+path_methods!(
+    AsianOption,
+    grid,
+    "engine that suits it: the [`FiniteDifferenceEngine`](crate::FiniteDifferenceEngine) if it \
+     was chosen, or if there are cash dividends and either the average is geometric or \
+     volatility is the same at all strikes, and the [`AsianEngine`] it holds otherwise"
+);
+
+impl Gridded for AsianOption {
+    fn parts(&self) -> Vec<Part> {
+        Vec::new()
+    }
+
+    fn course(&self, market: &Market) -> Result<Option<Course>> {
+        let known = self.known(market)?;
+        let as_of = market.as_of().unix_days();
+        let rest = self.dates[known.len()..].iter();
+        Ok(Some(Course::Average(Average {
+            kind: self.kind,
+            strike: self.strike,
+            geometric: self.geometric,
+            count: self.dates.len() as f64,
+            known: if self.geometric {
+                known.iter().map(|p| p.ln()).sum()
+            } else {
+                known.iter().sum()
+            },
+            days: rest.map(|d| d.unix_days() - as_of).collect(),
+        })))
+    }
+
+    /// Each date has a volatility of its own.
+    fn single_strike(&self) -> Option<f64> {
+        None
+    }
+}
 
 impl Path for AsianOption {
     fn contract(&self) -> &Contract {
@@ -137,6 +205,9 @@ impl Path for AsianOption {
     fn outlook(&self, market: &Market) -> Result<Outlook> {
         let name = &self.contract.underlying;
         let as_of = market.as_of();
+        if self.sees_cash(market)? {
+            return self.outlook_with_cash(market);
+        }
         let known = self.known(market)?;
         let rest = &self.dates[known.len()..];
         let count = self.dates.len() as f64;
@@ -209,10 +280,163 @@ impl Path for AsianOption {
             .collect();
         Ok(Outlook {
             value,
-            spot: 0.0,
             curvature,
             points,
+            ..Outlook::default()
         })
+    }
+}
+
+/// A price still to come, split as in [`crate::rest`].
+struct Later {
+    date: Date,
+    growth: f64,
+    /// Value today of the dividends paid after it.
+    later: f64,
+    /// Volatility and total variance as quoted.
+    volatility: f64,
+    variance: f64,
+}
+
+impl AsianOption {
+    fn expected(&self, sign: f64, f: &[f64], w: &[f64], strike: f64) -> Expected {
+        let count = self.dates.len() as f64;
+        match self.engine {
+            AsianEngine::Choi => choi(sign, f, w, strike, count),
+            AsianEngine::TurnbullWakeman => turnbull_wakeman(sign, f, w, strike, count),
+        }
+    }
+
+    /// The value of dividends still to come is known, so it only lowers the strike. The
+    /// rest of the price is lognormal, with the variance at which it gives options the
+    /// values quoted for the whole price.
+    fn outlook_with_cash(&self, market: &Market) -> Result<Outlook> {
+        let name = &self.contract.underlying;
+        let (underlying, as_of) = (market.underlying(name)?, market.as_of());
+        if self.geometric || !market.volatility_surface(name)?.has_smile() {
+            return Err(Error::Unsupported(
+                "with cash dividends, options on a geometric average and those at one volatility \
+                 for all strikes need the FiniteDifferenceEngine"
+                    .to_owned(),
+            ));
+        }
+        let mut paid = Vec::new();
+        for (date, amount) in underlying.cash_dividends_between(as_of, self.last_date()) {
+            paid.push((date, amount / growth(market, underlying, date)?));
+        }
+        let all: f64 = paid.iter().map(|p| p.1).sum();
+        let known = self.known(market)?;
+        let rest = &self.dates[known.len()..];
+        let count = self.dates.len() as f64;
+        let spot = underlying.spot();
+
+        // As without dividends, all volatilities are those at the average still needed.
+        let today = rest.first() == Some(&as_of);
+        let seen = known.iter().sum::<f64>() + if today { spot } else { 0.0 };
+        let left = (rest.len() - usize::from(today)) as f64;
+        let place = (count * self.strike - seen) / left;
+        let mut parts = Vec::with_capacity(rest.len());
+        for &date in rest {
+            let years = market.volatility_years(name, date);
+            let volatility = if date > as_of && place > 0.0 {
+                market.volatility(name, date, Some(place))?
+            } else {
+                0.0
+            };
+            let later = paid.iter().filter(|p| p.0 > date).map(|p| p.1);
+            parts.push(Later {
+                date,
+                growth: growth(market, underlying, date)?,
+                later: later.sum(),
+                volatility,
+                variance: volatility * volatility * years,
+            });
+        }
+
+        let (sign, strike) = (
+            self.kind.sign(),
+            self.strike - known.iter().sum::<f64>() / count,
+        );
+        // Value and derivatives: for each date, with respect to the logarithm of the growth
+        // up to it, the rest of the price, its known part and the quoted variance.
+        let solve = |spot: f64| -> Result<(f64, Vec<[f64; 3]>)> {
+            if spot <= all {
+                return Err(crate::rest::too_much(name));
+            }
+            let (mut f, mut w, mut own) = (Vec::new(), Vec::new(), Vec::new());
+            let (mut strike, mut before) = (strike, 0.0);
+            for p in &parts {
+                let (risky, floor) = ((spot - all) * p.growth, p.later * p.growth);
+                strike -= floor / count;
+                let found = rest_variance(
+                    Dual::<3>::variable(risky, 0),
+                    Dual::variable(floor, 1),
+                    place.into(),
+                    Dual::variable(p.variance, 2),
+                );
+                // Where options are worth nothing, variance does not matter either.
+                let found = found.filter(|_| place > 0.0).unwrap_or(before.into());
+                if found.value() < before * (1.0 - 1e-9) {
+                    return Err(Error::invalid(format!(
+                        "total variance at a strike of {place} falls before {}, so no prices \
+                         fit the volatilities of {name:?}",
+                        p.date
+                    )));
+                }
+                before = found.value().max(before);
+                f.push(risky);
+                w.push(before);
+                own.push(found.slopes());
+            }
+            let e = self.expected(sign, &f, &w, strike);
+            // The value is proportional to forwards and strike together.
+            let by_strike = if strike > 0.0 {
+                let assets: f64 = e.forwards.iter().zip(&f).map(|(d, f)| d * f).sum();
+                (e.value - assets) / strike
+            } else {
+                -sign.max(0.0)
+            };
+            let one = |i: usize| {
+                let [risky, floor, variance] = own[i].map(|x| x * e.variances[i]);
+                let growth = parts[i].growth;
+                [
+                    (e.forwards[i] + risky) * growth,
+                    (floor - by_strike / count) * growth,
+                    variance,
+                ]
+            };
+            Ok((e.value, (0..f.len()).map(one).collect()))
+        };
+        let (value, slopes) = solve(spot)?;
+        let mut result = Outlook {
+            value,
+            ..Outlook::default()
+        };
+        for (p, [risky, floor, variance]) in parts.iter().zip(&slopes) {
+            result.points.push(Point {
+                date: p.date,
+                strike: place,
+                carry: risky * (spot - all) + floor * p.later,
+                variance: if p.date > as_of { *variance } else { 0.0 },
+                volatility: p.volatility,
+            });
+        }
+        for &(date, amount) in &paid {
+            let mut carry = 0.0;
+            for (p, [risky, floor, _]) in parts.iter().zip(&slopes) {
+                carry += risky * amount;
+                if date > p.date {
+                    carry -= floor * amount;
+                }
+            }
+            result.points.push(Point::growth(date, carry));
+        }
+        // Delta is exact, so its differences are accurate.
+        let step = 2e-3 * (spot - all);
+        let delta = |spot: f64| Ok::<_, Error>(solve(spot)?.1.iter().map(|s| s[0]).sum::<f64>());
+        let change = delta(spot + step)? - delta(spot - step)?;
+        result.curvature = change / (2.0 * step) * spot * spot;
+        Ok(result)
     }
 }
 
@@ -234,10 +458,13 @@ impl Path for AsianOption {
 ///
 /// # Assumptions
 ///
-/// - A smile enters only through the volatilities at that strike.
+/// - A smile enters only through the volatilities at that strike. For all of it, use a
+///   [`FiniteDifferenceEngine`] with local volatility.
 /// - Total variance at that strike must not fall from one date to the next, which is an
 ///   [`Error::InvalidInput`].
-/// - Cash dividends before expiry are not supported.
+/// - With cash dividends, volatilities must be quoted by strike. The known value of the
+///   dividends then only lowers the strike of an arithmetic average. In other cases
+///   options use the [`FiniteDifferenceEngine`] by themselves.
 ///
 /// # Tolerance
 ///

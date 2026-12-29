@@ -79,12 +79,13 @@ const SAME: f64 = 1e-9;
 
 impl Mesh {
     /// About `count` nodes from one price to another, closer together near the
-    /// centres and with a node on each. `deviation` is that of the logarithm of the
-    /// price.
+    /// centres and with a node on each. Other `nodes` only need one of their own.
+    /// `deviation` is that of the logarithm of the price.
     pub(crate) fn new(
         (low, high): (f64, f64),
         spot: f64,
         centres: &[f64],
+        nodes: &[f64],
         deviation: f64,
         count: usize,
     ) -> Self {
@@ -98,7 +99,8 @@ impl Mesh {
             middles,
         };
         let inside = |c: &&f64| **c > low && **c < high;
-        let mut fixed: Vec<f64> = centres.iter().filter(inside).copied().collect();
+        let all = centres.iter().chain(nodes);
+        let mut fixed: Vec<f64> = all.filter(inside).copied().collect();
         fixed.extend([low, high]);
         fixed.sort_by(f64::total_cmp);
         fixed.dedup_by(|a, b| *a - *b < SAME * *a);
@@ -217,8 +219,35 @@ impl Mesh {
         (p1, p2)
     }
 
+    /// The node closest to a price.
+    pub(crate) fn nearest(&self, price: f64) -> usize {
+        let after = self.prices.partition_point(|&p| p < price);
+        let gap = |i: usize| {
+            self.prices
+                .get(i)
+                .map_or(f64::INFINITY, |p| (p - price).abs())
+        };
+        match after.checked_sub(1) {
+            Some(before) if gap(before) < gap(after) => before,
+            _ => after,
+        }
+    }
+
+    /// Values just before the price falls by an amount.
+    pub(crate) fn dropped<T: Real>(&self, values: &[T], drop: f64) -> Vec<T> {
+        let shifted = |&price: &f64| {
+            let (start, weights) = self.interpolation(price - drop);
+            let mut total = T::from(0.0);
+            for (&x, weight) in values[start..].iter().zip(weights) {
+                total += x * weight;
+            }
+            total
+        };
+        self.prices.iter().map(shifted).collect()
+    }
+
     /// Weights of four nodes that give the value at a price.
-    fn interpolation(&self, price: f64) -> (usize, [f64; 4]) {
+    pub(crate) fn interpolation(&self, price: f64) -> (usize, [f64; 4]) {
         let p = &self.prices;
         if price <= p[0] {
             return (0, [1.0, 0.0, 0.0, 0.0]);
@@ -263,6 +292,8 @@ pub(crate) struct Step<T> {
 pub(crate) struct Event {
     /// The price falls by a cash dividend.
     pub(crate) drop: f64,
+    /// The price enters an average.
+    pub(crate) average: bool,
     /// Barriers watched on some days only are looked at.
     pub(crate) look: bool,
     /// Options with a choice of days can be exercised.
@@ -299,7 +330,7 @@ pub(crate) struct Claim {
 }
 
 /// The equations of one step: each node's value from itself and its neighbours.
-struct Rows<T> {
+pub(crate) struct Rows<T> {
     below: Vec<T>,
     own: Vec<T>,
     above: Vec<T>,
@@ -319,7 +350,7 @@ fn least_spread<T: Real>(mesh: &Mesh, drift: T, i: usize) -> T {
 }
 
 impl<T: Real> Rows<T> {
-    fn new(mesh: &Mesh, step: &Step<T>) -> Self {
+    pub(crate) fn new(mesh: &Mesh, step: &Step<T>) -> Self {
         let count = mesh.len();
         let drift = -step.fall + 1.0;
         let mut rows = Self {
@@ -346,6 +377,33 @@ impl<T: Real> Rows<T> {
             rows.above.push(weight(2));
         }
         rows
+    }
+
+    /// The part of the work that many values of one step share. It starts at the lowest
+    /// node if `upwards`, and at the highest otherwise.
+    pub(crate) fn eliminated(&self, upwards: bool) -> Eliminated<T> {
+        let count = self.own.len();
+        let (from, to) = if upwards {
+            (&self.below, &self.above)
+        } else {
+            (&self.above, &self.below)
+        };
+        let mut shared = Eliminated {
+            upwards,
+            pull: Vec::with_capacity(count),
+            inverse: Vec::with_capacity(count),
+            ratio: Vec::with_capacity(count),
+        };
+        let mut last = T::from(0.0);
+        for k in 0..count {
+            let i = if upwards { k } else { count - 1 - k };
+            let inverse = T::from(1.0) / (self.own[i] - from[i] * last);
+            last = to[i] * inverse;
+            shared.pull.push(from[i] * inverse);
+            shared.inverse.push(inverse);
+            shared.ratio.push(last);
+        }
+        shared
     }
 
     fn transposed(self) -> Self {
@@ -398,6 +456,35 @@ impl<T: Real> Rows<T> {
             below: plain(&self.below),
             own: plain(&self.own),
             above: plain(&self.above),
+        }
+    }
+}
+
+/// [`Rows`] of which one side is solved for, by position in the order of elimination.
+pub(crate) struct Eliminated<T> {
+    upwards: bool,
+    pull: Vec<T>,
+    inverse: Vec<T>,
+    ratio: Vec<T>,
+}
+
+impl<T: Real> Eliminated<T> {
+    /// Solves for the first `count` values in the order of elimination, times a factor on
+    /// the right-hand side. The others are zero and stay so.
+    pub(crate) fn solve(&self, values: &mut [T], factor: T, count: usize) {
+        let last = values.len() - 1;
+        let place = |k: usize| if self.upwards { k } else { last - k };
+        let mut before = T::from(0.0);
+        for k in 0..count {
+            let x = &mut values[place(k)];
+            before = *x * factor * self.inverse[k] - self.pull[k] * before;
+            *x = before;
+        }
+        let mut after = T::from(0.0);
+        for k in (0..count).rev() {
+            let x = &mut values[place(k)];
+            after = *x - self.ratio[k] * after;
+            *x = after;
         }
     }
 }
@@ -492,15 +579,7 @@ impl Claim {
             }
             is_last = false;
             if event.drop > 0.0 {
-                let shifted = |&price: &f64| {
-                    let (start, weights) = mesh.interpolation(price - event.drop);
-                    let mut total = T::from(0.0);
-                    for (&x, weight) in values[start..].iter().zip(weights) {
-                        total += x * weight;
-                    }
-                    total
-                };
-                values = mesh.prices.iter().map(shifted).collect();
+                values = mesh.dropped(&values, event.drop);
                 if self.exercise == Exercise::Always {
                     self.exercise(&mut values);
                 }

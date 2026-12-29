@@ -120,9 +120,10 @@ class AsianOption:
     price is the spot price, unless it is among them.
 
     One volatility is used for each date, at the strike that the prices still to come
-    must average for the option to be at the money. Cash dividends are not supported.
+    must average for the option to be at the money. `finite_differences` with
+    `local_volatility=True` uses the whole smile instead.
     """
-    def __new__(cls, /, underlying: str, kind: str, *, strike: SupportsFloat | SupportsIndex, expiry: date, dates: Sequence[date], average: str = "arithmetic", method: str = "choi", quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None) -> AsianOption:
+    def __new__(cls, /, underlying: str, kind: str, *, strike: SupportsFloat | SupportsIndex, expiry: date, dates: Sequence[date], average: str = "arithmetic", method: str = "choi", quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None, finite_differences: FiniteDifferences | None = None) -> AsianOption:
         """
         Create an option.
 
@@ -133,6 +134,10 @@ class AsianOption:
         `method` applies to arithmetic averages. "choi" is accurate and takes up to
         milliseconds. "turnbull-wakeman" takes microseconds and is off by about 0.05 for a
         price of 100, a volatility of 25% and one year, and by more for higher ones.
+
+        `finite_differences` values the option on a grid, which takes a few tenths of a
+        second, or up to about a second for daily prices. That happens by itself with cash
+        dividends if the average is geometric or volatility is the same at all strikes.
         """
     def __repr__(self, /) -> str: ...
     @property
@@ -1035,11 +1040,12 @@ class LookbackOption:
     lowest price is below it. Without one, a call buys at the lowest price and a put sells at
     the highest.
 
-    One volatility is used: that of the strike or, if better or without a strike, of the
-    best price so far. With a pronounced smile, market prices differ. Cash dividends are not
-    supported.
+    In closed form, one volatility is used: that of the strike or, if better or without a
+    strike, of the best price so far. With a pronounced smile, market prices differ. Use
+    `finite_differences`, which takes the whole smile into account and about 10
+    milliseconds. With cash dividends, that happens by itself.
     """
-    def __new__(cls, /, underlying: str, kind: str, *, expiry: date, strike: SupportsFloat | SupportsIndex | None = None, extreme: SupportsFloat | SupportsIndex | None = None, watched: str = "continuously", quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None) -> LookbackOption:
+    def __new__(cls, /, underlying: str, kind: str, *, expiry: date, strike: SupportsFloat | SupportsIndex | None = None, extreme: SupportsFloat | SupportsIndex | None = None, watched: str = "continuously", quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None, finite_differences: FiniteDifferences | None = None) -> LookbackOption:
         """
         Create an option.
 
@@ -1048,8 +1054,8 @@ class LookbackOption:
         the highest for a floating put and a fixed call. Without it, prices count from now
         on.
 
-        Prices are watched "continuously" or "daily". Daily means once each weekday, and
-        values are then approximate.
+        Prices are watched "continuously" or "daily". Daily means once each weekday. Values
+        in closed form are then approximate, and those by finite differences are not.
         """
     def __repr__(self, /) -> str: ...
     @property
@@ -1069,7 +1075,7 @@ class LookbackOption:
         """
     def price(self, /, market: Market) -> OptionValue:
         """
-        Value the option in a market, in closed form.
+        Value the option in a market.
         """
     @property
     def quantity(self, /) -> float:
@@ -1815,9 +1821,9 @@ class VarianceSwap:
     less the square of the strike. Past prices come from `Market.with_past_prices`.
 
     The variance still to come is worth options at all strikes of the volatility surface.
-    Cash dividends are not supported.
+    That assumes no jumps: see `jumps`.
     """
-    def __new__(cls, /, underlying: str, *, strike: SupportsFloat | SupportsIndex, dates: Sequence[date], quantity: SupportsFloat | SupportsIndex | None = None, vega_notional: SupportsFloat | SupportsIndex | None = None, annual_days: SupportsFloat | SupportsIndex = 252.0, discount_curve: str | None = None) -> VarianceSwap:
+    def __new__(cls, /, underlying: str, *, strike: SupportsFloat | SupportsIndex, dates: Sequence[date], quantity: SupportsFloat | SupportsIndex | None = None, vega_notional: SupportsFloat | SupportsIndex | None = None, annual_days: SupportsFloat | SupportsIndex = 252.0, dividends: str = "removed", cap: SupportsFloat | SupportsIndex | None = None, volatility_of_variance: SupportsFloat | SupportsIndex | None = None, jumps: tuple[SupportsFloat | SupportsIndex, SupportsFloat | SupportsIndex] | None = None, quoted_volatility: SupportsFloat | SupportsIndex | None = None, discount_curve: str | None = None) -> VarianceSwap:
         """
         Create a swap that receives realised variance.
 
@@ -1826,8 +1832,27 @@ class VarianceSwap:
         for a payment on each 1.00 of variance, or as `vega_notional`, the approximate gain
         for each percentage point of volatility above the strike. Either is negative for
         variance sold.
+
+        `dividends` is "removed" if the price before an ex-date is first lowered by the
+        cash dividend, as is usual for single shares, or "included" if the fall counts as a
+        return, as is usual for indices. `Market.with_underlying` must then also know the
+        dividends paid since the first date.
+
+        `cap` limits the realised variance to the square of a volatility. It needs
+        `volatility_of_variance`, the annual volatility of the variance expected at any
+        moment, which option prices do not say.
+
+        `jumps` is a pair of the return of a jump, such as -0.2, and the number of them to
+        expect in a year. It adds the variance that options do not pay for.
+        `quoted_volatility` is the market's own fair strike over the remaining dates, to
+        use in place of options.
         """
     def __repr__(self, /) -> str: ...
+    @property
+    def cap(self, /) -> float | None:
+        """
+        The highest variance that counts, as a volatility.
+        """
     @property
     def dates(self, /) -> list[date]:
         """
@@ -1840,7 +1865,7 @@ class VarianceSwap:
         """
     def fair_strike(self, /, market: Market) -> float:
         """
-        The strike at which the swap is worth nothing, given the prices so far.
+        The strike at which the swap is worth nothing, given the prices so far and the cap.
         """
     def price(self, /, market: Market) -> OptionValue:
         """

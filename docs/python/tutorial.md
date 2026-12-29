@@ -395,13 +395,26 @@ print(swap.fair_strike(smiles), swap.price(smiles).npv)
 Later on, `with_past_prices` supplies the closes so far, and `realised_volatility` shows
 what they add up to.
 
+Options cannot tell you everything about variance. What a cap is worth depends on how much
+variance itself moves, and a crash realises more variance than options pay for. You can put
+in your own numbers for both, or replace the options by a level quoted in the market:
+
+```python
+capped = oi.VarianceSwap("ACME", strike=0.28, dates=days, cap=0.7, volatility_of_variance=1.0)
+crash = oi.VarianceSwap("ACME", strike=0.28, dates=days, jumps=(-0.2, 0.1))
+quoted = oi.VarianceSwap("ACME", strike=0.28, dates=days, quoted_volatility=0.29)
+print([s.fair_strike(smiles) for s in (swap, capped, crash, quoted)])
+```
+
+`jumps=(-0.2, 0.1)` means a fall by a fifth, once in ten years on average.
+
 Keep in mind:
 
-- Asian and lookback options, and variance swaps, cannot be combined with cash dividends.
-  Use a `dividend_yield` instead.
-- Asian options use one strike of a smile for each date, and lookback options one in all. A
-  variance swap uses the whole smile, and is sensitive to its far ends.
-- A variance swap assumes that prices do not jump, and has no cap.
+- Asian options use one strike of a smile for each date, and lookback options one in all.
+  Local volatility (below) uses the whole smile. For lookbacks that can matter a lot.
+- A variance swap uses the whole smile, and is sensitive to its far ends.
+- On a share with cash dividends, the fall on an ex-date does not count as variance. For an
+  index, where it usually does, pass `dividends="included"`.
 - Barrier and touch options use one volatility, that of the strike or the barrier. With a
   pronounced smile, market prices differ, and local volatility (below) is a better guide.
 - They do not know past prices. If a barrier was touched before today, a knock-in is now
@@ -430,6 +443,9 @@ paying = rates.with_underlying(
 )
 print(oi.AmericanOption("ACME", "call", strike=95, expiry=date(2026, 12, 18)).price(paying).npv)
 ```
+
+The exceptions are variance swaps, and Asian options with volatilities by strike, which
+still have a formula.
 
 For a payoff of your own, write a function of an array of prices. It is called a few
 times for each value, not once per price, so it costs little. Name the prices at which it

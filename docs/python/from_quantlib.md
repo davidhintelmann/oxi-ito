@@ -117,7 +117,6 @@ swap.price(market.with_quote("ESTR", "10Y", 0.0340)).npv
 - Barriers on American options.
 - Asian options with an average strike, and on continuous averages.
 - Lookback options that watch only a part of their life.
-- Caps on variance swaps.
 - Local volatility from a function of your own together with cash dividends.
 - Caps and floors, on bonds or swaps, and spreads inside the compounding of overnight
   rates.

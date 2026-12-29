@@ -68,6 +68,7 @@ mod black;
 mod bond;
 mod bootstrap;
 mod contract;
+mod course;
 mod currency;
 mod curve;
 mod digital;
