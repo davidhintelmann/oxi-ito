@@ -43,7 +43,12 @@ links to each source and to the code.
 | Payment on touch at some negative rates | NaN | Integrated over time | `two_levels_match_an_independent_series` |
 | A price already beyond a barrier | An error | The barrier counts as touched | `published_values_with_one_barrier` |
 | Rebates | At touch for knock-out and at expiry for knock-in options, on one barrier | Knock-out rebates also at expiry, and on two barriers | `parts_add_up_to_the_whole` covers their parts |
-| Barriers watched daily | Only by simulation | A correction in closed form | `daily_watching_is_corrected_for` |
+| Barriers watched daily | Only by simulation | A correction in closed form, or finite differences that look at each weekday | `daily_watching_is_corrected_for` |
 | American options | `QdFpAmericanEngine` loses precision where the boundary behaves like a square root | Integrals are transformed to be smooth there, and the boundary is solved at all times together | `standard_grid_agrees_with_the_precise_one`, `values_match_quantlib` in american.rs |
+| American options with two exercise boundaries | An error from `QdFpAmericanEngine` | Finite differences | `two_boundaries_are_left_to_a_grid`, `values_match_quantlib` in finite_differences.rs |
+| Finite differences | One grid, with Crank-Nicolson or Douglas steps | Implicit steps on two grids, whose results are combined to cancel most of the error | `values_match_closed_forms` |
+| Barriers by finite differences | `FdBlackScholesBarrierEngine` is about 0.005 from QuantLib's own closed form, for a price of 100 | About 0.001 from it | `values_match_quantlib` in finite_differences.rs allows for QuantLib's error |
+| Cash dividends | Taken from the price on each date, or from the spot price at once (escrowed), as you choose for each engine | A property of the underlying, for all its options: always taken from the price on each date | `cash_dividends_lower_the_price` |
+| Local volatility | `LocalVolSurface` takes derivatives of the surface by small moves, and may fail on arbitrage | Derivatives on the grid itself, corrected so that European options return their quotes; kept between 0.1 and 5 times the implied volatility | `local_volatility_returns_the_quotes`, `local_volatility_reproduces_a_known_model` |
 | Greeks of American options | None from `QdFpAmericanEngine` | Exact derivatives | `greeks_match_differences` in american.rs |
 | Root finders for curves, yields and spreads | Brent and Newton variants | Independent methods; roots agree within tolerance | `bootstrap_matches_quantlib`, `yields_match_quantlib` |

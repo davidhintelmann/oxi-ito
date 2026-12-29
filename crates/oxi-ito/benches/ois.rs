@@ -9,9 +9,9 @@ use std::hint::black_box;
 use criterion::{Criterion, criterion_group, criterion_main};
 use oxi_ito::{
     AmericanOption, Barrier, BarrierOption, Bond, Date, DeltaConvention, DeltaSmile,
-    EuropeanOption, Instrument, Knock, Market, OptionKind, OvernightIndex::Estr, OvernightSwap,
-    Schedule, TermIndex::Euribor6M, TermSwap, Underlying, Volatility, black_price,
-    black_volatility, price_many, scenarios,
+    EuropeanOption, FiniteDifferenceEngine, Instrument, Knock, Market, OptionKind,
+    OvernightIndex::Estr, OvernightSwap, Schedule, TermIndex::Euribor6M, TermSwap, Underlying,
+    Volatility, black_price, black_volatility, price_many, scenarios,
 };
 
 const QUOTES: [(&str, f64); 13] = [
@@ -151,12 +151,21 @@ fn benches(c: &mut Criterion) {
     c.bench_function("price a double barrier option and its Greeks", |b| {
         b.iter(|| black_box(&double).price(&shares).unwrap())
     });
+    let grid = FiniteDifferenceEngine::default();
+    let on_grid = american.clone().with_finite_differences(grid);
+    c.bench_function("price an American option by finite differences", |b| {
+        b.iter(|| black_box(&on_grid).price(&shares).unwrap())
+    });
     let strikes = |low: f64| (0..9).map(|i| (low + 10.0 * f64::from(i), 0.2)).collect();
     let dates = [100, 300, 500].map(|n| shares.as_of().add_days(n).unwrap());
     let surface = Volatility::by_strike(&dates.map(|date| (date, strikes(60.0)))).unwrap();
     let by_strike = shares.with_volatility("ACME", surface).unwrap();
     c.bench_function("price an option on a surface by strike", |b| {
         b.iter(|| black_box(&option).price(&by_strike).unwrap())
+    });
+    let local = single.with_finite_differences(grid.with_local_volatility());
+    c.bench_function("price a barrier option with local volatility", |b| {
+        b.iter(|| black_box(&local).price(&by_strike).unwrap())
     });
     let wings = [(0.25, -0.006, 0.002), (0.1, -0.011, 0.007)];
     let smiles = dates.map(|date| DeltaSmile::new(date, DeltaConvention::Spot, 0.2, &wings));

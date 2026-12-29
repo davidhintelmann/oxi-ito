@@ -13,7 +13,7 @@ use crate::engine::clock;
 use crate::error::finite;
 use crate::plan::Clock;
 use crate::smile::Solved;
-use crate::volatility::Query;
+use crate::volatility::{Query, Slice};
 use crate::{
     CurveInput, CurveSpec, DeltaConvention, DiscountCurve, Error, OisCurve, OptionKind,
     OvernightIndex, RateIndex, Result, TermCurve, TermIndex, Underlying, Volatility,
@@ -456,8 +456,21 @@ impl Market {
     /// [`FxPair::spot_date`](crate::FxPair::spot_date) of the expiry.
     pub fn forward(&self, underlying: &str, date: Date) -> Result<f64> {
         let found = self.underlying(underlying)?;
-        let growth = found.discount_from_spot(self, found.discount_curve(), date)?;
-        Ok(found.spot() * found.dividend_discount(self, date)? / growth)
+        let growth = |date| -> Result<f64> {
+            let discount = found.discount_from_spot(self, found.discount_curve(), date)?;
+            Ok(found.dividend_discount(self, date)? / discount)
+        };
+        let whole = growth(date)?;
+        let mut forward = found.spot() * whole;
+        for (paid, amount) in found.cash_dividends_between(self.0.as_of, date) {
+            forward -= amount * whole / growth(paid)?;
+        }
+        if forward <= 0.0 {
+            return Err(Error::invalid(format!(
+                "the cash dividends of {underlying:?} up to {date} are worth more than its price"
+            )));
+        }
+        Ok(forward)
     }
 
     /// The forward price on which an option that expires on a date depends.
@@ -514,14 +527,60 @@ impl Market {
         forward: &dyn Fn() -> Result<T>,
         kept: &dyn Fn(Date) -> Result<T>,
     ) -> Result<T> {
+        let surface = self.surface(underlying)?;
+        let query = self.query(
+            (underlying, surface),
+            expiry,
+            strike,
+            quotes,
+            lift,
+            forward,
+            kept,
+        )?;
+        surface.volatility.at(&query)
+    }
+
+    /// Volatilities at all strikes up to an expiry, in any number type.
+    pub(crate) fn volatility_slice<'a, T: Real>(
+        &'a self,
+        underlying: &str,
+        expiry: Date,
+        quotes: &'a [T],
+        lift: bool,
+        forward: &'a dyn Fn() -> Result<T>,
+        kept: &'a dyn Fn(Date) -> Result<T>,
+    ) -> Result<Slice<'a, T>> {
+        let surface = self.surface(underlying)?;
+        let query = self.query(
+            (underlying, surface),
+            expiry,
+            None,
+            quotes,
+            lift,
+            forward,
+            kept,
+        )?;
+        surface.volatility.slice(&query)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn query<'a, T: Real>(
+        &'a self,
+        (underlying, surface): (&str, &'a Surface),
+        expiry: Date,
+        strike: Option<f64>,
+        quotes: &'a [T],
+        lift: bool,
+        forward: &'a dyn Fn() -> Result<T>,
+        kept: &'a dyn Fn(Date) -> Result<T>,
+    ) -> Result<Query<'a, T>> {
         let as_of = self.0.as_of;
         if expiry < as_of {
             return Err(Error::OutOfRange(format!(
                 "expiry {expiry} is before the market date {as_of}"
             )));
         }
-        let surface = self.surface(underlying)?;
-        surface.volatility.at(&Query {
+        Ok(Query {
             as_of,
             expiry,
             strike,
@@ -600,6 +659,12 @@ impl Market {
             return Err(Error::OutOfRange(format!(
                 "strikes for a delta need an expiry after {}, got {expiry}",
                 self.0.as_of
+            )));
+        }
+        let mut paid = (self.underlying(underlying)?).cash_dividends_between(self.0.as_of, expiry);
+        if paid.next().is_some() {
+            return Err(Error::Unsupported(format!(
+                "deltas are quoted without cash dividends, but {underlying:?} pays some"
             )));
         }
         let forward = self.option_forward(underlying, expiry)?;

@@ -175,8 +175,16 @@ and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
 | Barrier and touch options | [walk.rs](../crates/oxi-ito/src/walk.rs), [barrier.rs](../crates/oxi-ito/src/barrier.rs) | Derived from the [reflection principle](https://en.wikipedia.org/wiki/Reflection_principle_(Wiener_process)), and checked against QuantLib and an independent series |
 | Barriers watched daily | [barrier.rs](../crates/oxi-ito/src/barrier.rs) | M. Broadie, P. Glasserman and S. Kou, ["A continuity correction for discrete barrier options"](https://ideas.repec.org/a/bla/mathfi/v7y1997i4p325-349.html), Mathematical Finance 7 (1997) |
 
+| Local volatility | [grid.rs](../crates/oxi-ito/src/grid.rs) | B. Dupire, "Pricing with a smile", Risk 7 (1994), in terms of total implied variance as in J. Gatheral, "The Volatility Surface" (2006) and Theorem 5.1 of [this paper](https://arxiv.org/abs/2608.05198) |
+| Early exercise on a grid | [grid.rs](../crates/oxi-ito/src/grid.rs) | C. Reisinger and J. H. Witte, ["On the use of policy iteration as an easy way of pricing American options"](https://arxiv.org/abs/1012.4976), SIAM Journal on Financial Mathematics 3 (2012) |
+
 ### Please check by hand
 
+- [ ] Dupire's article and Gatheral's book were not read; the formula was checked against a
+  model whose local volatility is known. Correcting the local volatility so that European
+  options return their quotes, and the speed of that correction, are choices of oxi-ito.
+  If you have them, compare them with `calibrate` in
+  [grid.rs](../crates/oxi-ito/src/grid.rs).
 - [ ] The full papers were not read. The American method follows QuantLib's code. For
   daily watching, only the shift of the barrier (0.5826 of a day's standard deviation) was
   confirmed, from search results; counting weekdays and using the true level on the last

@@ -24,6 +24,8 @@ pub struct Underlying {
     spot: f64,
     discount_curve: String,
     dividends: Dividends,
+    /// By ex-date.
+    cash: Vec<(Date, f64)>,
     pair: Option<FxPair>,
 }
 
@@ -44,6 +46,7 @@ impl Underlying {
             spot: check_spot(spot)?,
             discount_curve: discount_curve.into(),
             dividends: Dividends::Yield(0.0),
+            cash: Vec::new(),
             pair: None,
         })
     }
@@ -102,6 +105,50 @@ impl Underlying {
     pub fn with_dividend_curve(mut self, name: impl Into<String>) -> Self {
         self.dividends = Dividends::Curve(name.into());
         self
+    }
+
+    /// Pays amounts in cash, each on its ex-date, on top of any yield or curve.
+    ///
+    /// The price falls by the amount when trading starts on the ex-date. Dates up to
+    /// the market's own are ignored, because the spot price already reflects them.
+    /// Amounts count as paid on the ex-date: if payment is much later, give their
+    /// value on that day.
+    ///
+    /// All options on this underlying are then valued by the
+    /// [`FiniteDifferenceEngine`](crate::FiniteDifferenceEngine), where volatility is
+    /// that of the price between dividends.
+    pub fn with_cash_dividends(mut self, dividends: &[(Date, f64)]) -> Result<Self> {
+        if self.pair.is_some() {
+            return Err(Error::invalid("a currency pays no cash dividends"));
+        }
+        for &(date, amount) in dividends {
+            if !(amount >= 0.0 && amount.is_finite()) {
+                return Err(Error::invalid(format!(
+                    "a dividend must be zero or more, got {amount} on {date}"
+                )));
+            }
+        }
+        self.cash = dividends.to_vec();
+        self.cash.sort_by_key(|d| d.0);
+        if let Some(pair) = self.cash.windows(2).find(|w| w[0].0 == w[1].0) {
+            return Err(Error::invalid(format!("two dividends on {}", pair[0].0)));
+        }
+        Ok(self)
+    }
+
+    /// Cash dividends by ex-date.
+    pub fn cash_dividends(&self) -> &[(Date, f64)] {
+        &self.cash
+    }
+
+    /// Dividends whose ex-date is after one date and not after another.
+    pub(crate) fn cash_dividends_between(
+        &self,
+        from: Date,
+        to: Date,
+    ) -> impl Iterator<Item = (Date, f64)> {
+        let inside = move |d: &&(Date, f64)| d.0 > from && d.0 <= to && d.1 > 0.0;
+        self.cash.iter().filter(inside).copied()
     }
 
     /// The currency pair, if it is one.

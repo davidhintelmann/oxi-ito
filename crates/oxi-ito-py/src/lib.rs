@@ -151,8 +151,8 @@ mod _native {
     };
     #[pymodule_export]
     use super::options::{
-        AmericanOption, BarrierOption, DigitalOption, EuropeanOption, OptionValue, TouchOption,
-        black_price, black_volatility,
+        AmericanOption, BarrierOption, BermudanOption, DigitalOption, EuropeanOption,
+        FiniteDifferences, OptionValue, PayoffOption, TouchOption, black_price, black_volatility,
     };
     #[pymodule_export]
     use super::volatility::{Arbitrage, FxPair};
@@ -617,8 +617,13 @@ impl Market {
     /// ACT/365F, or name a `dividend_curve`; for a currency, that is a curve of its
     /// own interest rates. `volatility` sets one volatility for every expiry; for
     /// more, use `with_volatility`.
+    ///
+    /// `cash_dividends` gives amounts per share by ex-dividend date, on which the price
+    /// drops by that amount. They come on top of a dividend yield or curve. Options
+    /// that expire on or after such a date are valued by finite differences.
     #[pyo3(signature = (name, spot, *, discount_curve, dividend_yield=None, dividend_curve=None,
-        volatility=None))]
+        cash_dividends=None, volatility=None))]
+    #[allow(clippy::too_many_arguments)]
     fn with_underlying(
         &self,
         name: &str,
@@ -626,6 +631,7 @@ impl Market {
         discount_curve: &str,
         dividend_yield: Option<f64>,
         dividend_curve: Option<&str>,
+        cash_dividends: Option<&Bound<'_, PyDict>>,
         volatility: Option<f64>,
     ) -> PyResult<Self> {
         let underlying = oxi_ito::Underlying::new(spot, discount_curve).map_err(raise)?;
@@ -638,6 +644,16 @@ impl Market {
                     "give either dividend_yield or dividend_curve, not both".to_owned(),
                 ));
             }
+        };
+        let underlying = match cash_dividends {
+            Some(table) => {
+                let read = |(date, amount): (Bound<'_, PyAny>, Bound<'_, PyAny>)| {
+                    Ok((read_date(date.cast::<PyDate>()?)?, amount.extract()?))
+                };
+                let dividends = table.iter().map(read).collect::<PyResult<Vec<_>>>()?;
+                underlying.with_cash_dividends(&dividends).map_err(raise)?
+            }
+            None => underlying,
         };
         let market = self.0.with_underlying(name, underlying);
         Ok(Self(match volatility {
@@ -1332,6 +1348,8 @@ enum AnyInstrument<'py> {
     DigitalOption(Bound<'py, options::DigitalOption>),
     BarrierOption(Bound<'py, options::BarrierOption>),
     TouchOption(Bound<'py, options::TouchOption>),
+    BermudanOption(Bound<'py, options::BermudanOption>),
+    PayoffOption(Bound<'py, options::PayoffOption>),
 }
 
 impl AnyInstrument<'_> {
@@ -1349,6 +1367,8 @@ impl AnyInstrument<'_> {
             Self::DigitalOption(x) => &x.get().0,
             Self::BarrierOption(x) => &x.get().0,
             Self::TouchOption(x) => &x.get().0,
+            Self::BermudanOption(x) => &x.get().0,
+            Self::PayoffOption(x) => &x.get().0,
         }
     }
 }

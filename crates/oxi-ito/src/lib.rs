@@ -16,8 +16,10 @@
 //!
 //! It prices overnight indexed swaps in EUR, USD, GBP, JPY, CHF and CAD,
 //! EURIBOR swaps, bonds, deposits, forward rate agreements and futures, on one or
-//! several curves, and European, American, digital, touch and barrier options on
-//! shares, indices and currencies, with volatility by expiry, strike or delta.
+//! several curves, and European, American, Bermudan, digital, touch and barrier
+//! options on shares, indices and currencies, with volatility by expiry, strike or
+//! delta. A [`FiniteDifferenceEngine`] adds cash dividends, local volatility and
+//! payoffs of your own.
 //!
 //! # Usage
 //!
@@ -59,6 +61,7 @@ mod american;
 mod arbitrage;
 mod barrier;
 mod batch;
+mod bermudan;
 mod black;
 mod bond;
 mod bootstrap;
@@ -69,11 +72,14 @@ mod digital;
 mod early_exercise;
 mod engine;
 mod error;
+mod finite_difference;
 mod fx;
+mod grid;
 mod index;
 mod market;
 mod money_market;
 mod option;
+mod payoff;
 mod plan;
 mod smile;
 mod spec;
@@ -88,6 +94,7 @@ pub use american::{AmericanEngine, AmericanOption};
 pub use arbitrage::{Arbitrage, ArbitrageKind};
 pub use barrier::{Barrier, BarrierEngine, BarrierOption, Knock, TouchOption};
 pub use batch::{Instrument, price_many, scenarios};
+pub use bermudan::BermudanOption;
 pub use black::{OptionKind, black_price, black_volatility};
 pub use bond::{Bond, BondRisk, BondValue, Compounding, FloatingRateBond};
 pub use currency::Currency;
@@ -95,11 +102,13 @@ pub use curve::{CustomCurve, DiscountCurve};
 pub use digital::{DigitalEngine, DigitalOption, Payout};
 pub use engine::{DiscountingEngine, PricingEngine, SwapValue};
 pub use error::{Error, Result};
+pub use finite_difference::{CustomPayoff, FiniteDifferenceEngine};
 pub use fx::{DeltaConvention, FxPair};
 pub use index::{OvernightIndex, RateIndex, TermIndex};
 pub use market::Market;
 pub use money_market::{Deposit, DepositValue, Fra, FraValue, FutureValue, RateFuture};
 pub use option::{BlackScholesEngine, EuropeanOption, OptionValue};
+pub use payoff::PayoffOption;
 pub use smile::{Butterfly, DeltaSmile};
 pub use spec::{CurveInput, CurveSpec, OisCurve, TermCurve};
 pub use swap::{OvernightSwap, Side};
@@ -136,6 +145,9 @@ const _: () = {
     shared::<DigitalOption>();
     shared::<BarrierOption>();
     shared::<TouchOption>();
+    shared::<BermudanOption>();
+    shared::<PayoffOption>();
+    shared::<FiniteDifferenceEngine>();
     shared::<OptionValue>();
     shared::<Underlying>();
     shared::<Volatility>();

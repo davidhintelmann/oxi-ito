@@ -11,9 +11,9 @@
 //!
 //! - Barone-Adesi and Whaley, Bjerksund and Stensland, and Ju: less accurate than the
 //!   method used here
-//! - `testFdValues` for grids, `testFdAmericanGreeks`, `testEscrowedVsSpot...`,
-//!   `testTodayIsDividendDate`, `testFdEarliestExerciseDate`: finite differences and
-//!   cash dividends come later in this milestone
+//! - `testFdValues` for grids, `testFdAmericanGreeks`, `testTodayIsDividendDate`,
+//!   `testFdEarliestExerciseDate`: covered by tests/finite_differences.rs
+//! - `testEscrowedVsSpot...`: the escrowed model for dividends is not implemented
 //! - Shout options: not part of this milestone
 //! - `testQdPlusBoundary...`, `testQdFpIterationScheme`, `testBulkQdFp...`,
 //!   `testQdEngineStandardExample`, `testQdEngineWithLobattoIntegral`: they test
@@ -24,9 +24,9 @@
 
 use oxi_ito::OptionKind::{Call, Put};
 use oxi_ito::{
-    AmericanEngine, AmericanOption, Date, DayCount, DiscountCurve, Error, EuropeanOption, FxPair,
-    Instrument, Market, OptionKind, OptionValue, OvernightIndex, PricingEngine, Underlying,
-    Volatility, price_many,
+    AmericanEngine, AmericanOption, Barrier, BarrierOption, Date, DayCount, DiscountCurve, Error,
+    EuropeanOption, FxPair, Instrument, Knock, Market, OptionKind, OptionValue, OvernightIndex,
+    PricingEngine, Underlying, Volatility, price_many,
 };
 use proptest::prelude::*;
 use serde_json::Value;
@@ -253,12 +253,17 @@ fn never_below_the_exercise_value() {
     assert_eq!((value.theta, value.rho), (0.0, 0.0));
 }
 
-/// Rates at which exercise is best only between two prices.
+/// Rates at which exercise is best only between two prices. The option itself then uses
+/// finite differences.
 #[test]
-fn two_boundaries_are_refused() {
+fn two_boundaries_are_left_to_a_grid() {
     let market = market(100.0, -0.01, -0.03, 0.2);
-    let put = american(Put, 100.0, after(365)).price(&market);
+    let option = american(Put, 100.0, after(365));
+    let put = AmericanEngine::default().price(&option, &market);
     assert!(matches!(put, Err(Error::Unsupported(_))), "{put:?}");
+    let tree = on_a_tree(Put, 100.0, 365, [-0.01, -0.03, -0.01, 0.2]);
+    let npv = option.npv(&market).unwrap();
+    assert!((npv - tree).abs() < 0.01, "{npv} is not {tree}");
     let call = american(Call, 100.0, after(365)).price(&market).unwrap();
     let european = EuropeanOption::new("S", Call, 100.0, after(365)).unwrap();
     assert!((call.npv - european.price(&market).unwrap().npv).abs() < 1e-12);
@@ -304,14 +309,9 @@ proptest! {
         let today = market.as_of();
         let market = market.with_curve("c", flat(today, c, DayCount::Actual365Fixed));
         let option = american(kind, strike, after(days)).with_discount_curve("c");
-        match option.price(&market) {
-            Ok(value) => {
-                let tree = on_a_tree(kind, strike, days, [r, q, c, v]);
-                prop_assert!((value.npv - tree).abs() < 0.05, "{} is not {}", value.npv, tree);
-            }
-            // A funding rate below the growth of the price acts as a negative rate.
-            Err(e) => prop_assert!(matches!(e, Error::Unsupported(_)), "{e}"),
-        }
+        let npv = option.price(&market).unwrap().npv;
+        let tree = on_a_tree(kind, strike, days, [r, q, c, v]);
+        prop_assert!((npv - tree).abs() < 0.05, "{} is not {}", npv, tree);
     }
 
     #[test]
@@ -493,4 +493,26 @@ fn the_last_day_and_the_days_after() {
         american(Put, 110.0, before).price(&market).unwrap(),
         OptionValue::default()
     );
+}
+
+/// A forward equal to the strike is no special case.
+#[test]
+fn greeks_are_smooth_at_the_money() {
+    let expiry = after(365);
+    for kind in [Call, Put] {
+        let option = american(kind, 100.0, expiry);
+        let knock = Barrier::below(80.0).unwrap();
+        let starts = BarrierOption::new("S", kind, 100.0, expiry, Knock::In, knock).unwrap();
+        let delta = |spot| {
+            let market = market(spot, 0.04, 0.04, 0.2);
+            [
+                option.price(&market).unwrap().delta,
+                starts.price(&market).unwrap().delta,
+            ]
+        };
+        let (at, above) = (delta(100.0), delta(100.0 + 1e-6));
+        for (a, b) in at.into_iter().zip(above) {
+            assert!((a - b).abs() < 1e-6, "{a} is not {b}");
+        }
+    }
 }

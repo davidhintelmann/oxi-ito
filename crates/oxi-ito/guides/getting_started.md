@@ -165,7 +165,11 @@ assert!(to_rates[0] > 0.0); // more interest on euros, lower forward
 
 [`AmericanOption`](crate::AmericanOption), [`DigitalOption`](crate::DigitalOption),
 [`BarrierOption`](crate::BarrierOption) and [`TouchOption`](crate::TouchOption) are
-priced the same way.
+priced the same way. [`BermudanOption`](crate::BermudanOption), and
+[`PayoffOption`](crate::PayoffOption) with a payoff of your own, use finite differences,
+as do all options on an underlying
+[with cash dividends](crate::Underlying::with_cash_dividends). The
+[`FiniteDifferenceEngine`](crate::FiniteDifferenceEngine) also offers local volatility.
 
 Volatility can differ by expiry, by strike or, as currency options are quoted, by
 delta: see [`by_strike`](crate::Volatility::by_strike) and

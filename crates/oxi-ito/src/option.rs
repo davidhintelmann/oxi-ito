@@ -6,9 +6,12 @@
 use oxi_ito_time::Date;
 
 use crate::black::slopes;
-use crate::contract::{Contract, Exposure, check_level};
+use crate::contract::{Contract, Exposure, check_level, contract_terms, option_values};
 use crate::engine::PricingEngine;
-use crate::{DeltaConvention, Error, Market, OptionKind, Result, black_volatility};
+use crate::finite_difference::{Gridded, Part, Profile, implied_volatility};
+use crate::{
+    DeltaConvention, Error, FiniteDifferenceEngine, Market, OptionKind, Result, black_volatility,
+};
 
 /// An option that can be exercised only on its expiry date.
 ///
@@ -58,24 +61,6 @@ impl EuropeanOption {
         })
     }
 
-    /// Sets the number of units of the underlying, negative for options sold.
-    pub fn with_quantity(mut self, quantity: f64) -> Result<Self> {
-        self.contract.set_quantity(quantity)?;
-        Ok(self)
-    }
-
-    /// Discounts on a named curve, such as that of the collateral, instead of the
-    /// curve on which the underlying grows.
-    pub fn with_discount_curve(mut self, name: impl Into<String>) -> Self {
-        self.contract.discount_curve = Some(name.into());
-        self
-    }
-
-    /// Name of the underlying.
-    pub fn underlying(&self) -> &str {
-        &self.contract.underlying
-    }
-
     /// Whether this is a call or a put.
     pub fn kind(&self) -> OptionKind {
         self.kind
@@ -86,31 +71,14 @@ impl EuropeanOption {
         self.strike
     }
 
-    /// The expiry date.
-    pub fn expiry(&self) -> Date {
-        self.contract.expiry
-    }
-
-    /// Number of units of the underlying.
-    pub fn quantity(&self) -> f64 {
-        self.contract.quantity
-    }
-
-    /// Name of the curve used for discounting, if not the underlying's own.
-    pub fn discount_curve(&self) -> Option<&str> {
-        self.contract.discount_curve.as_deref()
-    }
-
-    /// Values the option with the [`BlackScholesEngine`].
-    pub fn price(&self, market: &Market) -> Result<OptionValue> {
-        BlackScholesEngine.price(self, market)
-    }
-
     /// The volatility at which one option, bought, is worth `price`.
     ///
     /// Time to expiry is measured as the market's volatility for the underlying
     /// measures it, or in ACT/365F if it has none.
     pub fn implied_volatility(&self, market: &Market, price: f64) -> Result<f64> {
+        if let Some(engine) = self.contract.grid(market)? {
+            return implied_volatility(self, &self.contract, engine, market, price);
+        }
         if self.contract.expiry <= market.as_of() {
             return Err(Error::OutOfRange(format!(
                 "the option expired on {}, so its price implies no volatility",
@@ -126,24 +94,11 @@ impl EuropeanOption {
         black_volatility(self.kind, price, forward, self.strike, years, discount)
     }
 
-    /// Exact derivatives of the NPV with respect to each quote of a curve.
-    ///
-    /// Entries are per unit of quote, in quote order. The curve must have been
-    /// built from quotes. It is followed wherever the option uses it: for the
-    /// growth of the underlying, its dividends, discounting, or strikes that belong
-    /// to quoted deltas. Volatilities otherwise stay the same at each strike.
-    pub fn quote_sensitivities(&self, market: &Market, curve: &str) -> Result<Vec<f64>> {
-        if self.contract.expiry < market.as_of() {
-            return Ok(vec![0.0; market.quote_count(curve)?]);
-        }
-        let exposure = self.exposure(market)?;
-        (self.contract).follow_curve(&exposure, self.strike, market, curve)
-    }
-
     /// Value and first derivatives.
     fn exposure(&self, market: &Market) -> Result<Exposure> {
-        let forward = market.option_forward(&self.contract.underlying, self.contract.expiry)?;
         let underlying = market.underlying(&self.contract.underlying)?;
+        self.contract.refuse_cash(market, underlying)?;
+        let forward = market.option_forward(&self.contract.underlying, self.contract.expiry)?;
         let curve = market.curve(self.contract.curve_name(underlying))?;
         let discount = curve.discount(underlying.settlement(self.contract.expiry)?)?;
         let years = market.volatility_years(&self.contract.underlying, self.contract.expiry);
@@ -159,18 +114,12 @@ impl EuropeanOption {
         })
     }
 
-    /// Exact derivatives of the NPV with respect to each volatility quote of the
-    /// underlying, in the order of [`Volatility::quotes`](crate::Volatility::quotes).
-    ///
-    /// Entries are per unit of quote; multiply by 0.01 for one percentage point.
-    pub fn volatility_sensitivities(&self, market: &Market) -> Result<Vec<f64>> {
-        (self.contract).follow_volatility(self.strike, market, || self.exposure(market))
-    }
-
     /// The delta of one option bought, measured as volatility quotes measure it.
     ///
     /// It uses the volatility at the option's strike.
     pub fn quoted_delta(&self, market: &Market, convention: DeltaConvention) -> Result<f64> {
+        let underlying = market.underlying(&self.contract.underlying)?;
+        self.contract.refuse_cash(market, underlying)?;
         let years = market.volatility_years(&self.contract.underlying, self.contract.expiry);
         let deviation = self.volatility(market)? * years.sqrt();
         if deviation <= 0.0 {
@@ -192,6 +141,42 @@ impl EuropeanOption {
             self.contract.expiry,
             Some(self.strike),
         )
+    }
+}
+
+contract_terms!(EuropeanOption);
+option_values!(
+    EuropeanOption,
+    grid,
+    |x: &EuropeanOption, market: &Market| BlackScholesEngine.price(x, market),
+    |x: &EuropeanOption, market: &Market| Ok(BlackScholesEngine.price(x, market)?.npv),
+    |x: &EuropeanOption, market: &Market, curve: &str| {
+        if x.contract.expiry < market.as_of() {
+            return Ok(vec![0.0; market.quote_count(curve)?]);
+        }
+        (x.contract).follow_curve(&x.exposure(market)?, x.strike, market, curve)
+    },
+    |x: &EuropeanOption, market: &Market| {
+        (x.contract).follow_volatility(x.strike, market, || x.exposure(market))
+    },
+    "[`BlackScholesEngine`], or with the \
+     [`FiniteDifferenceEngine`](crate::FiniteDifferenceEngine) if it was chosen or the \
+     underlying pays cash dividends"
+);
+
+impl EuropeanOption {
+    fn grid(&self, market: &Market) -> Result<Option<FiniteDifferenceEngine>> {
+        self.contract.grid(market)
+    }
+}
+
+impl Gridded for EuropeanOption {
+    fn parts(&self) -> Vec<Part> {
+        vec![Part::new(Profile::vanilla(self.kind, self.strike))]
+    }
+
+    fn single_strike(&self) -> Option<f64> {
+        Some(self.strike)
     }
 }
 
@@ -279,6 +264,7 @@ impl PricingEngine<EuropeanOption> for BlackScholesEngine {
             return Ok(OptionValue::default());
         }
         let underlying = market.underlying(&option.contract.underlying)?;
+        option.contract.refuse_cash(market, underlying)?;
         let spot = underlying.spot();
         let growth = underlying.discount_curve();
         let (start, end) = (

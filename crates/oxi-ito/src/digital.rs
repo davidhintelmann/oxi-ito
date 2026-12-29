@@ -10,6 +10,7 @@ use oxi_ito_time::Date;
 
 use crate::contract::{Contract, Formula, Terms, check_level, option_methods};
 use crate::error::finite;
+use crate::finite_difference::{Gridded, Part, Profile};
 use crate::{Market, OptionKind, OptionValue, PricingEngine, Result};
 
 /// What a digital or a touch option pays.
@@ -27,6 +28,16 @@ impl Payout {
             finite("payout", amount)?;
         }
         Ok(self)
+    }
+}
+
+impl Payout {
+    /// The amount by price, as a constant and a slope.
+    pub(crate) fn line(self) -> (f64, f64) {
+        match self {
+            Self::Cash(amount) => (amount, 0.0),
+            Self::Asset => (0.0, 1.0),
+        }
     }
 }
 
@@ -105,7 +116,22 @@ impl DigitalOption {
     }
 }
 
-option_methods!(DigitalOption, DigitalEngine);
+option_methods!(DigitalOption);
+
+impl Gridded for DigitalOption {
+    fn parts(&self) -> Vec<Part> {
+        let (paid, nothing) = (self.payout.line(), (0.0, 0.0));
+        vec![Part::new(match self.kind {
+            OptionKind::Call => Profile::split(self.strike, nothing, paid),
+            OptionKind::Put => Profile::split(self.strike, paid, nothing),
+        })]
+    }
+
+    fn single_strike(&self) -> Option<f64> {
+        // Its value depends on the slope of a smile, which one volatility leaves out.
+        None
+    }
+}
 
 impl Formula for DigitalOption {
     fn volatility_strike(&self) -> f64 {
@@ -193,6 +219,6 @@ impl PricingEngine<DigitalOption> for DigitalEngine {
     type Output = OptionValue;
 
     fn price(&self, option: &DigitalOption, market: &Market) -> Result<OptionValue> {
-        option.price(market)
+        option.contract.price(option, market)
     }
 }

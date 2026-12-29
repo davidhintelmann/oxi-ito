@@ -78,6 +78,11 @@ oxi-ito uses its own names. Two ideas differ most:
 | `ql.BarrierOption(ql.Barrier.DownOut, h, rebate, payoff, exercise)` | `BarrierOption("ACME", "call", "out", strike=k, expiry=d, lower=h, rebate=rebate)` |
 | `ql.DoubleBarrierOption(ql.DoubleBarrier.KnockIn, l, u, 0.0, payoff, exercise)` | `BarrierOption("ACME", "call", "in", strike=k, expiry=d, lower=l, upper=u)` |
 | `ql.AnalyticDoubleBarrierBinaryEngine(process)` | `TouchOption(..., lower=l, upper=u)` |
+| the same with `ql.BermudanExercise(dates)` | `BermudanOption("ACME", "put", strike=k, exercise_dates=dates)` |
+| `ql.FdBlackScholesVanillaEngine(process, 200, 200)`, `ql.FdBlackScholesBarrierEngine(...)` | `finite_differences=FiniteDifferences(steps=200, prices=200)` when creating the option |
+| `ql.FdBlackScholesVanillaEngine(process, ql.DividendVector(dates, amounts))` | `market.with_underlying("ACME", 100.0, ..., cash_dividends={d: amount})` |
+| `ql.LocalVolSurface(...)`, `localVol=True` in finite-difference engines | `FiniteDifferences(local_volatility=True)` |
+| a custom payoff, which Python cannot write | `PayoffOption("ACME", lambda prices: ..., expiry=d)` |
 | `ql.AnalyticEuropeanEngine(process, discount)` | `discount_curve="ESTR"` when creating the option |
 | `option.NPV()`, `.delta()`, `.vega()`, `.theta()` | `option.price(market)`, then `.npv`, `.delta`, `.vega`, `.theta` |
 | `option.impliedVolatility(price, process)` | `option.implied_volatility(market, price)` |
@@ -103,7 +108,9 @@ swap.price(market.with_quote("ESTR", "10Y", 0.0340)).npv
 
 ## Not available yet
 
-- Bermudan options, cash dividends, and barriers on American options.
+- Barriers on American options.
+- Local volatility together with cash dividends, if volatility depends on the strike.
+- Dividends taken from the spot price at once (QuantLib's escrowed model).
 - Caps and floors, on bonds or swaps, and spreads inside the compounding of overnight
   rates.
 - Amortizing, callable and inflation bonds.
