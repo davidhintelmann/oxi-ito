@@ -769,6 +769,89 @@ def european_options():
             "cases": cases}
 
 
+def volatility_surfaces():
+    """FX deltas and strikes, and volatility surfaces by strike and by delta."""
+    today = ql.Date(16, 3, 2026)
+    ql.Settings.instance().evaluationDate = today
+    a365, null, dv = ql.Actual365Fixed(), ql.NullCalendar(), ql.DeltaVolQuote
+    kinds = {"spot": dv.Spot, "forward": dv.Fwd, "spot_premium_adjusted": dv.PaSpot,
+             "forward_premium_adjusted": dv.PaFwd}
+    deltas = []
+    for name, kind in kinds.items():
+        for base, quote in ((0.995, 0.989), (0.93, 0.85), (1.01, 0.9)):
+            for deviation in (0.01, 0.07, 0.25, 0.6):
+                row = {"convention": name, "base_discount": base, "quote_discount": quote,
+                       "deviation": deviation, "strikes": []}
+                for option, side in (("call", ql.Option.Call), ("put", ql.Option.Put)):
+                    calculator = ql.BlackDeltaCalculator(side, kind, 1.25, quote, base, deviation)
+                    for delta in (0.05, 0.1, 0.25, 0.4):
+                        try:
+                            strike = calculator.strikeFromDelta(delta if option == "call" else -delta)
+                        except RuntimeError:
+                            strike = None
+                        row["strikes"].append([option, delta, strike])
+                    for strike in (1.0, 1.25, 1.4):
+                        row.setdefault("deltas", []).append(
+                            [option, strike, calculator.deltaFromStrike(strike)])
+                row["delta_neutral"] = calculator.atmStrike(dv.AtmDeltaNeutral)
+                deltas.append(row)
+
+    # A share: quoted strikes are the same at each expiry, as QuantLib requires.
+    expiries = ["2026-06-19", "2026-12-18", "2027-12-17", "2029-03-16"]
+    strikes = [70.0, 85.0, 95.0, 100.0, 105.0, 120.0, 140.0]
+    vols = [[0.42, 0.34, 0.295, 0.275, 0.26, 0.245, 0.25], [0.37, 0.315, 0.285, 0.27, 0.26, 0.24, 0.235],
+            [0.33, 0.295, 0.275, 0.265, 0.258, 0.242, 0.232], [0.31, 0.285, 0.27, 0.264, 0.258, 0.246, 0.236]]
+    matrix = ql.Matrix(len(strikes), len(expiries))
+    for i, _ in enumerate(strikes):
+        for j, _ in enumerate(expiries):
+            matrix[i][j] = vols[j][i]
+    by_strike = {"expiries": expiries, "strikes": strikes, "volatilities": vols}
+    for method in ("linear", "cubic"):
+        surface = ql.BlackVarianceSurface(
+            today, null, [date_of(d) for d in expiries], strikes, matrix, a365,
+            ql.BlackVarianceSurface.ConstantExtrapolation,
+            ql.BlackVarianceSurface.ConstantExtrapolation)
+        if method == "cubic":
+            surface.setInterpolation("bicubic")
+        # Between expiries QuantLib's bicubic surface is also curved in time.
+        days = expiries if method == "cubic" else expiries + ["2026-04-17", "2026-09-18", "2028-06-16"]
+        by_strike[method] = [[d, k, surface.blackVol(date_of(d), k, True)]
+                             for d in days for k in (60.0, 70.0, 77.5, 90.0, 100.0, 102.0, 133.0, 150.0)]
+
+    # A currency pair: smile volatilities at 10, 25 delta and at the money.
+    expiries = ["2026-04-16", "2026-06-16", "2027-03-16", "2028-03-16"]
+    quotes = [[0.0725, -0.0045, 0.0017, -0.0082, 0.0055], [0.0740, -0.0060, 0.0020, -0.0110, 0.0068],
+              [0.0765, -0.0070, 0.0023, -0.0130, 0.0082], [0.0785, -0.0072, 0.0024, -0.0135, 0.0088]]
+    # QuantLib-Python cannot pass the arguments that BlackVolatilitySurfaceDelta needs for this,
+    # so its steps are followed with QuantLib's own calculator, variance curve and spline.
+    columns = [[atm + bf10 - rr10 / 2, atm + bf25 - rr25 / 2, atm, atm + bf25 + rr25 / 2,
+                atm + bf10 + rr10 / 2] for atm, rr25, bf25, rr10, bf10 in quotes]
+    curves = [ql.BlackVarianceCurve(today, [date_of(d) for d in expiries], [row[i] for row in columns],
+                                    a365, False) for i in range(5)]
+    spot, quote_rate, base_rate = 1.17, 0.036, 0.021
+    by_delta = {"expiries": expiries, "quotes": quotes, "spot": spot, "quote_rate": quote_rate,
+                "base_rate": base_rate, "smiles": {}}
+    quote_curve, base_curve = (ql.FlatForward(today, r, a365) for r in (quote_rate, base_rate))
+    for name, short, long in (("regular", dv.Spot, dv.Fwd), ("adjusted", dv.PaSpot, dv.PaFwd)):
+        rows = by_delta["smiles"][name] = []
+        for expiry in expiries + ["2026-03-30", "2026-05-15", "2026-12-18", "2027-09-17"]:
+            day = date_of(expiry)
+            kind = short if expiry <= "2027-03-16" else long
+            points = []
+            for curve, delta in zip(curves, (-0.1, -0.25, None, 0.25, 0.1)):
+                vol = curve.blackVol(day, 1.0, True)
+                side = ql.Option.Call if (delta or 1) > 0 else ql.Option.Put
+                calculator = ql.BlackDeltaCalculator(
+                    side, kind, spot, quote_curve.discount(day), base_curve.discount(day),
+                    vol * math.sqrt(a365.yearFraction(today, day)))
+                points.append((calculator.strikeFromDelta(delta) if delta
+                               else calculator.atmStrike(dv.AtmDeltaNeutral), vol))
+            spline = ql.CubicNaturalSpline(*map(list, zip(*points)))
+            for k in (0.95, 1.08, 1.14, 1.17, 1.19, 1.23, 1.4):
+                rows.append([expiry, k, spline(min(max(k, points[0][0]), points[-1][0]))])
+    return {"as_of": today.ISO(), "deltas": deltas, "by_strike": by_strike, "by_delta": by_delta}
+
+
 def close(a, b):
     """Compare nested JSON values, allowing tiny numeric noise."""
     if isinstance(a, dict) and isinstance(b, dict):
@@ -786,7 +869,8 @@ def main():
         sys.exit(f"need QuantLib {PINNED}, found {ql.__version__}")
     stale = []
     for build in (calendars, day_counts, advances, schedules, general_schedules, flat, bootstrap,
-                  indexes, overnight, curves, money_market, bonds, european_options):
+                  indexes, overnight, curves, money_market, bonds, european_options,
+                  volatility_surfaces):
         path = OUT / f"{build.__name__}.json"
         data = {"quantlib_version": ql.__version__, "script": "tools/generate_fixtures.py",
                 "data": build()}

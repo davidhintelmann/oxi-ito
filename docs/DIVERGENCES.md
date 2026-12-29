@@ -33,4 +33,8 @@ links to each source and to the code.
 | Options on their expiry date | Worth nothing | Worth their intrinsic value until the day ends | `expiry_day_is_worth_the_intrinsic_value` |
 | Rho with a separate discount curve | Both curves' times are measured in the discount curve's day count | Each curve uses its own | `greeks_match_differences` |
 | Implied volatility | Brent's method on the whole pricing engine, between bounds you give | Newton's method on the logarithm of the price, without bounds; prices no volatility gives are errors | `implied_volatility_inverts_the_price` |
+| Currency options | Valued on their expiry date, from today's spot price | Settled on the spot date of their expiry, from a spot rate that is itself for the spot date | `currency_options_settle_on_their_delivery_date` |
+| Butterflies of currency options | `BlackVolatilitySurfaceDelta` needs a volatility for each delta | Read as brokers' strangles, which the smile must reprice; `butterfly="smile"` gives QuantLib's smile | `smiles_reproduce_their_quotes`, `surfaces_by_delta_match_quantlib` |
+| Cubic volatility surfaces | Also curved between expiries | Curved between strikes; total variance is linear in time | `surfaces_by_strike_match_quantlib` compares them on the quoted expiries |
+| Strikes for a delta | Nine digits, from an approximate inverse of the normal distribution | Full precision | `deltas_and_strikes_match_quantlib`, `strikes_return_their_delta` |
 | Root finders for curves, yields and spreads | Brent and Newton variants | Independent methods; roots agree within tolerance | `bootstrap_matches_quantlib`, `yields_match_quantlib` |

@@ -13,10 +13,10 @@ pub enum Error {
     /// The market has no curve with this name.
     #[error("the market has no {0:?} curve")]
     MissingCurve(String),
-    /// The curve has no quote with this label.
-    #[error("the {curve:?} curve has no {quote:?} quote")]
+    /// The curve or volatility has no quote with this label.
+    #[error("{curve:?} has no {quote:?} quote")]
     MissingQuote {
-        /// Curve name.
+        /// Name of the curve, or of the underlying whose volatility it is.
         curve: String,
         /// Quote label.
         quote: String,

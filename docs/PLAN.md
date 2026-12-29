@@ -144,8 +144,8 @@ Every milestone ships its Python surface, guide pages, fixtures and notices. "Su
   - A clean environment installs the wheel and runs the tutorial.
   - Risk: generic code proves too awkward. Response: narrow `Real` to curves and closed forms.
 - **M2, rates core (0.2).** Term-rate swaps, deposits, forward rate agreements, futures, multi-curve, fixed and floating bonds, major calendars, more interpolations. Exit: suite passes on the ported swap, bond and piecewise-curve cases; calendars match fixtures for every day from 2000 to 2050. Risk: convention details; response is fixtures first.
-- **M3, equity and FX options (0.3).** Volatility surfaces, Black-Scholes, European, American, barrier, finite differences, implied volatility, Python-defined payoffs. Exit: suite passes; array pricing equals scalar pricing exactly; a Python payoff matches its built-in twin. Risk: callback overhead.
-- **M4, simulation and Heston (0.4).** Random numbers, Sobol, parallel Monte Carlo, Heston pricing and calibration. Exit: suite passes; results are identical on 1 and 8 threads; calibration recovers known parameters. Risk: optimizer licensing and quality.
+- **M3, equity and FX options (0.3).** Volatility surfaces, Black-Scholes, European, American, barrier, finite differences, implied and local volatility, Asian, lookback, basket and quanto options, variance swaps, Python-defined payoffs. Exit: suite passes; array pricing equals scalar pricing exactly; a Python payoff matches its built-in twin. Risk: callback overhead.
+- **M4, simulation and Heston (0.4).** Random numbers, Sobol, parallel Monte Carlo (including for the Asian, lookback and basket options of M3), Heston pricing and calibration. Exit: suite passes; results are identical on 1 and 8 threads; calibration recovers known parameters. Risk: optimizer licensing and quality.
 - **M5, rates volatility (0.5).** Caps, floors, swaptions, SABR, Hull-White, Bermudan swaptions. Exit: suite passes on the ported cases. Risk: tree and calibration differences.
 - **M6, credit, inflation and 1.0.** Section 7's limited credit and inflation, then API freeze. Exit: suite passes; `cargo-semver-checks` passes against the release candidate; no public item lacks docs.
 
@@ -237,7 +237,7 @@ Convex-monotone curves, global bootstrap, cross-currency and basis swaps, callab
 
 ### Milestone 3 task list (0.3)
 
-Goal: price equity and FX options: European, American, barrier and digital, by closed form and by finite differences, on volatility surfaces, with your own payoffs from Python.
+Goal: price equity and FX options (European, American, barrier, digital, Asian, lookback, basket and quanto) and variance swaps, by closed form and by finite differences, on volatility surfaces, with your own payoffs from Python.
 
 Work is organised as in milestone 2: branch `milestone-3`, one pull request for each group, fixtures before code.
 
@@ -265,28 +265,49 @@ Work is organised as in milestone 2: branch `milestone-3`, one pull request for 
 11. A one-dimensional solver for European, American, Bermudan and barrier options.
 12. Cash dividends on known dates, for every exercise style.
 13. Payoffs written in Python, called once per grid rather than once per point.
+14. Local volatility from a surface by Dupire's formula, used by the finite-difference solver.
 
-**Pull request 5: scale and release**
+**Pull request 5: averages, extremes and variance**
 
-14. `scenarios` moves spots and volatilities as well as curves; ladders of spots and volatilities on NumPy arrays.
-15. Tutorials for equity and FX options, the QuantLib lookup page, benchmarks, then release 0.3.0 after your approval.
+15. Asian options on averages taken on given dates, with past prices as fixings: geometric in closed form, arithmetic by the Turnbull-Wakeman and Choi methods.
+16. Lookback options with fixed and floating strikes, watched continuously, in closed form.
+17. Variance swaps, valued from the options across a surface's strikes, with the variance realised so far.
+
+**Pull request 6: several underlyings**
+
+18. Correlations in `Market`, between underlyings and with exchange rates. A set that no real prices could have is an error.
+19. Basket and spread options: the best or worst of two by Stulz's formula, spreads by Kirk and by Bjerksund and Stensland, and weighted baskets by Choi's method.
+20. Quanto options, paid in another currency at a fixed rate: European, American and barrier.
+
+**Pull request 7: scale and release**
+
+21. `scenarios` moves spots, volatilities and correlations as well as curves; ladders of spots and volatilities on NumPy arrays.
+22. Tutorials for equity and FX options, the QuantLib lookup page, benchmarks, then release 0.3.0 after your approval.
 
 **Done when**
 
-- Ported QuantLib tests for European, American, barrier, digital and FX delta cases pass at QuantLib's own tolerances. Cases outside this milestone are listed as skipped, with the reason.
+- Ported QuantLib tests for European, American, barrier, digital, Asian, lookback, basket, quanto, variance swap, local volatility and FX delta cases pass at QuantLib's own tolerances. Cases outside this milestone are listed as skipped, with the reason.
 - Closed forms match QuantLib within 1e-12 relative. Finite differences match the closed forms and QuantLib within the error the grid allows, stated for each case.
+- Approximations (arithmetic Asian options, spreads and baskets) state their error against an independent method, and the docs say which are approximations.
+- On a local volatility surface, European options reprice to the surface they came from within the grid's error.
 - Implied volatility recovers the volatility it was given wherever the price determines it.
 - Array pricing equals scalar pricing exactly.
 - A Python payoff matches its built-in twin exactly on the same grid. Its overhead is measured and published.
 - Milestone 1 and 2 benchmarks are no more than 10% slower than in 0.2.0.
 
+**Decisions**
+
+1. **Include local volatility, Asian, lookback, basket and quanto options, and variance swaps?** Decided: yes, all of them in this milestone.
+
 **Left for later**
 
-Local volatility, Asian, lookback, basket and quanto options, variance swaps. Monte Carlo and Heston are milestone 4.
+What needs Monte Carlo waits for milestone 4: lookbacks watched on given dates, American options on several underlyings, and path-dependent options under local volatility. Heston is also in milestone 4.
 
 **Risks**
 
 - Calls into Python may be slow. Passing whole arrays is the control; if a payoff written in Python still costs more than twice its built-in twin, I bring you options.
+- Local volatility magnifies any roughness in a surface. The arbitrage checks of task 5 come first, and a surface that fails them is refused.
+- The scope grew from five pull requests to seven. If 0.3 is needed sooner, it can be released after pull request 4, with 5 and 6 following in 0.4.
 - FX quoting conventions differ by pair and expiry. Each one needs a published source, listed in `docs/SOURCES.md`.
 
 ## 10. CI and releases

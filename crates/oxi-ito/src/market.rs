@@ -5,15 +5,18 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
+use oxi_ito_math::Real;
 use oxi_ito_time::{Date, DayCount};
 
 use crate::bootstrap::{Blocks, BuiltCurve, CurvePlan, quoted_clock};
 use crate::engine::clock;
 use crate::error::finite;
 use crate::plan::Clock;
+use crate::smile::Solved;
+use crate::volatility::Query;
 use crate::{
-    CurveInput, CurveSpec, DiscountCurve, Error, OisCurve, OvernightIndex, RateIndex, Result,
-    TermCurve, TermIndex, Underlying, Volatility,
+    CurveInput, CurveSpec, DeltaConvention, DiscountCurve, Error, OisCurve, OptionKind,
+    OvernightIndex, RateIndex, Result, TermCurve, TermIndex, Underlying, Volatility,
 };
 
 /// Published rates of one index by date.
@@ -68,13 +71,30 @@ impl Source {
     }
 }
 
+/// A volatility, with what must be solved before it can be used.
+#[derive(Clone)]
+struct Surface {
+    volatility: Volatility,
+    // Shared between snapshots for which the answer is the same.
+    solved: Arc<OnceLock<Result<Vec<f64>>>>,
+}
+
+impl Surface {
+    fn new(volatility: Volatility) -> Self {
+        Self {
+            volatility,
+            solved: Arc::default(),
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Data {
     as_of: Date,
     curves: BTreeMap<String, Source>,
     fixings: BTreeMap<RateIndex, Arc<Fixings>>,
     underlyings: BTreeMap<String, Underlying>,
-    volatilities: BTreeMap<String, Volatility>,
+    volatilities: BTreeMap<String, Surface>,
 }
 
 impl Data {
@@ -95,6 +115,34 @@ impl Data {
         let old = self.curves.get(&name).map(|c| c.clock(self.as_of));
         self.curves.insert(name.clone(), source);
         self.unsolve_dependents(&name, old == Some(new));
+        self.unsolve_smiles(&name);
+    }
+
+    /// Smiles by delta depend on the curve of the base currency.
+    fn unsolve_smiles(&mut self, curve: &str) {
+        let follows = |start: &str| {
+            let mut next = Some(start);
+            while let Some(name) = next.filter(|&n| n != curve) {
+                next = self.discount_name(name);
+            }
+            next.is_some()
+        };
+        let concerned = |name: &str| {
+            let underlying = self.underlyings.get(name);
+            underlying
+                .and_then(|u| u.dividend_curve())
+                .is_some_and(follows)
+        };
+        let names = self.volatilities.iter();
+        let names: Vec<String> = names
+            .filter(|(name, v)| v.volatility.needs_solving() && concerned(name))
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in names {
+            if let Some(surface) = self.volatilities.get_mut(&name) {
+                surface.solved = Arc::default();
+            }
+        }
     }
 
     /// Dates worked out for a dependent curve stay valid if `keep_dates`.
@@ -275,20 +323,31 @@ impl Market {
     /// Adds or replaces an underlying. Its curves can be added later.
     pub fn with_underlying(&self, name: impl Into<String>, underlying: Underlying) -> Self {
         self.change(|m| {
-            m.underlyings.insert(name.into(), underlying);
+            let name = name.into();
+            if let Some(surface) = m.volatilities.get_mut(&name) {
+                surface.solved = Arc::default();
+            }
+            m.underlyings.insert(name, underlying);
         })
     }
 
     /// Changes the spot price of an underlying.
     pub fn with_spot(&self, name: &str, spot: f64) -> Result<Self> {
         let moved = self.underlying(name)?.clone().with_spot(spot)?;
-        Ok(self.with_underlying(name, moved))
+        // Smiles by delta are solved relative to the forward, so they stay valid.
+        Ok(self.change(|m| {
+            m.underlyings.insert(name.to_owned(), moved);
+        }))
     }
 
     /// Adds or replaces the volatility of an underlying.
     ///
-    /// Expiries must be after the evaluation date, and total variance must not
-    /// fall from one to the next.
+    /// Expiries must be after the evaluation date. Total variance that falls from
+    /// one to the next is an error if volatility depends on expiry only; for
+    /// smiles, use [`volatility_arbitrage`](Self::volatility_arbitrage).
+    ///
+    /// Smiles by delta are solved on first use, so quotes that no smile matches are
+    /// reported then.
     pub fn with_volatility(
         &self,
         underlying: impl Into<String>,
@@ -296,8 +355,31 @@ impl Market {
     ) -> Result<Self> {
         volatility.check_from(self.0.as_of)?;
         Ok(self.change(|m| {
-            m.volatilities.insert(underlying.into(), volatility);
+            m.volatilities
+                .insert(underlying.into(), Surface::new(volatility));
         }))
+    }
+
+    /// Changes one volatility quote of an underlying. See
+    /// [`Volatility::quotes`] for the labels.
+    pub fn with_volatility_quote(&self, underlying: &str, label: &str, value: f64) -> Result<Self> {
+        let old = self.volatility_surface(underlying)?;
+        let wanted = label.to_ascii_uppercase();
+        let (labels, mut values): (Vec<_>, Vec<_>) = old.quotes().into_iter().unzip();
+        let place = labels.iter().position(|l| *l == wanted);
+        let place = place.ok_or_else(|| Error::MissingQuote {
+            curve: underlying.to_owned(),
+            quote: label.to_owned(),
+        })?;
+        values[place] = value;
+        self.with_volatility_quotes(underlying, &values)
+    }
+
+    /// Changes every volatility quote of an underlying, given in the order of
+    /// [`Volatility::quotes`].
+    pub fn with_volatility_quotes(&self, underlying: &str, quotes: &[f64]) -> Result<Self> {
+        let old = self.volatility_surface(underlying)?;
+        self.with_volatility(underlying, old.clone().with_quotes(quotes)?)
     }
 
     /// The evaluation date.
@@ -369,30 +451,178 @@ impl Market {
         found.ok_or_else(|| Error::MissingUnderlying(name.to_owned()))
     }
 
-    /// The price agreed today for an underlying to be delivered on a date.
+    /// The price agreed today for an underlying to be delivered on a date. For a
+    /// currency option this is not its expiry but its delivery date, which is
+    /// [`FxPair::spot_date`](crate::FxPair::spot_date) of the expiry.
     pub fn forward(&self, underlying: &str, date: Date) -> Result<f64> {
         let found = self.underlying(underlying)?;
-        let growth = self.curve(found.discount_curve())?.discount(date)?;
+        let growth = found.discount_from_spot(self, found.discount_curve(), date)?;
         Ok(found.spot() * found.dividend_discount(self, date)? / growth)
     }
 
-    /// The volatility of an underlying up to an expiry.
-    pub fn volatility(&self, underlying: &str, expiry: Date) -> Result<f64> {
-        if expiry < self.0.as_of {
+    /// The forward price on which an option that expires on a date depends.
+    pub(crate) fn option_forward(&self, underlying: &str, expiry: Date) -> Result<f64> {
+        let settlement = self.underlying(underlying)?.settlement(expiry)?;
+        self.forward(underlying, settlement)
+    }
+
+    /// The volatility of an underlying as it was given.
+    pub fn volatility_surface(&self, underlying: &str) -> Result<&Volatility> {
+        Ok(&self.surface(underlying)?.volatility)
+    }
+
+    fn surface(&self, underlying: &str) -> Result<&Surface> {
+        let found = self.0.volatilities.get(underlying);
+        found.ok_or_else(|| Error::MissingVolatility(underlying.to_owned()))
+    }
+
+    /// The volatility of an underlying up to an expiry, at a strike or, without
+    /// one, at the forward.
+    pub fn volatility(&self, underlying: &str, expiry: Date, strike: Option<f64>) -> Result<f64> {
+        if let Some(strike) = strike
+            && !(strike > 0.0 && strike.is_finite())
+        {
+            return Err(Error::invalid(format!(
+                "strike must be above zero, got {strike}"
+            )));
+        }
+        let quotes = self.volatility_surface(underlying)?.values();
+        let forward = || self.option_forward(underlying, expiry);
+        let kept = self.kept(underlying);
+        self.volatility_in(underlying, expiry, strike, quotes, false, &forward, &kept)
+    }
+
+    /// Share of the price of an underlying that is not paid out by the settlement
+    /// of an expiry.
+    fn kept(&self, underlying: &str) -> impl Fn(Date) -> Result<f64> {
+        move |expiry| {
+            let found = self.underlying(underlying)?;
+            found.dividend_discount(self, found.settlement(expiry)?)
+        }
+    }
+
+    /// [`volatility`](Self::volatility) in any number type. `lift` says whether
+    /// the arguments carry derivatives.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn volatility_in<T: Real>(
+        &self,
+        underlying: &str,
+        expiry: Date,
+        strike: Option<f64>,
+        quotes: &[T],
+        lift: bool,
+        forward: &dyn Fn() -> Result<T>,
+        kept: &dyn Fn(Date) -> Result<T>,
+    ) -> Result<T> {
+        let as_of = self.0.as_of;
+        if expiry < as_of {
             return Err(Error::OutOfRange(format!(
-                "expiry {expiry} is before the market date {}",
+                "expiry {expiry} is before the market date {as_of}"
+            )));
+        }
+        let surface = self.surface(underlying)?;
+        surface.volatility.at(&Query {
+            as_of,
+            expiry,
+            strike,
+            forward,
+            kept,
+            quotes,
+            solved: self.solved(underlying, surface, lift)?,
+        })
+    }
+
+    fn solved<'a>(
+        &'a self,
+        underlying: &str,
+        surface: &'a Surface,
+        lift: bool,
+    ) -> Result<Solved<'a>> {
+        if !surface.volatility.needs_solving() {
+            return Ok(Solved::AsQuoted);
+        }
+        let found = surface.solved.get_or_init(|| {
+            let kept = self.kept(underlying);
+            surface.volatility.solve(self.0.as_of, &kept)
+        });
+        let found = found.as_ref().map_err(Clone::clone)?;
+        Ok(if lift {
+            Solved::Moving(found)
+        } else {
+            Solved::Fixed(found)
+        })
+    }
+
+    /// Strikes at one of the expiries for which volatilities were given.
+    pub(crate) fn volatility_strikes(&self, underlying: &str, expiry: Date) -> Result<Vec<f64>> {
+        let surface = self.surface(underlying)?;
+        surface.volatility.strikes(&Query {
+            as_of: self.0.as_of,
+            expiry,
+            strike: None,
+            forward: &|| self.option_forward(underlying, expiry),
+            kept: &self.kept(underlying),
+            quotes: surface.volatility.values(),
+            solved: self.solved(underlying, surface, false)?,
+        })
+    }
+
+    /// The strike at which an option has a delta of a given size, such as 0.25,
+    /// at the volatility of that strike.
+    ///
+    /// ```
+    /// use oxi_ito::{Date, DayCount, DeltaConvention, DiscountCurve, Market, OptionKind};
+    /// use oxi_ito::{EuropeanOption, FxPair, Underlying, Volatility};
+    ///
+    /// let today = Date::new(2026, 3, 16)?;
+    /// let flat = |rate| DiscountCurve::flat(today, rate, DayCount::Actual365Fixed);
+    /// let market = Market::new(today)
+    ///     .with_curve("EUR", flat(0.021)?)
+    ///     .with_curve("USD", flat(0.036)?)
+    ///     .with_underlying("EURUSD", Underlying::fx("EURUSD".parse()?, 1.17, "EUR", "USD")?)
+    ///     .with_volatility("EURUSD", Volatility::flat(0.075)?)?;
+    ///
+    /// let (expiry, spot) = (Date::new(2026, 6, 16)?, DeltaConvention::Spot);
+    /// let strike = market.strike_for_delta("EURUSD", OptionKind::Put, 0.25, expiry, spot)?;
+    /// let put = EuropeanOption::new("EURUSD", OptionKind::Put, strike, expiry)?;
+    /// assert!((put.quoted_delta(&market, spot)? + 0.25).abs() < 1e-12);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn strike_for_delta(
+        &self,
+        underlying: &str,
+        kind: OptionKind,
+        delta: f64,
+        expiry: Date,
+        convention: DeltaConvention,
+    ) -> Result<f64> {
+        if expiry <= self.0.as_of {
+            return Err(Error::OutOfRange(format!(
+                "strikes for a delta need an expiry after {}, got {expiry}",
                 self.0.as_of
             )));
         }
-        let found = self.0.volatilities.get(underlying);
-        let found = found.ok_or_else(|| Error::MissingVolatility(underlying.to_owned()))?;
-        found.at(self.0.as_of, expiry)
+        let forward = self.option_forward(underlying, expiry)?;
+        let kept = self.kept(underlying)(expiry)?;
+        let root = self.volatility_years(underlying, expiry).sqrt();
+        let mut strike = forward;
+        for _ in 0..200 {
+            let deviation = self.volatility(underlying, expiry, Some(strike))? * root;
+            let next = forward * convention.strike(kind, delta, deviation, kept)?.exp();
+            if (next - strike).abs() <= 1e-14 * forward {
+                return Ok(next);
+            }
+            strike = next;
+        }
+        Err(Error::NoConvergence(format!(
+            "found no strike with a delta of {delta} for {expiry}"
+        )))
     }
 
     /// Years to an expiry, as the volatility of an underlying measures them.
     pub(crate) fn volatility_years(&self, underlying: &str, expiry: Date) -> f64 {
         match self.0.volatilities.get(underlying) {
-            Some(volatility) => volatility.years(self.0.as_of, expiry),
+            Some(surface) => surface.volatility.years(self.0.as_of, expiry),
             None => DayCount::Actual365Fixed.year_fraction(self.0.as_of, expiry),
         }
     }

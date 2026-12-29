@@ -1,25 +1,41 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Independent implementation. Behaviour follows QuantLib's BlackConstantVol and
-// BlackVarianceCurve.
+// Independent implementation. Behaviour follows QuantLib's BlackConstantVol,
+// BlackVarianceCurve and BlackVarianceSurface.
 
+use std::fmt;
 use std::sync::Arc;
 
+use oxi_ito_math::{Real, Spline};
 use oxi_ito_time::{Date, DayCount};
 
 use crate::curve::additive;
-use crate::{Error, Result};
+use crate::smile::{DeltaSurface, Solved};
+use crate::{Butterfly, DeltaSmile, Error, Result};
 
-#[derive(Debug, Clone, PartialEq)]
-enum Shape {
-    Flat(f64),
-    Term(Arc<[(Date, f64)]>),
+/// A volatility surface supplied by the user.
+pub trait CustomVolatility: Send + Sync + fmt::Debug {
+    /// Volatility up to an expiry `years` after the market's date, at a strike.
+    fn volatility(&self, years: f64, strike: f64) -> Result<f64>;
 }
 
-/// How uncertain the price of an underlying is, up to each expiry.
+#[derive(Debug, Clone)]
+enum Shape {
+    Flat,
+    Term(Arc<[Date]>),
+    Strikes {
+        rows: Arc<[(Date, Vec<f64>)]>,
+        cubic: bool,
+    },
+    Delta(Arc<DeltaSurface>),
+    Custom(Arc<dyn CustomVolatility>),
+}
+
+/// How uncertain the price of an underlying is, by expiry and strike.
 ///
 /// Volatilities are per square root of a year: 0.2 is 20%. Time runs from the
 /// market's date and is measured in ACT/365F unless
-/// [`with_day_count`](Self::with_day_count) says otherwise.
+/// [`with_day_count`](Self::with_day_count) says otherwise. Between expiries,
+/// total variance $\sigma^2 T$ is linear in time.
 ///
 /// ```
 /// use oxi_ito::{Date, Market, Volatility};
@@ -28,15 +44,30 @@ enum Shape {
 ///     "ACME",
 ///     Volatility::by_expiry(&[(Date::new(2026, 6, 19)?, 0.31), (Date::new(2027, 3, 19)?, 0.27)])?,
 /// )?;
-/// let between = market.volatility("ACME", Date::new(2026, 12, 18)?)?;
+/// let between = market.volatility("ACME", Date::new(2026, 12, 18)?, None)?;
 /// assert!(between > 0.27 && between < 0.31);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Volatility {
     shape: Shape,
+    quotes: Arc<[f64]>,
     day_count: DayCount,
     extrapolate: bool,
+}
+
+/// What a volatility may depend on besides its own quotes.
+pub(crate) struct Query<'a, T> {
+    pub(crate) as_of: Date,
+    pub(crate) expiry: Date,
+    /// The forward's own price if not given.
+    pub(crate) strike: Option<f64>,
+    pub(crate) forward: &'a dyn Fn() -> Result<T>,
+    /// Share of the underlying's price not paid out by the settlement of an
+    /// expiry.
+    pub(crate) kept: &'a dyn Fn(Date) -> Result<T>,
+    pub(crate) quotes: &'a [T],
+    pub(crate) solved: Solved<'a>,
 }
 
 fn check(volatility: f64) -> Result<f64> {
@@ -49,38 +80,141 @@ fn check(volatility: f64) -> Result<f64> {
     }
 }
 
+fn check_order(expiries: impl Iterator<Item = Date>) -> Result<()> {
+    let expiries: Vec<Date> = expiries.collect();
+    if expiries.is_empty() {
+        return Err(Error::invalid("give a volatility for at least one expiry"));
+    }
+    if let Some(pair) = expiries.windows(2).find(|w| w[0] >= w[1]) {
+        return Err(Error::invalid(format!(
+            "expiries must increase, but {} comes before {}",
+            pair[0], pair[1]
+        )));
+    }
+    Ok(())
+}
+
 impl Volatility {
-    fn build(shape: Shape) -> Self {
+    fn build(shape: Shape, quotes: Vec<f64>) -> Self {
         Self {
             shape,
+            quotes: quotes.into(),
             day_count: DayCount::Actual365Fixed,
             extrapolate: false,
         }
     }
 
-    /// One volatility for every expiry.
+    /// One volatility for every expiry and strike.
     pub fn flat(volatility: f64) -> Result<Self> {
-        Ok(Self::build(Shape::Flat(check(volatility)?)))
+        Ok(Self::build(Shape::Flat, vec![check(volatility)?]))
     }
 
-    /// A volatility for each of several expiries.
+    /// A volatility for each of several expiries, at every strike.
     ///
-    /// Total variance, $\sigma^2 T$, is linear in time between them. The first
-    /// volatility also applies to earlier expiries.
+    /// The first volatility also applies to earlier expiries.
     pub fn by_expiry(volatilities: &[(Date, f64)]) -> Result<Self> {
-        if volatilities.is_empty() {
-            return Err(Error::invalid("give a volatility for at least one expiry"));
-        }
         for &(_, volatility) in volatilities {
             check(volatility)?;
         }
-        if let Some(pair) = volatilities.windows(2).find(|w| w[0].0 >= w[1].0) {
-            return Err(Error::invalid(format!(
-                "expiries must increase, but {} comes before {}",
-                pair[0].0, pair[1].0
-            )));
+        check_order(volatilities.iter().map(|v| v.0))?;
+        let dates = volatilities.iter().map(|v| v.0).collect();
+        let quotes = volatilities.iter().map(|v| v.1).collect();
+        Ok(Self::build(Shape::Term(dates), quotes))
+    }
+
+    /// Volatilities by strike for each of several expiries.
+    ///
+    /// Each expiry can have its own strikes. Between two of them, variance follows
+    /// a straight line, or a natural cubic spline after
+    /// [`with_cubic_strikes`](Self::with_cubic_strikes). Beyond the first and last
+    /// strike, volatility stays the same.
+    ///
+    /// ```
+    /// use oxi_ito::{Date, Market, Volatility};
+    ///
+    /// let expiry = Date::new(2026, 6, 19)?;
+    /// let smile = vec![(90.0, 0.29), (100.0, 0.25), (110.0, 0.23)];
+    /// let market = Market::new(Date::new(2026, 3, 16)?)
+    ///     .with_volatility("ACME", Volatility::by_strike(&[(expiry, smile)])?)?;
+    /// assert_eq!(market.volatility("ACME", expiry, Some(90.0))?, 0.29);
+    /// assert_eq!(market.volatility("ACME", expiry, Some(80.0))?, 0.29);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn by_strike(smiles: &[(Date, Vec<(f64, f64)>)]) -> Result<Self> {
+        check_order(smiles.iter().map(|s| s.0))?;
+        let (mut rows, mut quotes) = (Vec::new(), Vec::new());
+        for (expiry, smile) in smiles {
+            let strikes: Vec<f64> = smile.iter().map(|p| p.0).collect();
+            let positive = strikes.iter().all(|&k| k > 0.0 && k.is_finite());
+            if strikes.is_empty() || !positive || strikes.windows(2).any(|w| w[0] >= w[1]) {
+                return Err(Error::invalid(format!(
+                    "strikes must be above zero and increase, got {strikes:?} for {expiry}"
+                )));
+            }
+            for &(_, volatility) in smile {
+                quotes.push(check(volatility)?);
+            }
+            rows.push((*expiry, strikes));
         }
-        Ok(Self::build(Shape::Term(volatilities.into())))
+        let rows = rows.into();
+        Ok(Self::build(Shape::Strikes { rows, cubic: false }, quotes))
+    }
+
+    /// Volatilities by delta for each of several expiries, as currency options are
+    /// quoted.
+    ///
+    /// Strikes follow from the deltas, so they move with the forward. Between
+    /// strikes, volatility is a natural cubic spline, and beyond the outermost
+    /// deltas it stays the same. Between expiries, the volatility at each delta is
+    /// interpolated. Butterflies are read as brokers quote them unless
+    /// [`with_butterfly`](Self::with_butterfly) says otherwise.
+    ///
+    /// ```
+    /// use oxi_ito::{Date, DeltaSmile, FxPair, Volatility};
+    ///
+    /// let pair: FxPair = "EURUSD".parse()?;
+    /// let today = Date::new(2026, 3, 16)?;
+    /// let mut smiles = Vec::new();
+    /// for (tenor, money, reversal, butterfly) in
+    ///     [("1M", 0.0725, -0.0045, 0.0017), ("1Y", 0.0765, -0.0070, 0.0023)]
+    /// {
+    ///     let expiry = pair.expiry_date(today, tenor.parse()?)?;
+    ///     let convention = pair.delta_convention(today, expiry)?;
+    ///     smiles.push(DeltaSmile::new(expiry, convention, money, &[(0.25, reversal, butterfly)]));
+    /// }
+    /// let volatility = Volatility::by_delta(&smiles)?;
+    /// assert_eq!(volatility.quotes()[1], ("2026-04-16 25RR".to_owned(), -0.0045));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn by_delta(smiles: &[DeltaSmile]) -> Result<Self> {
+        check_order(smiles.iter().map(|s| s.expiry))?;
+        let (surface, quotes) = DeltaSurface::new(smiles)?;
+        let volatility = Self::build(Shape::Delta(surface.into()), quotes);
+        volatility.check_quotes(&volatility.quotes)?;
+        Ok(volatility)
+    }
+
+    /// A surface computed by user code.
+    pub fn custom(surface: Arc<dyn CustomVolatility>) -> Self {
+        Self::build(Shape::Custom(surface), Vec::new())
+    }
+
+    /// Joins the strikes of [`by_strike`](Self::by_strike) by a smooth curve.
+    pub fn with_cubic_strikes(mut self) -> Result<Self> {
+        let Shape::Strikes { cubic, .. } = &mut self.shape else {
+            return Err(Error::invalid("only volatilities by strike can be cubic"));
+        };
+        *cubic = true;
+        Ok(self)
+    }
+
+    /// Says what the butterflies of [`by_delta`](Self::by_delta) mean.
+    pub fn with_butterfly(mut self, butterfly: Butterfly) -> Result<Self> {
+        let Shape::Delta(surface) = &mut self.shape else {
+            return Err(Error::invalid("only volatilities by delta use butterflies"));
+        };
+        Arc::make_mut(surface).butterfly = butterfly;
+        Ok(self)
     }
 
     /// Measures time with another day count.
@@ -89,10 +223,35 @@ impl Volatility {
         Ok(self)
     }
 
-    /// Allows expiries after the last one given, at its volatility.
+    /// Allows expiries after the last one given, at its volatilities.
     pub fn with_extrapolation(mut self) -> Self {
         self.extrapolate = true;
         self
+    }
+
+    /// Replaces every quote, in the order of [`quotes`](Self::quotes).
+    pub fn with_quotes(mut self, quotes: &[f64]) -> Result<Self> {
+        if quotes.len() != self.quotes.len() {
+            return Err(Error::invalid(format!(
+                "expected {} volatility quotes, got {}",
+                self.quotes.len(),
+                quotes.len()
+            )));
+        }
+        self.check_quotes(quotes)?;
+        self.quotes = quotes.into();
+        Ok(self)
+    }
+
+    fn check_quotes(&self, quotes: &[f64]) -> Result<()> {
+        if matches!(self.shape, Shape::Delta(_)) {
+            // Risk reversals and butterflies can be negative.
+            for &quote in quotes {
+                crate::error::finite("volatility quote", quote)?;
+            }
+            return Ok(());
+        }
+        quotes.iter().try_for_each(|&v| check(v).map(drop))
     }
 
     /// Day count that turns expiries into times.
@@ -100,63 +259,212 @@ impl Volatility {
         self.day_count
     }
 
+    /// The numbers the surface was built from, with a label for each: `VOL` for a
+    /// single one, or the expiry, followed by the strike or by `ATM`, `25RR` and
+    /// `25BF`. User code has none.
+    pub fn quotes(&self) -> Vec<(String, f64)> {
+        let labels: Vec<String> = match &self.shape {
+            Shape::Flat => vec!["VOL".to_owned()],
+            Shape::Term(dates) => dates.iter().map(Date::to_string).collect(),
+            Shape::Strikes { rows, .. } => {
+                let one = |r: &(Date, Vec<f64>)| {
+                    let date = r.0;
+                    r.1.iter().map(move |k| format!("{date} {k}")).collect()
+                };
+                rows.iter().flat_map(one as fn(&_) -> Vec<String>).collect()
+            }
+            Shape::Delta(surface) => {
+                let mut labels = Vec::new();
+                for row in &surface.rows {
+                    labels.push(format!("{} ATM", row.expiry));
+                    for level in &surface.levels {
+                        let level = (level * 1e10).round() / 1e8;
+                        labels.push(format!("{} {level}RR", row.expiry));
+                        labels.push(format!("{} {level}BF", row.expiry));
+                    }
+                }
+                labels
+            }
+            Shape::Custom(_) => Vec::new(),
+        };
+        labels
+            .into_iter()
+            .zip(self.quotes.iter().copied())
+            .collect()
+    }
+
+    pub(crate) fn values(&self) -> &[f64] {
+        &self.quotes
+    }
+
     pub(crate) fn years(&self, as_of: Date, expiry: Date) -> f64 {
         self.day_count.year_fraction(as_of, expiry)
     }
 
-    /// Rejects expiries in the past and variance that falls over time, which
-    /// would allow a riskless profit.
+    /// Whether volatility at a strike depends on the forward.
+    pub(crate) fn follows_forward(&self) -> bool {
+        matches!(self.shape, Shape::Delta(_))
+    }
+
+    /// One of the expiries for which volatilities were given.
+    fn expiry(&self, i: usize) -> Option<Date> {
+        match &self.shape {
+            Shape::Flat | Shape::Custom(_) => None,
+            Shape::Term(dates) => dates.get(i).copied(),
+            Shape::Strikes { rows, .. } => rows.get(i).map(|r| r.0),
+            Shape::Delta(surface) => surface.rows.get(i).map(|r| r.expiry),
+        }
+    }
+
+    /// Expiries for which volatilities were given.
+    pub(crate) fn expiries(&self) -> impl Iterator<Item = Date> {
+        (0..).map_while(|i| self.expiry(i))
+    }
+
+    pub(crate) fn is_custom(&self) -> bool {
+        matches!(self.shape, Shape::Custom(_))
+    }
+
+    /// Rejects expiries in the past and, if volatility does not depend on the
+    /// strike, variance that falls over time.
     pub(crate) fn check_from(&self, as_of: Date) -> Result<()> {
-        let Shape::Term(nodes) = &self.shape else {
-            return Ok(());
-        };
-        if nodes[0].0 <= as_of {
+        if let Some(first) = self.expiry(0)
+            && first <= as_of
+        {
             return Err(Error::invalid(format!(
-                "volatilities need expiries after {as_of}, got {}",
-                nodes[0].0
+                "volatilities need expiries after {as_of}, got {first}"
             )));
         }
-        let variance = |&(date, v): &(Date, f64)| v * v * self.years(as_of, date);
+        let Shape::Term(dates) = &self.shape else {
+            return Ok(());
+        };
+        let variance = |i: usize| self.quotes[i].powi(2) * self.years(as_of, dates[i]);
         // Equal variances may differ by rounding.
-        let falls = |w: &&[(Date, f64)]| variance(&w[1]) < variance(&w[0]) * (1.0 - 1e-12);
-        if let Some(pair) = nodes.windows(2).find(falls) {
+        let falls = |&i: &usize| variance(i) < variance(i - 1) * (1.0 - 1e-12);
+        if let Some(i) = (1..dates.len()).find(falls) {
             return Err(Error::invalid(format!(
                 "total variance falls between {} and {}, which allows arbitrage",
-                pair[0].0, pair[1].0
+                dates[i - 1],
+                dates[i]
             )));
         }
         Ok(())
     }
 
-    /// Volatility up to an expiry on or after `as_of`.
-    pub(crate) fn at(&self, as_of: Date, expiry: Date) -> Result<f64> {
-        let nodes = match &self.shape {
-            Shape::Flat(volatility) => return Ok(*volatility),
-            Shape::Term(nodes) => nodes,
+    /// Whether [`solve`](Self::solve) must be called first.
+    pub(crate) fn needs_solving(&self) -> bool {
+        matches!(&self.shape, Shape::Delta(s) if s.butterfly == Butterfly::Broker)
+    }
+
+    /// Finds the butterflies of the smiles that match those quoted by brokers.
+    pub(crate) fn solve(
+        &self,
+        as_of: Date,
+        kept: &dyn Fn(Date) -> Result<f64>,
+    ) -> Result<Vec<f64>> {
+        let Shape::Delta(surface) = &self.shape else {
+            return Ok(Vec::new());
         };
-        let after = nodes.partition_point(|n| n.0 < expiry);
-        if after == nodes.len() {
-            let (last, volatility) = nodes[after - 1];
-            return if self.extrapolate {
-                Ok(volatility)
-            } else {
-                Err(Error::OutOfRange(format!(
-                    "expiry {expiry} is after the last volatility, on {last}"
-                )))
+        let mut solved = Vec::new();
+        for (i, quotes) in self.quotes.chunks(surface.width()).enumerate() {
+            let expiry = surface.rows[i].expiry;
+            let years = self.years(as_of, expiry);
+            solved.extend(surface.solve(i, quotes, years, kept(expiry)?)?);
+        }
+        Ok(solved)
+    }
+
+    /// The strikes that belong to an expiry, over its forward.
+    pub(crate) fn strikes(&self, query: &Query<f64>) -> Result<Vec<f64>> {
+        match &self.shape {
+            Shape::Strikes { rows, .. } => {
+                let row = rows.iter().find(|r| r.0 == query.expiry);
+                Ok(row.map(|r| r.1.clone()).unwrap_or_default())
+            }
+            Shape::Delta(surface) => {
+                let forward = (query.forward)()?;
+                let years = |date| self.years(query.as_of, date);
+                let smile =
+                    surface.at(query.expiry, years, query.quotes, query.solved, query.kept)?;
+                Ok(smile.points().iter().map(|k| k * forward).collect())
+            }
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// Volatility up to an expiry on or after the market's date.
+    pub(crate) fn at<T: Real>(&self, query: &Query<T>) -> Result<T> {
+        let (as_of, expiry, quotes) = (query.as_of, query.expiry, query.quotes);
+        let strike = || -> Result<T> {
+            match query.strike {
+                Some(strike) => Ok(strike.into()),
+                None => (query.forward)(),
+            }
+        };
+        if matches!(self.shape, Shape::Flat) {
+            return Ok(quotes[0]);
+        }
+        if let Shape::Custom(surface) = &self.shape {
+            let found = surface.volatility(self.years(as_of, expiry), strike()?.value())?;
+            return check(found).map(T::from);
+        }
+        let after = self.expiries().take_while(|&d| d < expiry).count();
+        let next = self.expiry(after);
+        let before = after.checked_sub(1).and_then(|i| self.expiry(i));
+        if let (None, Some(last), false) = (next, before, self.extrapolate) {
+            return Err(Error::OutOfRange(format!(
+                "expiry {expiry} is after the last volatility, on {last}"
+            )));
+        }
+        if let Shape::Delta(surface) = &self.shape {
+            // On the market's own date there is no smile left to build.
+            let date = expiry.max(as_of.add_days(1)?);
+            let years = |date| self.years(as_of, date);
+            let smile = surface.at(date, years, quotes, query.solved, query.kept)?;
+            return Ok(smile.value(strike()? / (query.forward)()?));
+        }
+        // Volatility at the strike on one of the given expiries.
+        let on = |i: usize| -> Result<T> {
+            let Shape::Strikes { rows, cubic } = &self.shape else {
+                return Ok(quotes[i]);
             };
-        }
-        if after == 0 || nodes[after].0 == expiry {
-            return Ok(nodes[after].1);
-        }
-        let [(t0, w0), (t1, w1)] = [nodes[after - 1], nodes[after]].map(|(date, v)| {
-            let t = self.years(as_of, date);
-            (t, v * v * t)
-        });
-        let t = self.years(as_of, expiry);
+            let start: usize = rows[..i].iter().map(|r| r.1.len()).sum();
+            let strikes: Vec<T> = rows[i].1.iter().map(|&k| T::from(k)).collect();
+            let own = &quotes[start..start + strikes.len()];
+            let strike = strike()?;
+            if let Some(j) = rows[i].1.iter().position(|&k| k == strike.value())
+                && query.strike.is_some()
+            {
+                return Ok(own[j]);
+            }
+            let variances = own.iter().map(|&v| v * v).collect();
+            let curve = if *cubic {
+                Spline::cubic(strikes, variances)
+            } else {
+                Spline::linear(strikes, variances)
+            };
+            let variance = curve.value(strike);
+            if variance.value() < 0.0 {
+                return Err(Error::invalid(format!(
+                    "the cubic curve through the volatilities up to {} falls below zero at {}",
+                    rows[i].0,
+                    strike.value()
+                )));
+            }
+            Ok(variance.sqrt())
+        };
+        let (before, next) = match (before, next) {
+            (Some(_), None) => return on(after - 1),
+            (Some(before), Some(next)) if next != expiry => (before, next),
+            _ => return on(after),
+        };
+        let [t0, t, t1] = [before, expiry, next].map(|date| self.years(as_of, date));
         // Some day counts give two dates the same time.
         if t1 <= t0 {
-            return Ok(nodes[after].1);
+            return on(after);
         }
-        Ok(((w0 + (w1 - w0) * (t - t0) / (t1 - t0)) / t).sqrt())
+        let (v0, v1) = (on(after - 1)?, on(after)?);
+        let (w0, w1) = (v0 * v0 * t0, v1 * v1 * t1);
+        Ok(((w0 + (w1 - w0) * ((t - t0) / (t1 - t0))) / t).sqrt())
     }
 }

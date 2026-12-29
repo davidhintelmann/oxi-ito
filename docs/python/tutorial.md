@@ -254,17 +254,28 @@ print(by_expiry.volatility("ACME", date(2027, 3, 19)))
 print(call.price(by_expiry.with_spot("ACME", 98.0)).npv)
 ```
 
-A currency is an underlying whose dividends are its own interest rates. Here euros
-are priced in dollars:
+It can also differ by strike. Each expiry has its own strikes, joined by straight lines
+in variance, or by a smooth curve with `strikes="cubic"`:
 
 ```python
-currencies = (
-    rates.with_ois_curve("ESTR", {"1Y": 0.0201, "5Y": 0.0229})
-    .with_underlying(
-        "EURUSD", 1.17, discount_curve="SOFR", dividend_curve="ESTR", volatility=0.075
-    )
-)
-print(currencies.forward("EURUSD", date(2027, 3, 19)))
+smiles = shares.with_volatility("ACME", {
+    date(2026, 12, 18): {80: 0.33, 100: 0.28, 120: 0.25},
+    date(2027, 6, 18): {70: 0.34, 100: 0.27, 130: 0.24},
+})
+print(call.price(smiles).npv)
+print(call.volatility_sensitivities(smiles))   # one entry per quote
+print(smiles.volatility_arbitrage("ACME"))     # empty: these quotes are consistent
+```
+
+Greeks keep the volatility at the option's strike as it is when the spot price moves.
+
+For a model of your own, give a function of the years to expiry and the strike:
+
+```python
+def skew(years, strike):
+    return 0.25 + 0.01 * years - 0.1 * np.log(strike / 100)
+
+print(call.price(shares.with_volatility("ACME", skew)).npv)
 ```
 
 `implied_volatility` finds the volatility behind a price, for one option bought:
@@ -292,6 +303,43 @@ assert np.allclose(implied, 0.25)
 ```
 
 Prices that no volatility gives come back as NaN.
+
+## Price currency options
+
+`with_fx` adds a pair at its spot rate, with a discount curve for each currency. The
+name gives the calendars, the spot date and the way its options are quoted:
+
+```python
+currencies = rates.with_ois_curve("ESTR", {"1Y": 0.0201, "5Y": 0.0229}).with_fx(
+    "EURUSD", 1.17, base_curve="ESTR", quote_curve="SOFR"
+)
+pair = oi.FxPair("EURUSD")
+expiry = pair.expiry_date(currencies.as_of, "6M")
+delivery = pair.spot_date(expiry)
+print(expiry, delivery, currencies.forward("EURUSD", delivery))
+```
+
+Volatilities are quoted by delta: at the money, and a risk reversal and butterfly for
+each delta. Butterflies are read as brokers quote them, as one volatility that prices
+a call and a put together. If yours are averages of the two volatilities less the one
+at the money, add `butterfly="smile"`.
+
+```python
+smile = currencies.with_fx_smile("EURUSD", {
+    "1M": {"ATM": 0.0725, "25RR": -0.0045, "25BF": 0.0017, "10RR": -0.0082, "10BF": 0.0055},
+    "6M": {"ATM": 0.0750, "25RR": -0.0065, "25BF": 0.0021, "10RR": -0.0118, "10BF": 0.0074},
+    "1Y": {"ATM": 0.0765, "25RR": -0.0070, "25BF": 0.0023, "10RR": -0.0130, "10BF": 0.0082},
+})
+strike = smile.strike_for_delta("EURUSD", "put", 0.25, expiry)
+put = oi.EuropeanOption("EURUSD", "put", strike=strike, expiry=expiry, quantity=1_000_000)
+print(put.price(smile).npv, "USD")
+print(put.volatility_sensitivities(smile))
+```
+
+`strike_for_delta` and `quoted_delta` use the pair's usual delta: from a spot trade up to
+one year and from a forward after that, less the premium if it is paid in the base
+currency. `FxPair.delta_convention` names it, and `delta_convention` or `convention`
+replaces it.
 
 ## Price a book
 

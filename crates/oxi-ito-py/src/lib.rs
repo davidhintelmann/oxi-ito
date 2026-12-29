@@ -6,6 +6,7 @@
 
 mod instruments;
 mod options;
+mod volatility;
 
 use std::str::FromStr;
 
@@ -150,6 +151,8 @@ mod _native {
     };
     #[pymodule_export]
     use super::options::{EuropeanOption, OptionValue, black_price, black_volatility};
+    #[pymodule_export]
+    use super::volatility::{Arbitrage, FxPair};
     #[pymodule_export]
     use super::{
         Calendar, Index, Market, OvernightSwap, Schedule, SwapValue, TermSwap, TermSwapValue,
@@ -642,6 +645,71 @@ impl Market {
         }))
     }
 
+    /// Add a currency pair, such as "EURUSD", at its spot rate.
+    ///
+    /// `base_curve` and `quote_curve` name discount curves in the two currencies.
+    /// The spot rate is for exchange on the pair's spot date, and options settle on
+    /// the spot date of their expiry. `volatility` sets one volatility for every
+    /// expiry and strike; for more, use `with_fx_smile` or `with_volatility`.
+    #[pyo3(signature = (pair, spot, *, base_curve, quote_curve, volatility=None))]
+    fn with_fx(
+        &self,
+        pair: &str,
+        spot: f64,
+        base_curve: &str,
+        quote_curve: &str,
+        volatility: Option<f64>,
+    ) -> PyResult<Self> {
+        let pair: oxi_ito::FxPair = pair.parse().map_err(raise)?;
+        let underlying = oxi_ito::Underlying::fx(pair, spot, base_curve, quote_curve);
+        let market = self
+            .0
+            .with_underlying(pair.to_string(), underlying.map_err(raise)?);
+        Ok(Self(match volatility {
+            Some(v) => oxi_ito::Volatility::flat(v)
+                .and_then(|v| market.with_volatility(pair.to_string(), v))
+                .map_err(raise)?,
+            None => market,
+        }))
+    }
+
+    /// Set the volatility of a currency pair from quotes by delta.
+    ///
+    /// `smiles` holds, for each expiry date or tenor, a dictionary of quotes: "ATM"
+    /// at the money, and for each delta the risk reversal and butterfly, such as
+    /// "25RR" and "25BF". The risk reversal is the volatility of the call less that
+    /// of the put.
+    ///
+    /// A `butterfly` from a "broker" (the market strangle) is a single volatility,
+    /// added to "ATM", that prices a call and a put together. With "smile" it is the
+    /// average volatility of the two less "ATM". `at_the_money` is the
+    /// "delta_neutral" strike or the "forward". `delta_convention` replaces that of
+    /// `FxPair.delta_convention`.
+    #[pyo3(signature = (pair, smiles, *, butterfly="broker", at_the_money="delta_neutral",
+        delta_convention=None, day_count="ACT/365F", extrapolate=false))]
+    #[allow(clippy::too_many_arguments)]
+    fn with_fx_smile(
+        &self,
+        pair: &str,
+        smiles: &Bound<'_, PyDict>,
+        butterfly: &str,
+        at_the_money: &str,
+        delta_convention: Option<&str>,
+        day_count: &str,
+        extrapolate: bool,
+    ) -> PyResult<Self> {
+        let pair: oxi_ito::FxPair = pair.parse().map_err(raise)?;
+        let volatility = volatility::read_smiles(
+            pair,
+            self.0.as_of(),
+            smiles,
+            butterfly,
+            at_the_money,
+            delta_convention,
+        )?;
+        self.set_volatility(&pair.to_string(), volatility, day_count, extrapolate)
+    }
+
     /// Change the spot price of an underlying.
     fn with_spot(&self, underlying: &str, spot: f64) -> PyResult<Self> {
         self.0.with_spot(underlying, spot).map(Self).map_err(raise)
@@ -649,29 +717,95 @@ impl Market {
 
     /// Add or change the volatility of an underlying.
     ///
-    /// `volatility` is one number, or a dictionary of volatilities by expiry date:
-    /// 0.2 is 20%. Between expiries, total variance is linear in time. The first
-    /// volatility also applies before its expiry, and the last one after it if
-    /// `extrapolate` is true. `day_count` measures time from the evaluation date.
-    #[pyo3(signature = (underlying, volatility, *, day_count="ACT/365F", extrapolate=false))]
+    /// `volatility` is one number, where 0.2 is 20%; a dictionary of volatilities by
+    /// expiry date; a dictionary of such dictionaries by strike for each expiry date;
+    /// or a function of the years to expiry and the strike.
+    ///
+    /// Between expiries, total variance is linear in time. The first volatility also
+    /// applies before its expiry, and the last one after it if `extrapolate` is true.
+    /// Between strikes, variance is "linear", or a "cubic" spline if `strikes` says
+    /// so. Beyond the first and last strike, volatility stays the same. `day_count`
+    /// measures time from the evaluation date.
+    #[pyo3(signature = (underlying, volatility, *, strikes="linear", day_count="ACT/365F",
+        extrapolate=false))]
     fn with_volatility(
         &self,
         underlying: &str,
-        volatility: options::VolatilityInput<'_>,
+        volatility: volatility::VolatilityInput<'_>,
+        strikes: &str,
         day_count: &str,
         extrapolate: bool,
     ) -> PyResult<Self> {
-        let volatility = volatility
-            .read()?
-            .with_day_count(read(day_count)?)
-            .map_err(raise)?;
-        let volatility = if extrapolate {
-            volatility.with_extrapolation()
-        } else {
-            volatility
-        };
-        let market = self.0.with_volatility(underlying, volatility);
+        self.set_volatility(
+            underlying,
+            volatility.read(strikes)?,
+            day_count,
+            extrapolate,
+        )
+    }
+
+    /// Change one volatility quote. `volatility_quotes` lists the labels.
+    fn with_volatility_quote(&self, underlying: &str, label: &str, value: f64) -> PyResult<Self> {
+        let market = self.0.with_volatility_quote(underlying, label, value);
         market.map(Self).map_err(raise)
+    }
+
+    /// Change every volatility quote. Values follow the order of
+    /// `volatility_quotes(underlying)`.
+    fn with_volatility_quotes(&self, underlying: &str, values: Vec<f64>) -> PyResult<Self> {
+        let market = self.0.with_volatility_quotes(underlying, &values);
+        market.map(Self).map_err(raise)
+    }
+
+    /// Volatility quotes of an underlying, by label, in the order they were given.
+    ///
+    /// Labels are "VOL" for a single volatility, or the expiry date, followed by the
+    /// strike or by "ATM", "25RR" or "25BF". A function has no quotes.
+    fn volatility_quotes<'py>(
+        &self,
+        py: Python<'py>,
+        underlying: &str,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let surface = self.0.volatility_surface(underlying).map_err(raise)?;
+        labelled(py, surface.quotes())
+    }
+
+    /// Check the volatility of an underlying for arbitrage, at the expiries and
+    /// strikes for which it was given.
+    ///
+    /// Returns what was found, so an empty list is good news. Volatilities between
+    /// the strikes are not checked.
+    fn volatility_arbitrage(
+        &self,
+        py: Python<'_>,
+        underlying: &str,
+    ) -> PyResult<Vec<volatility::Arbitrage>> {
+        let found = py.detach(|| self.0.volatility_arbitrage(underlying));
+        let found = found.map_err(raise)?.into_iter();
+        Ok(found.map(volatility::Arbitrage).collect())
+    }
+
+    /// The strike at which a "call" or "put" has a delta of a given size, such as
+    /// 0.25, at the volatility of that strike.
+    ///
+    /// `convention` works as in `EuropeanOption.quoted_delta`.
+    #[pyo3(signature = (underlying, kind, delta, expiry, *, convention=None))]
+    fn strike_for_delta(
+        &self,
+        py: Python<'_>,
+        underlying: &str,
+        kind: &str,
+        delta: f64,
+        expiry: &Bound<'_, PyDate>,
+        convention: Option<&str>,
+    ) -> PyResult<f64> {
+        let (kind, expiry) = (options::read_kind(kind)?, read_date(expiry)?);
+        let convention = volatility::read_convention(self, underlying, expiry, convention)?;
+        py.detach(|| {
+            self.0
+                .strike_for_delta(underlying, kind, delta, expiry, convention)
+        })
+        .map_err(raise)
     }
 
     /// Names of the underlyings, in alphabetical order.
@@ -685,14 +819,23 @@ impl Market {
         Ok(self.0.underlying(underlying).map_err(raise)?.spot())
     }
 
-    /// The volatility of an underlying up to an expiry date.
-    fn volatility(&self, underlying: &str, expiry: &Bound<'_, PyDate>) -> PyResult<f64> {
-        self.0
-            .volatility(underlying, read_date(expiry)?)
+    /// The volatility of an underlying up to an expiry date, at a strike or, without
+    /// one, at the forward price.
+    #[pyo3(signature = (underlying, expiry, strike=None))]
+    fn volatility(
+        &self,
+        py: Python<'_>,
+        underlying: &str,
+        expiry: &Bound<'_, PyDate>,
+        strike: Option<f64>,
+    ) -> PyResult<f64> {
+        let expiry = read_date(expiry)?;
+        py.detach(|| self.0.volatility(underlying, expiry, strike))
             .map_err(raise)
     }
 
-    /// The price agreed today for an underlying to be delivered on a date.
+    /// The price agreed today for an underlying to be delivered on a date. For a
+    /// currency option, that is the spot date of its expiry.
     fn forward(&self, py: Python<'_>, underlying: &str, date: &Bound<'_, PyDate>) -> PyResult<f64> {
         let date = read_date(date)?;
         py.detach(|| self.0.forward(underlying, date))
@@ -751,6 +894,25 @@ impl Market {
             "Market(as_of={}, curves={names:?}{underlyings})",
             self.0.as_of()
         )
+    }
+}
+
+impl Market {
+    fn set_volatility(
+        &self,
+        underlying: &str,
+        volatility: oxi_ito::Volatility,
+        day_count: &str,
+        extrapolate: bool,
+    ) -> PyResult<Self> {
+        let volatility = volatility.with_day_count(read(day_count)?).map_err(raise)?;
+        let volatility = if extrapolate {
+            volatility.with_extrapolation()
+        } else {
+            volatility
+        };
+        let market = self.0.with_volatility(underlying, volatility);
+        market.map(Self).map_err(raise)
     }
 }
 
