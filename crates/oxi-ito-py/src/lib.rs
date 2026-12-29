@@ -150,7 +150,10 @@ mod _native {
         FutureValue, RateFuture,
     };
     #[pymodule_export]
-    use super::options::{EuropeanOption, OptionValue, black_price, black_volatility};
+    use super::options::{
+        AmericanOption, BarrierOption, DigitalOption, EuropeanOption, OptionValue, TouchOption,
+        black_price, black_volatility,
+    };
     #[pymodule_export]
     use super::volatility::{Arbitrage, FxPair};
     #[pymodule_export]
@@ -1325,6 +1328,10 @@ enum AnyInstrument<'py> {
     Fra(Bound<'py, instruments::Fra>),
     RateFuture(Bound<'py, instruments::RateFuture>),
     EuropeanOption(Bound<'py, options::EuropeanOption>),
+    AmericanOption(Bound<'py, options::AmericanOption>),
+    DigitalOption(Bound<'py, options::DigitalOption>),
+    BarrierOption(Bound<'py, options::BarrierOption>),
+    TouchOption(Bound<'py, options::TouchOption>),
 }
 
 impl AnyInstrument<'_> {
@@ -1338,6 +1345,10 @@ impl AnyInstrument<'_> {
             Self::Fra(x) => &x.get().0,
             Self::RateFuture(x) => &x.get().0,
             Self::EuropeanOption(x) => &x.get().0,
+            Self::AmericanOption(x) => &x.get().0,
+            Self::DigitalOption(x) => &x.get().0,
+            Self::BarrierOption(x) => &x.get().0,
+            Self::TouchOption(x) => &x.get().0,
         }
     }
 }

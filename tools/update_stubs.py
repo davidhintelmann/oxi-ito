@@ -27,7 +27,7 @@ REPLACEMENTS = [
     ("rates: dict", "rates: dict[date, float]", 1),
     ("quotes: dict", "quotes: dict[str, float]", 2),
     ("convexity: dict", "convexity: dict[str, float]", 2),
-    (") -> dict:", ") -> dict[str, float]:", 11),
+    (") -> dict:", ") -> dict[str, float]:", 19),
     (f"rates: {NUMBERS}", "rates: Sequence[float] | npt.NDArray[np.float64]", 1),
     ("instruments: SupportsGetItem[int, ", "instruments: Sequence[", 1),
     ("curve: Any", "curve: str | Mapping[str, npt.ArrayLike]", 1),
@@ -42,6 +42,7 @@ REPLACEMENTS = [
      "discount: Any | None",
      "def black_volatility(kind: npt.ArrayLike, price: npt.ArrayLike, forward: npt.ArrayLike, "
      "strike: npt.ArrayLike, years: npt.ArrayLike, discount: npt.ArrayLike | None", 1),
+    (" | str = ...,", " | str = 1.0,", 2),
     ("smiles: dict", "smiles: dict[Any, dict[str, float]]", 1),
     (f"values: {NUMBERS}", "values: Sequence[float] | npt.NDArray[np.float64]", 1),
     (f" | {NUMBERS},", " | Sequence[float],", 1),

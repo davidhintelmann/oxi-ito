@@ -16,8 +16,8 @@
 //!
 //! It prices overnight indexed swaps in EUR, USD, GBP, JPY, CHF and CAD,
 //! EURIBOR swaps, bonds, deposits, forward rate agreements and futures, on one or
-//! several curves, and European options on shares, indices and currencies, with
-//! volatility by expiry, strike or delta.
+//! several curves, and European, American, digital, touch and barrier options on
+//! shares, indices and currencies, with volatility by expiry, strike or delta.
 //!
 //! # Usage
 //!
@@ -55,13 +55,18 @@ pub mod guide {
 }
 
 mod accrual;
+mod american;
 mod arbitrage;
+mod barrier;
 mod batch;
 mod black;
 mod bond;
 mod bootstrap;
+mod contract;
 mod currency;
 mod curve;
+mod digital;
+mod early_exercise;
 mod engine;
 mod error;
 mod fx;
@@ -76,14 +81,18 @@ mod swap;
 mod term_swap;
 mod underlying;
 mod volatility;
+mod walk;
 
 pub use accrual::{Averaging, OvernightAccrual};
+pub use american::{AmericanEngine, AmericanOption};
 pub use arbitrage::{Arbitrage, ArbitrageKind};
+pub use barrier::{Barrier, BarrierEngine, BarrierOption, Knock, TouchOption};
 pub use batch::{Instrument, price_many, scenarios};
 pub use black::{OptionKind, black_price, black_volatility};
 pub use bond::{Bond, BondRisk, BondValue, Compounding, FloatingRateBond};
 pub use currency::Currency;
 pub use curve::{CustomCurve, DiscountCurve};
+pub use digital::{DigitalEngine, DigitalOption, Payout};
 pub use engine::{DiscountingEngine, PricingEngine, SwapValue};
 pub use error::{Error, Result};
 pub use fx::{DeltaConvention, FxPair};
@@ -123,6 +132,10 @@ const _: () = {
     shared::<Fra>();
     shared::<RateFuture>();
     shared::<EuropeanOption>();
+    shared::<AmericanOption>();
+    shared::<DigitalOption>();
+    shared::<BarrierOption>();
+    shared::<TouchOption>();
     shared::<OptionValue>();
     shared::<Underlying>();
     shared::<Volatility>();

@@ -8,9 +8,10 @@ use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use oxi_ito::{
-    Bond, Date, DeltaConvention, DeltaSmile, EuropeanOption, Instrument, Market, OptionKind,
-    OvernightIndex::Estr, OvernightSwap, Schedule, TermIndex::Euribor6M, TermSwap, Underlying,
-    Volatility, black_price, black_volatility, price_many, scenarios,
+    AmericanOption, Barrier, BarrierOption, Bond, Date, DeltaConvention, DeltaSmile,
+    EuropeanOption, Instrument, Knock, Market, OptionKind, OvernightIndex::Estr, OvernightSwap,
+    Schedule, TermIndex::Euribor6M, TermSwap, Underlying, Volatility, black_price,
+    black_volatility, price_many, scenarios,
 };
 
 const QUOTES: [(&str, f64); 13] = [
@@ -130,6 +131,25 @@ fn benches(c: &mut Criterion) {
     });
     c.bench_function("sensitivities of a European option", |b| {
         b.iter(|| option.quote_sensitivities(&shares, "ESTR").unwrap())
+    });
+    let american = AmericanOption::new("ACME", OptionKind::Put, 105.0, expiry).unwrap();
+    c.bench_function("price an American option", |b| {
+        b.iter(|| black_box(&american).npv(&shares).unwrap())
+    });
+    c.bench_function("price an American option and its Greeks", |b| {
+        b.iter(|| black_box(&american).price(&shares).unwrap())
+    });
+    let level = |barrier: Barrier| {
+        let kind = OptionKind::Call;
+        BarrierOption::new("ACME", kind, 105.0, expiry, Knock::Out, barrier).unwrap()
+    };
+    let single = level(Barrier::below(85.0).unwrap());
+    c.bench_function("price a barrier option and its Greeks", |b| {
+        b.iter(|| black_box(&single).price(&shares).unwrap())
+    });
+    let double = level(Barrier::outside(80.0, 140.0).unwrap());
+    c.bench_function("price a double barrier option and its Greeks", |b| {
+        b.iter(|| black_box(&double).price(&shares).unwrap())
     });
     let strikes = |low: f64| (0..9).map(|i| (low + 10.0 * f64::from(i), 0.2)).collect();
     let dates = [100, 300, 500].map(|n| shares.as_of().add_days(n).unwrap());

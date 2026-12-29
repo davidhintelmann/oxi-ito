@@ -167,6 +167,24 @@ Clark's book was not available to read. If you have it, compare chapter 1 with
 `spot_date` and `expiry_date`, and the tables of conventions with `premium_currency`
 and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
 
+## Option formulas
+
+| Formula | Code | Source |
+|---|---|---|
+| American options | [early_exercise.rs](../crates/oxi-ito/src/early_exercise.rs) | L. Andersen, M. Lake and D. Offengenden, ["High-performance American option pricing"](https://www.risk.net/journal-of-computational-finance/2464632/high-performance-american-option-pricing), Journal of Computational Finance 20 (2016), as implemented in QuantLib |
+| Barrier and touch options | [walk.rs](../crates/oxi-ito/src/walk.rs), [barrier.rs](../crates/oxi-ito/src/barrier.rs) | Derived from the [reflection principle](https://en.wikipedia.org/wiki/Reflection_principle_(Wiener_process)), and checked against QuantLib and an independent series |
+| Barriers watched daily | [barrier.rs](../crates/oxi-ito/src/barrier.rs) | M. Broadie, P. Glasserman and S. Kou, ["A continuity correction for discrete barrier options"](https://ideas.repec.org/a/bla/mathfi/v7y1997i4p325-349.html), Mathematical Finance 7 (1997) |
+
+### Please check by hand
+
+- [ ] The full papers were not read. The American method follows QuantLib's code. For
+  daily watching, only the shift of the barrier (0.5826 of a day's standard deviation) was
+  confirmed, from search results; counting weekdays and using the true level on the last
+  day are choices of oxi-ito. Both methods are tested against independent calculations.
+  If you have the papers, compare them with
+  [american.rs](../crates/oxi-ito/src/american.rs) and
+  [barrier.rs](../crates/oxi-ito/src/barrier.rs).
+
 ## QuantLib
 
 Ported from [release 1.44.1](https://github.com/lballabio/QuantLib/tree/v1.44.1). Each
@@ -186,9 +204,12 @@ source file names its originals and their authors.
 | [bond.rs](../crates/oxi-ito/src/bond.rs) | [bond.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/instruments/bond.cpp), [fixedratebond.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/instruments/bonds/fixedratebond.cpp), [zerocouponbond.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/instruments/bonds/zerocouponbond.cpp), [floatingratebond.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/instruments/bonds/floatingratebond.cpp), [bondfunctions.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/pricingengines/bond/bondfunctions.cpp), [discountingbondengine.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/pricingengines/bond/discountingbondengine.cpp), [cashflows.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/cashflows/cashflows.cpp), [fixedratecoupon.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/cashflows/fixedratecoupon.cpp), [floatingratecoupon.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/cashflows/floatingratecoupon.cpp), [interestrate.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/interestrate.cpp), [zerospreadedtermstructure.hpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/termstructures/yield/zerospreadedtermstructure.hpp) |
 | [money_market.rs](../crates/oxi-ito/src/money_market.rs) | [forwardrateagreement.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/instruments/forwardrateagreement.cpp), [overnightindexfuture.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/instruments/overnightindexfuture.cpp) |
 | [interpolation.rs](../crates/oxi-ito-math/src/interpolation.rs) | [cubicinterpolation.hpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/math/interpolations/cubicinterpolation.hpp) |
+| [early_exercise.rs](../crates/oxi-ito/src/early_exercise.rs) | [qdfpamericanengine.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/pricingengines/vanilla/qdfpamericanengine.cpp), [qdplusamericanengine.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/pricingengines/vanilla/qdplusamericanengine.cpp) |
 | [engine.rs](../crates/oxi-ito/src/engine.rs) | [discountingswapengine.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/pricingengines/swap/discountingswapengine.cpp) |
 | [quantlib.rs](../crates/oxi-ito/tests/quantlib.rs) | [overnightindexedswap.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/overnightindexedswap.cpp) |
 | [fx_delta.rs](../crates/oxi-ito/tests/fx_delta.rs) | [blackdeltacalculator.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/blackdeltacalculator.cpp) |
+| [american.rs](../crates/oxi-ito/tests/american.rs) | [americanoption.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/americanoption.cpp) |
+| [barriers.rs](../crates/oxi-ito/tests/barriers.rs) | [barrieroption.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/barrieroption.cpp), [doublebarrieroption.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/doublebarrieroption.cpp), [digitaloption.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/digitaloption.cpp) |
 | [bonds.rs](../crates/oxi-ito/tests/bonds.rs) | [bonds.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/bonds.cpp) |
 
 ## Yearly maintenance

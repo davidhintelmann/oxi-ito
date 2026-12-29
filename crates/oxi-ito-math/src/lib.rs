@@ -18,16 +18,20 @@
 //! assert!((df.derivative(0) - -10.0 * df.value()).abs() < 1e-14);
 //! ```
 
+mod curved;
 mod interpolation;
 mod linear;
 mod normal;
+mod quadrature;
 mod real;
 mod solver;
 mod spline;
 
+pub use curved::Curved;
 pub use interpolation::{Interpolation, InterpolationError, Nodes, UnknownInterpolation};
 pub use linear::Factored;
 pub use normal::{inverse_normal_cdf, normal_cdf, normal_density};
+pub use quadrature::gauss_legendre;
 pub use real::{Dual, Real};
 pub use solver::{SolverError, brent};
 pub use spline::Spline;

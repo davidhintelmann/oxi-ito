@@ -1,0 +1,2510 @@
+{
+ "quantlib_version": "1.44.1",
+ "script": "tools/generate_fixtures.py",
+ "data": {
+  "as_of": "2026-03-16",
+  "spot": 100.0,
+  "cases": [
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "expiry": "2026-03-23",
+    "strike": 80.0,
+    "call": 20.061346329906144,
+    "put": 1.8463918511304022e-63
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "expiry": "2026-03-23",
+    "strike": 100.0,
+    "call": 0.5914473164469598,
+    "put": 0.5199042234838761
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "expiry": "2026-03-23",
+    "strike": 125.0,
+    "call": 0.0,
+    "put": 25.0
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "expiry": "2026-06-19",
+    "strike": 80.0,
+    "call": 20.8285583411717,
+    "put": 2.1723207597421207e-06
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "expiry": "2026-06-19",
+    "strike": 100.0,
+    "call": 2.5843736047830532,
+    "put": 1.6439384645833226
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "expiry": "2026-06-19",
+    "strike": 125.0,
+    "call": 1.8841523186836646e-05,
+    "put": 25.0
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "expiry": "2027-03-19",
+    "strike": 80.0,
+    "call": 23.174033293634594,
+    "put": 0.01267425236660796
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "expiry": "2027-03-19",
+    "strike": 100.0,
+    "call": 6.213362417462832,
+    "put": 2.672145641997339
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "expiry": "2027-03-19",
+    "strike": 125.0,
+    "call": 0.14892555694699627,
+    "put": 25.00000000000103
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "expiry": "2031-03-17",
+    "strike": 80.0,
+    "call": 34.71908185011229,
+    "put": 0.2930720848015792
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "expiry": "2031-03-17",
+    "strike": 100.0,
+    "call": 20.188925700698633,
+    "put": 3.881966843585336
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "expiry": "2031-03-17",
+    "strike": 125.0,
+    "call": 7.8977996856475485,
+    "put": 25.0
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "expiry": "2026-03-23",
+    "strike": 80.0,
+    "call": 20.06134632992898,
+    "put": 2.2834636634312778e-11
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "expiry": "2026-03-23",
+    "strike": 100.0,
+    "call": 1.4192693694911114,
+    "put": 1.3468527229333966
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "expiry": "2026-03-23",
+    "strike": 125.0,
+    "call": 3.845572235381879e-11,
+    "put": 25.000000000000007
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "expiry": "2026-06-19",
+    "strike": 80.0,
+    "call": 20.97804038402225,
+    "put": 0.15078467909970827
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "expiry": "2026-06-19",
+    "strike": 100.0,
+    "call": 5.593104349191648,
+    "put": 4.640200513827717
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "expiry": "2026-06-19",
+    "strike": 125.0,
+    "call": 0.2799699123176813,
+    "put": 25.0
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "expiry": "2027-03-19",
+    "strike": 80.0,
+    "call": 24.82029007290061,
+    "put": 1.7120969947092324
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "expiry": "2027-03-19",
+    "strike": 100.0,
+    "call": 11.89254833069932,
+    "put": 8.34086818081701
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "expiry": "2027-03-19",
+    "strike": 125.0,
+    "call": 3.728340383797697,
+    "put": 25.752022338635193
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "expiry": "2031-03-17",
+    "strike": 80.0,
+    "call": 40.25090177662254,
+    "put": 6.665917189741656
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "expiry": "2031-03-17",
+    "strike": 100.0,
+    "call": 30.33217170551925,
+    "put": 14.72582149989181
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "expiry": "2031-03-17",
+    "strike": 125.0,
+    "call": 21.140442810955655,
+    "put": 29.840144767513806
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.7,
+    "expiry": "2026-03-23",
+    "strike": 80.0,
+    "call": 20.092153389767077,
+    "put": 0.030819832848093007
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.7,
+    "expiry": "2026-03-23",
+    "strike": 100.0,
+    "call": 3.902791626603694,
+    "put": 3.8297721436568026
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.7,
+    "expiry": "2026-03-23",
+    "strike": 125.0,
+    "call": 0.04033695900839218,
+    "put": 25.00840778416919
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.7,
+    "expiry": "2026-06-19",
+    "strike": 80.0,
+    "call": 25.68997935740225,
+    "put": 4.882211339921991
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.7,
+    "expiry": "2026-06-19",
+    "strike": 100.0,
+    "call": 14.622041916792547,
+    "put": 13.66444352792676
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.7,
+    "expiry": "2026-06-19",
+    "strike": 125.0,
+    "call": 6.689236260848993,
+    "put": 30.634397249098388
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.7,
+    "expiry": "2027-03-19",
+    "strike": 80.0,
+    "call": 37.480181960891755,
+    "put": 14.529464346444806
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.7,
+    "expiry": "2027-03-19",
+    "strike": 100.0,
+    "call": 28.949692905598454,
+    "put": 25.437154816380126
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.7,
+    "expiry": "2027-03-19",
+    "strike": 125.0,
+    "call": 21.171975558539216,
+    "put": 42.1027030073092
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.7,
+    "expiry": "2031-03-17",
+    "strike": 80.0,
+    "call": 65.4797838702781,
+    "put": 33.55184989983666
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.7,
+    "expiry": "2031-03-17",
+    "strike": 100.0,
+    "call": 60.91394083040396,
+    "put": 46.71251242637487
+   },
+   {
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.7,
+    "expiry": "2031-03-17",
+    "strike": 125.0,
+    "call": 56.1426185590219,
+    "put": 64.41599145432589
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.1,
+    "expiry": "2026-03-23",
+    "strike": 80.0,
+    "call": 20.0,
+    "put": 0.0
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.1,
+    "expiry": "2026-03-23",
+    "strike": 100.0,
+    "call": 0.5353669977099865,
+    "put": 0.5714220772776636
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.1,
+    "expiry": "2026-03-23",
+    "strike": 125.0,
+    "call": 1.6142566042412784e-63,
+    "put": 25.023947327294223
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.1,
+    "expiry": "2026-06-19",
+    "strike": 80.0,
+    "call": 20.0,
+    "put": 9.343821087973802e-06
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.1,
+    "expiry": "2026-06-19",
+    "strike": 100.0,
+    "call": 1.8124955169695405,
+    "put": 2.2820460456789884
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.1,
+    "expiry": "2026-06-19",
+    "strike": 125.0,
+    "call": 4.430116769773766e-06,
+    "put": 25.32071628696918
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.1,
+    "expiry": "2027-03-19",
+    "strike": 80.0,
+    "call": 20.0,
+    "put": 0.06905857325700637
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.1,
+    "expiry": "2027-03-19",
+    "strike": 100.0,
+    "call": 3.1790602873006093,
+    "put": 4.891639145085715
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.1,
+    "expiry": "2027-03-19",
+    "strike": 125.0,
+    "call": 0.02805718886048575,
+    "put": 26.21930665502557
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.1,
+    "expiry": "2031-03-17",
+    "strike": 80.0,
+    "call": 20.00000000266473,
+    "put": 2.9851385740823577
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.1,
+    "expiry": "2031-03-17",
+    "strike": 100.0,
+    "call": 5.28415681960325,
+    "put": 12.121324492895594
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.1,
+    "expiry": "2031-03-17",
+    "strike": 125.0,
+    "call": 0.8011472306576216,
+    "put": 30.507637091069537
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.25,
+    "expiry": "2026-03-23",
+    "strike": 80.0,
+    "call": 20.0,
+    "put": 2.855245971474877e-11
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.25,
+    "expiry": "2026-03-23",
+    "strike": 100.0,
+    "call": 1.36298775780703,
+    "put": 1.399307599923274
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.25,
+    "expiry": "2026-03-23",
+    "strike": 125.0,
+    "call": 3.074712479546648e-11,
+    "put": 25.023947327324958
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.25,
+    "expiry": "2026-06-19",
+    "strike": 80.0,
+    "call": 20.00340126432844,
+    "put": 0.20179287195917764
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.25,
+    "expiry": "2026-06-19",
+    "strike": 100.0,
+    "call": 4.823891736944849,
+    "put": 5.293886124729762
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.25,
+    "expiry": "2026-06-19",
+    "strike": 125.0,
+    "call": 0.20695528849444594,
+    "put": 25.526883228890146
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.25,
+    "expiry": "2027-03-19",
+    "strike": 80.0,
+    "call": 21.029089868553804,
+    "put": 2.5413857570972045
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.25,
+    "expiry": "2027-03-19",
+    "strike": 100.0,
+    "call": 8.914096206450397,
+    "put": 10.594603060237311
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.25,
+    "expiry": "2027-03-19",
+    "strike": 125.0,
+    "call": 2.412160803598491,
+    "put": 28.581577385183664
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.25,
+    "expiry": "2031-03-17",
+    "strike": 80.0,
+    "call": 25.261702533407554,
+    "put": 12.149862006057598
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.25,
+    "expiry": "2031-03-17",
+    "strike": 100.0,
+    "call": 16.376566333800376,
+    "put": 22.78743707879629
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.25,
+    "expiry": "2031-03-17",
+    "strike": 125.0,
+    "call": 9.769252167540156,
+    "put": 39.4230629472985
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.7,
+    "expiry": "2026-03-23",
+    "strike": 80.0,
+    "call": 20.013021901118837,
+    "put": 0.03188595463095328
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.7,
+    "expiry": "2026-03-23",
+    "strike": 100.0,
+    "call": 3.8456987047277904,
+    "put": 3.8820407216270816
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.7,
+    "expiry": "2026-03-23",
+    "strike": 125.0,
+    "call": 0.03895190420252422,
+    "put": 25.062891478670483
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.7,
+    "expiry": "2026-06-19",
+    "strike": 80.0,
+    "call": 24.676298202871365,
+    "put": 5.198814789842317
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.7,
+    "expiry": "2026-06-19",
+    "strike": 100.0,
+    "call": 13.826492989449699,
+    "put": 14.286644691281657
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.7,
+    "expiry": "2026-06-19",
+    "strike": 125.0,
+    "call": 6.211795625661178,
+    "put": 31.52819787200418
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.7,
+    "expiry": "2027-03-19",
+    "strike": 80.0,
+    "call": 34.05445934807443,
+    "put": 15.968233387064588
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.7,
+    "expiry": "2027-03-19",
+    "strike": 100.0,
+    "call": 25.837867933219123,
+    "put": 27.46119655451356
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.7,
+    "expiry": "2027-03-19",
+    "strike": 125.0,
+    "call": 18.545454792882584,
+    "put": 44.705008095462944
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.7,
+    "expiry": "2031-03-17",
+    "strike": 80.0,
+    "call": 51.64146347309874,
+    "put": 38.57022611756593
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.7,
+    "expiry": "2031-03-17",
+    "strike": 100.0,
+    "call": 46.92318849411072,
+    "put": 52.78664519894629
+   },
+   {
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "volatility": 0.7,
+    "expiry": "2031-03-17",
+    "strike": 125.0,
+    "call": 42.25131983366332,
+    "put": 71.59424446951076
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.1,
+    "expiry": "2026-03-23",
+    "strike": 80.0,
+    "call": 20.0,
+    "put": 6.696271396760881e-66
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.1,
+    "expiry": "2026-03-23",
+    "strike": 100.0,
+    "call": 0.5520041188227307,
+    "put": 0.5520041188227307
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.1,
+    "expiry": "2026-03-23",
+    "strike": 125.0,
+    "call": 8.370339245931653e-66,
+    "put": 25.0
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.1,
+    "expiry": "2026-06-19",
+    "strike": 80.0,
+    "call": 20.0,
+    "put": 5.752831333000325e-06
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.1,
+    "expiry": "2026-06-19",
+    "strike": 100.0,
+    "call": 2.0132891639134245,
+    "put": 2.0132891639134245
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.1,
+    "expiry": "2026-06-19",
+    "strike": 125.0,
+    "call": 7.191039166250411e-06,
+    "put": 25.0
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.1,
+    "expiry": "2027-03-19",
+    "strike": 80.0,
+    "call": 20.0,
+    "put": 0.039220414137300215
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.1,
+    "expiry": "2027-03-19",
+    "strike": 100.0,
+    "call": 3.850582561496075,
+    "put": 3.850582561496075
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.1,
+    "expiry": "2027-03-19",
+    "strike": 125.0,
+    "call": 0.04902551767162527,
+    "put": 25.0
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.1,
+    "expiry": "2031-03-17",
+    "strike": 80.0,
+    "call": 20.13207387518174,
+    "put": 1.3526198153862563
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.1,
+    "expiry": "2031-03-17",
+    "strike": 100.0,
+    "call": 7.533822797540066,
+    "put": 7.533822797540066
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.1,
+    "expiry": "2031-03-17",
+    "strike": 125.0,
+    "call": 1.6907747692328206,
+    "put": 25.165092343977186
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.25,
+    "expiry": "2026-03-23",
+    "strike": 80.0,
+    "call": 20.0,
+    "put": 2.6493515124036638e-11
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.25,
+    "expiry": "2026-03-23",
+    "strike": 100.0,
+    "call": 1.3799524167323276,
+    "put": 1.3799524167323276
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.25,
+    "expiry": "2026-03-23",
+    "strike": 125.0,
+    "call": 3.3116893905045793e-11,
+    "put": 25.0
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.25,
+    "expiry": "2026-06-19",
+    "strike": 80.0,
+    "call": 20.08277187647104,
+    "put": 0.18216965983315092
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.25,
+    "expiry": "2026-06-19",
+    "strike": 100.0,
+    "call": 5.0303691389148195,
+    "put": 5.0303691389148195
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.25,
+    "expiry": "2026-06-19",
+    "strike": 125.0,
+    "call": 0.22771207479143887,
+    "put": 25.10346484558879
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.25,
+    "expiry": "2027-03-19",
+    "strike": 80.0,
+    "call": 21.665832905592318,
+    "put": 2.1906561500864554
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.25,
+    "expiry": "2027-03-19",
+    "strike": 100.0,
+    "call": 9.605617254508822,
+    "put": 9.605617254508822
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.25,
+    "expiry": "2027-03-19",
+    "strike": 125.0,
+    "call": 2.73832018760807,
+    "put": 27.082291131990402
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.25,
+    "expiry": "2031-03-17",
+    "strike": 80.0,
+    "call": 27.32811877584988,
+    "put": 9.390433752251562
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.25,
+    "expiry": "2031-03-17",
+    "strike": 100.0,
+    "call": 18.649678385081252,
+    "put": 18.649678385081252
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.25,
+    "expiry": "2031-03-17",
+    "strike": 125.0,
+    "call": 11.738042190314452,
+    "put": 34.160148469812356
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.7,
+    "expiry": "2026-03-23",
+    "strike": 80.0,
+    "call": 20.02335178396231,
+    "put": 0.03151340897345988
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.7,
+    "expiry": "2026-03-23",
+    "strike": 100.0,
+    "call": 3.862547550911266,
+    "put": 3.862547550911266
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.7,
+    "expiry": "2026-03-23",
+    "strike": 125.0,
+    "call": 0.039391761216824854,
+    "put": 25.02918972995287
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.7,
+    "expiry": "2026-06-19",
+    "strike": 80.0,
+    "call": 24.892596571486067,
+    "put": 5.069741728113055
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.7,
+    "expiry": "2026-06-19",
+    "strike": 100.0,
+    "call": 14.020271518050844,
+    "put": 14.020271518050844
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.7,
+    "expiry": "2026-06-19",
+    "strike": 125.0,
+    "call": 6.337177160141317,
+    "put": 31.115745714357598
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.7,
+    "expiry": "2027-03-19",
+    "strike": 80.0,
+    "call": 34.64768301209744,
+    "put": 15.26441369300687
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.7,
+    "expiry": "2027-03-19",
+    "strike": 100.0,
+    "call": 26.429107827305216,
+    "put": 26.429107827305216
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.7,
+    "expiry": "2027-03-19",
+    "strike": 125.0,
+    "call": 19.080517116258584,
+    "put": 43.30960376512179
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.7,
+    "expiry": "2031-03-17",
+    "strike": 80.0,
+    "call": 52.96057971607082,
+    "put": 35.00907163378786
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.7,
+    "expiry": "2031-03-17",
+    "strike": 100.0,
+    "call": 48.354267951007074,
+    "put": 48.354267951007074
+   },
+   {
+    "rate": 0.05,
+    "dividend_yield": 0.05,
+    "volatility": 0.7,
+    "expiry": "2031-03-17",
+    "strike": 125.0,
+    "call": 43.76133954223482,
+    "put": 66.20072464508853
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.1,
+    "expiry": "2026-03-23",
+    "strike": 80.0,
+    "call": 20.0,
+    "put": 0.0
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.1,
+    "expiry": "2026-03-23",
+    "strike": 100.0,
+    "call": 0.5276401659465618,
+    "put": 0.5815471561799441
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.1,
+    "expiry": "2026-03-23",
+    "strike": 125.0,
+    "call": 2.0612234137066924e-63,
+    "put": 25.057517698801405
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.1,
+    "expiry": "2026-06-19",
+    "strike": 80.0,
+    "call": 20.000000000000004,
+    "put": 1.1928406526958172e-05
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.1,
+    "expiry": "2026-06-19",
+    "strike": 100.0,
+    "call": 1.729484960114024,
+    "put": 2.4397329206392016
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.1,
+    "expiry": "2026-06-19",
+    "strike": 125.0,
+    "call": 3.484999558957301e-06,
+    "put": 25.777784876859258
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.1,
+    "expiry": "2027-03-19",
+    "strike": 80.0,
+    "call": 20.0,
+    "put": 0.09246744496184478
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.1,
+    "expiry": "2027-03-19",
+    "strike": 100.0,
+    "call": 2.934359014532764,
+    "put": 5.61159185916555
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.1,
+    "expiry": "2027-03-19",
+    "strike": 125.0,
+    "call": 0.02143390376062961,
+    "put": 27.999947533554717
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.1,
+    "expiry": "2031-03-17",
+    "strike": 80.0,
+    "call": 20.000000000736435,
+    "put": 4.755094255938754
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.1,
+    "expiry": "2031-03-17",
+    "strike": 100.0,
+    "call": 4.635962312673152,
+    "put": 17.045318998858946
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.1,
+    "expiry": "2031-03-17",
+    "strike": 125.0,
+    "call": 0.5755577632156083,
+    "put": 39.39917192619866
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.25,
+    "expiry": "2026-03-23",
+    "strike": 80.0,
+    "call": 20.0,
+    "put": 2.96555497323743e-11
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.25,
+    "expiry": "2026-03-23",
+    "strike": 100.0,
+    "call": 1.3551689321867881,
+    "put": 1.4096708809561633
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.25,
+    "expiry": "2026-03-23",
+    "strike": 125.0,
+    "call": 2.962934693819639e-11,
+    "put": 25.05751769883105
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.25,
+    "expiry": "2026-06-19",
+    "strike": 80.0,
+    "call": 20.000000000223427,
+    "put": 0.2134621925842084
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.25,
+    "expiry": "2026-06-19",
+    "strike": 100.0,
+    "call": 4.7437920366173385,
+    "put": 5.463360521802862
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.25,
+    "expiry": "2026-06-19",
+    "strike": 125.0,
+    "call": 0.1982153872948994,
+    "put": 25.974809739089935
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.25,
+    "expiry": "2027-03-19",
+    "strike": 80.0,
+    "call": 20.89574253374063,
+    "put": 2.7966790909660837
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.25,
+    "expiry": "2027-03-19",
+    "strike": 100.0,
+    "call": 8.705281006080208,
+    "put": 11.400081004147005
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.25,
+    "expiry": "2027-03-19",
+    "strike": 125.0,
+    "call": 2.3003786544037066,
+    "put": 30.230228978781184
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.25,
+    "expiry": "2031-03-17",
+    "strike": 80.0,
+    "call": 25.153947501277937,
+    "put": 15.411088498210479
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.25,
+    "expiry": "2031-03-17",
+    "strike": 100.0,
+    "call": 16.129848605391985,
+    "put": 28.175816351266725
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.25,
+    "expiry": "2031-03-17",
+    "strike": 125.0,
+    "call": 9.467430861387797,
+    "put": 47.510679766913725
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.7,
+    "expiry": "2026-03-23",
+    "strike": 80.0,
+    "call": 20.010669992971234,
+    "put": 0.03208646931042036
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.7,
+    "expiry": "2026-03-23",
+    "strike": 100.0,
+    "call": 3.8386199270873886,
+    "put": 3.8935265777060124
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.7,
+    "expiry": "2026-03-23",
+    "strike": 125.0,
+    "call": 0.03874837443477708,
+    "put": 25.096254591419353
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.7,
+    "expiry": "2026-06-19",
+    "strike": 80.0,
+    "call": 24.65217359151122,
+    "put": 5.29508236197789
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.7,
+    "expiry": "2026-06-19",
+    "strike": 100.0,
+    "call": 13.786206790673408,
+    "put": 14.50877171710195
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.7,
+    "expiry": "2026-06-19",
+    "strike": 125.0,
+    "call": 6.1774112401873476,
+    "put": 31.936715885349358
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.7,
+    "expiry": "2027-03-19",
+    "strike": 80.0,
+    "call": 34.189267087588924,
+    "put": 16.676693391463793
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.7,
+    "expiry": "2027-03-19",
+    "strike": 100.0,
+    "call": 25.910819500350854,
+    "put": 28.578279209643476
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.7,
+    "expiry": "2027-03-19",
+    "strike": 125.0,
+    "call": 18.566052478643606,
+    "put": 46.35729223979662
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.7,
+    "expiry": "2031-03-17",
+    "strike": 80.0,
+    "call": 53.57277949378195,
+    "put": 44.04064783094122
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.7,
+    "expiry": "2031-03-17",
+    "strike": 100.0,
+    "call": 48.80365000618429,
+    "put": 59.85928816724899
+   },
+   {
+    "rate": 0.0,
+    "dividend_yield": 0.03,
+    "volatility": 0.7,
+    "expiry": "2031-03-17",
+    "strike": 125.0,
+    "call": 44.030094548859545,
+    "put": 80.59571668323868
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.1,
+    "expiry": "2026-03-23",
+    "strike": 80.0,
+    "call": 20.049858968781308,
+    "put": 1.6478618130016525e-63
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.1,
+    "expiry": "2026-03-23",
+    "strike": 100.0,
+    "call": 0.5816586964668282,
+    "put": 0.5277154219042327
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.1,
+    "expiry": "2026-03-23",
+    "strike": 125.0,
+    "call": 0.0,
+    "put": 25.0
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.1,
+    "expiry": "2026-06-19",
+    "strike": 80.0,
+    "call": 20.675972104031565,
+    "put": 2.795026471142263e-06
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.1,
+    "expiry": "2026-06-19",
+    "strike": 100.0,
+    "call": 2.4460911812920685,
+    "put": 1.7323117583582706
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.1,
+    "expiry": "2026-06-19",
+    "strike": 125.0,
+    "call": 1.494936687824742e-05,
+    "put": 25.0
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.1,
+    "expiry": "2027-03-19",
+    "strike": 80.0,
+    "call": 22.626941019842953,
+    "put": 0.017301717162251457
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.1,
+    "expiry": "2027-03-19",
+    "strike": 100.0,
+    "call": 5.668455176237704,
+    "put": 2.950077531657639
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.1,
+    "expiry": "2027-03-19",
+    "strike": 125.0,
+    "call": 0.11675554374365989,
+    "put": 25.0
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.1,
+    "expiry": "2031-03-17",
+    "strike": 80.0,
+    "call": 33.137184220106235,
+    "put": 0.4765988115096872
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.1,
+    "expiry": "2031-03-17",
+    "strike": 100.0,
+    "call": 17.920233095688403,
+    "put": 4.7213786225700085
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.1,
+    "expiry": "2031-03-17",
+    "strike": 125.0,
+    "call": 6.248958839087729,
+    "put": 25.00000000139977
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.25,
+    "expiry": "2026-03-23",
+    "strike": 80.0,
+    "call": 20.049858968805015,
+    "put": 2.3707977438200826e-11
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.25,
+    "expiry": "2026-03-23",
+    "strike": 100.0,
+    "call": 1.4099412547217696,
+    "put": 1.3553747819156658
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.25,
+    "expiry": "2026-03-23",
+    "strike": 125.0,
+    "call": 3.7076547054342845e-11,
+    "put": 25.0
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.25,
+    "expiry": "2026-06-19",
+    "strike": 80.0,
+    "call": 20.834002771706935,
+    "put": 0.15894725501745208
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.25,
+    "expiry": "2026-06-19",
+    "strike": 100.0,
+    "call": 5.477598748431826,
+    "put": 4.752606289897981
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.25,
+    "expiry": "2026-06-19",
+    "strike": 125.0,
+    "call": 0.2675231284551342,
+    "put": 25.000096777914045
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.25,
+    "expiry": "2027-03-19",
+    "strike": 80.0,
+    "call": 24.429246065533274,
+    "put": 1.8553798081941462
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.25,
+    "expiry": "2027-03-19",
+    "strike": 100.0,
+    "call": 11.515600171801397,
+    "put": 8.76221532730138
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.25,
+    "expiry": "2027-03-19",
+    "strike": 125.0,
+    "call": 3.5312729585744833,
+    "put": 26.20402930797734
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.25,
+    "expiry": "2031-03-17",
+    "strike": 80.0,
+    "call": 39.959473026685856,
+    "put": 7.822205655796732
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.25,
+    "expiry": "2031-03-17",
+    "strike": 100.0,
+    "call": 29.622044428139382,
+    "put": 16.558312571046653
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.25,
+    "expiry": "2031-03-17",
+    "strike": 125.0,
+    "call": 20.25264958114759,
+    "put": 32.01063130141034
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.7,
+    "expiry": "2026-03-23",
+    "strike": 80.0,
+    "call": 20.08085442664008,
+    "put": 0.03100438916400462
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.7,
+    "expiry": "2026-03-23",
+    "strike": 100.0,
+    "call": 3.894273353039549,
+    "put": 3.8392299713050924
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.7,
+    "expiry": "2026-03-23",
+    "strike": 125.0,
+    "call": 0.04011577933747876,
+    "put": 25.014306341733086
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.7,
+    "expiry": "2026-06-19",
+    "strike": 80.0,
+    "call": 25.61595768970193,
+    "put": 4.95287905809668
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.7,
+    "expiry": "2026-06-19",
+    "strike": 100.0,
+    "call": 14.546583459342209,
+    "put": 13.813911535906602
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.7,
+    "expiry": "2026-06-19",
+    "strike": 125.0,
+    "call": 6.636102542351161,
+    "put": 30.86696203530759
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.7,
+    "expiry": "2027-03-19",
+    "strike": 80.0,
+    "call": 37.461631529576515,
+    "put": 14.969209011552037
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.7,
+    "expiry": "2027-03-19",
+    "strike": 100.0,
+    "call": 28.867868294676462,
+    "put": 26.098836202113322
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.7,
+    "expiry": "2027-03-19",
+    "strike": 125.0,
+    "call": 21.05710183264933,
+    "put": 43.01508432502103
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.7,
+    "expiry": "2031-03-17",
+    "strike": 80.0,
+    "call": 67.78607215620349,
+    "put": 36.35164449905036
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.7,
+    "expiry": "2031-03-17",
+    "strike": 100.0,
+    "call": 62.93178772253501,
+    "put": 50.262494855087894
+   },
+   {
+    "rate": 0.02,
+    "dividend_yield": -0.01,
+    "volatility": 0.7,
+    "expiry": "2031-03-17",
+    "strike": 125.0,
+    "call": 57.87649639091694,
+    "put": 68.80994007299873
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.1,
+    "expiry": "2026-03-23",
+    "strike": 80.0,
+    "call": 20.0,
+    "put": 0.0
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.1,
+    "expiry": "2026-03-23",
+    "strike": 100.0,
+    "call": 0.5316297530345889,
+    "put": 0.5766913442923739
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.1,
+    "expiry": "2026-03-23",
+    "strike": 125.0,
+    "call": 1.863142133309498e-63,
+    "put": 25.050335685421153
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.1,
+    "expiry": "2026-06-19",
+    "strike": 80.0,
+    "call": 20.000000000000007,
+    "put": 1.0615603468072662e-05
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.1,
+    "expiry": "2026-06-19",
+    "strike": 100.0,
+    "call": 1.7762858400992743,
+    "put": 2.3723100223149096
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.1,
+    "expiry": "2026-06-19",
+    "strike": 125.0,
+    "call": 3.95009698902775e-06,
+    "put": 25.68197649171026
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.1,
+    "expiry": "2027-03-19",
+    "strike": 80.0,
+    "call": 20.0,
+    "put": 0.08162220099068924
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.1,
+    "expiry": "2027-03-19",
+    "strike": 100.0,
+    "call": 3.0882014192898786,
+    "put": 5.349517416168107
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.1,
+    "expiry": "2027-03-19",
+    "strike": 125.0,
+    "call": 0.024989382357359598,
+    "put": 27.652191109523407
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.1,
+    "expiry": "2031-03-17",
+    "strike": 80.0,
+    "call": 20.000000002565262,
+    "put": 4.180887452335085
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.1,
+    "expiry": "2031-03-17",
+    "strike": 100.0,
+    "call": 5.1503389180694,
+    "put": 15.928759168836075
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.1,
+    "expiry": "2031-03-17",
+    "strike": 125.0,
+    "call": 0.7306923888167279,
+    "put": 38.31091529901314
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.25,
+    "expiry": "2026-03-23",
+    "strike": 80.0,
+    "call": 20.0,
+    "put": 2.91024993019628e-11
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.25,
+    "expiry": "2026-03-23",
+    "strike": 100.0,
+    "call": 1.3594807687287707,
+    "put": 1.4050215524365524
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.25,
+    "expiry": "2026-03-23",
+    "strike": 125.0,
+    "call": 3.019552314485014e-11,
+    "put": 25.05033568545134
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.25,
+    "expiry": "2026-06-19",
+    "strike": 80.0,
+    "call": 20.004301146671274,
+    "put": 0.20863736407557973
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.25,
+    "expiry": "2026-06-19",
+    "strike": 100.0,
+    "call": 4.80168201525252,
+    "put": 5.406181474011496
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.25,
+    "expiry": "2026-06-19",
+    "strike": 125.0,
+    "call": 0.203504837420123,
+    "put": 25.884531263420467
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.25,
+    "expiry": "2027-03-19",
+    "strike": 80.0,
+    "call": 21.106647900899198,
+    "put": 2.7206289896768063
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.25,
+    "expiry": "2027-03-19",
+    "strike": 100.0,
+    "call": 8.927066187180332,
+    "put": 11.214256017225143
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.25,
+    "expiry": "2027-03-19",
+    "strike": 125.0,
+    "call": 2.394873126724037,
+    "put": 29.984379556669857
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.25,
+    "expiry": "2031-03-17",
+    "strike": 80.0,
+    "call": 26.15861964512174,
+    "put": 15.057744104886917
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.25,
+    "expiry": "2031-03-17",
+    "strike": 100.0,
+    "call": 17.14601848374326,
+    "put": 27.801784156576062
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.25,
+    "expiry": "2031-03-17",
+    "strike": 125.0,
+    "call": 10.268438787285145,
+    "put": 47.27787848476502
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.7,
+    "expiry": "2026-03-23",
+    "strike": 80.0,
+    "call": 20.01350249585709,
+    "put": 0.031998338996620176
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.7,
+    "expiry": "2026-03-23",
+    "strike": 100.0,
+    "call": 3.843381626551275,
+    "put": 3.889271980879339
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.7,
+    "expiry": "2026-03-23",
+    "strike": 125.0,
+    "call": 0.03886427533387841,
+    "put": 25.089190795590657
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.7,
+    "expiry": "2026-06-19",
+    "strike": 80.0,
+    "call": 24.747701581053377,
+    "put": 5.27394067859294
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.7,
+    "expiry": "2026-06-19",
+    "strike": 100.0,
+    "call": 13.862144217222248,
+    "put": 14.471124317734052
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.7,
+    "expiry": "2026-06-19",
+    "strike": 125.0,
+    "call": 6.2221576223637225,
+    "put": 31.89039155584452
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.7,
+    "expiry": "2027-03-19",
+    "strike": 80.0,
+    "call": 34.566706687277275,
+    "put": 16.630616971799867
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.7,
+    "expiry": "2027-03-19",
+    "strike": 100.0,
+    "call": 26.250865052503528,
+    "put": 28.536663916670484
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.7,
+    "expiry": "2027-03-19",
+    "strike": 125.0,
+    "call": 18.847732732577583,
+    "put": 46.34409431225405
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.7,
+    "expiry": "2031-03-17",
+    "strike": 80.0,
+    "call": 55.440356447296736,
+    "put": 44.70705438155425
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.7,
+    "expiry": "2031-03-17",
+    "strike": 100.0,
+    "call": 50.681302243920264,
+    "put": 60.83186182520319
+   },
+   {
+    "rate": -0.005,
+    "dividend_yield": 0.02,
+    "volatility": 0.7,
+    "expiry": "2031-03-17",
+    "strike": 125.0,
+    "call": 45.876039676828086,
+    "put": 81.98924416908876
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.1,
+    "expiry": "2026-03-23",
+    "strike": 80.0,
+    "call": 20.099614284142696,
+    "put": 1.8267186280692627e-63
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.1,
+    "expiry": "2026-03-23",
+    "strike": 100.0,
+    "call": 0.6215318802393998,
+    "put": 0.49771762925423724
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.1,
+    "expiry": "2026-03-23",
+    "strike": 125.0,
+    "call": 0.0,
+    "put": 25.000000000000007
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.1,
+    "expiry": "2026-06-19",
+    "strike": 80.0,
+    "call": 21.332999940722452,
+    "put": 1.0098719817986775e-06
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.1,
+    "expiry": "2026-06-19",
+    "strike": 100.0,
+    "call": 3.0308045153161878,
+    "put": 1.417525411409003
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.1,
+    "expiry": "2026-06-19",
+    "strike": 125.0,
+    "call": 3.7280482351016336e-05,
+    "put": 25.0
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.1,
+    "expiry": "2027-03-19",
+    "strike": 80.0,
+    "call": 24.947539723752453,
+    "put": 0.004851086479710431
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.1,
+    "expiry": "2027-03-19",
+    "strike": 100.0,
+    "call": 8.027933447282987,
+    "put": 2.0460933060275948
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.1,
+    "expiry": "2027-03-19",
+    "strike": 125.0,
+    "call": 0.29744098215707687,
+    "put": 25.0
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.1,
+    "expiry": "2031-03-17",
+    "strike": 80.0,
+    "call": 39.51356594210483,
+    "put": 0.0663594291890166
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.1,
+    "expiry": "2031-03-17",
+    "strike": 100.0,
+    "call": 27.16800192663502,
+    "put": 2.4570820485319214
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.1,
+    "expiry": "2031-03-17",
+    "strike": 125.0,
+    "call": 14.168263739445305,
+    "put": 25.000000003948628
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.25,
+    "expiry": "2026-03-23",
+    "strike": 80.0,
+    "call": 20.099614284163078,
+    "put": 2.0406377788752202e-11
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.25,
+    "expiry": "2026-03-23",
+    "strike": 100.0,
+    "call": 1.4477523774225403,
+    "put": 1.3222006879433053
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.25,
+    "expiry": "2026-03-23",
+    "strike": 125.0,
+    "call": 4.29598864955206e-11,
+    "put": 25.0
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.25,
+    "expiry": "2026-06-19",
+    "strike": 80.0,
+    "call": 21.459585535052298,
+    "put": 0.1289576414132726
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.25,
+    "expiry": "2026-06-19",
+    "strike": 100.0,
+    "call": 5.961715294483822,
+    "put": 4.336681371351389
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.25,
+    "expiry": "2026-06-19",
+    "strike": 125.0,
+    "call": 0.32109456172442624,
+    "put": 25.0
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.25,
+    "expiry": "2027-03-19",
+    "strike": 80.0,
+    "call": 26.20337094365244,
+    "put": 1.3573853212317268
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.25,
+    "expiry": "2027-03-19",
+    "strike": 100.0,
+    "call": 13.163546513194756,
+    "put": 7.300642803489639
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.25,
+    "expiry": "2027-03-19",
+    "strike": 125.0,
+    "call": 4.403353222414242,
+    "put": 25.06630162397019
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.25,
+    "expiry": "2031-03-17",
+    "strike": 80.0,
+    "call": 42.45490264388787,
+    "put": 4.359120407984915
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.25,
+    "expiry": "2031-03-17",
+    "strike": 100.0,
+    "call": 33.4672029359208,
+    "put": 11.10198130665766
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.25,
+    "expiry": "2031-03-17",
+    "strike": 125.0,
+    "call": 24.61437299981286,
+    "put": 26.359463336749478
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.7,
+    "expiry": "2026-03-23",
+    "strike": 80.0,
+    "call": 20.129868196199027,
+    "put": 0.030278764101127557
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.7,
+    "expiry": "2026-03-23",
+    "strike": 100.0,
+    "call": 3.9291593969646494,
+    "put": 3.802471219765694
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.7,
+    "expiry": "2026-03-23",
+    "strike": 125.0,
+    "call": 0.0410148969457137,
+    "put": 25.000315820671574
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.7,
+    "expiry": "2026-06-19",
+    "strike": 80.0,
+    "call": 25.977223138269775,
+    "put": 4.688878456124848
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.7,
+    "expiry": "2026-06-19",
+    "strike": 100.0,
+    "call": 14.886819596534464,
+    "put": 13.263644572482733
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.7,
+    "expiry": "2026-06-19",
+    "strike": 125.0,
+    "call": 6.867605929918104,
+    "put": 30.040324277868926
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.7,
+    "expiry": "2027-03-19",
+    "strike": 80.0,
+    "call": 37.901965792442006,
+    "put": 13.427438866578827
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.7,
+    "expiry": "2027-03-19",
+    "strike": 100.0,
+    "call": 29.476124586266135,
+    "put": 23.810137116457053
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.7,
+    "expiry": "2027-03-19",
+    "strike": 125.0,
+    "call": 21.72369190722853,
+    "put": 39.932836594983456
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.7,
+    "expiry": "2031-03-17",
+    "strike": 80.0,
+    "call": 63.03112792801666,
+    "put": 27.832277745732576
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.7,
+    "expiry": "2031-03-17",
+    "strike": 100.0,
+    "call": 58.82891514808628,
+    "put": 39.58702047607119
+   },
+   {
+    "rate": 0.09,
+    "dividend_yield": 0.02,
+    "volatility": 0.7,
+    "expiry": "2031-03-17",
+    "strike": 125.0,
+    "call": 54.44141855962459,
+    "put": 55.829557734211406
+   }
+  ],
+  "extremes": [
+   {
+    "kind": "put",
+    "spot": 100.0,
+    "strike": 120.0,
+    "days": 3650,
+    "volatility": 0.25,
+    "rate": 0.1,
+    "dividend_yield": 0.03,
+    "npv": 23.00030535295772
+   },
+   {
+    "kind": "call",
+    "spot": 120.0,
+    "strike": 100.0,
+    "days": 3650,
+    "volatility": 0.25,
+    "rate": 0.03,
+    "dividend_yield": 0.1,
+    "npv": 23.00030535295772
+   },
+   {
+    "kind": "put",
+    "spot": 100.0,
+    "strike": 1e-08,
+    "days": 365,
+    "volatility": 0.25,
+    "rate": 0.02,
+    "dividend_yield": 0.02,
+    "npv": 0.0
+   },
+   {
+    "kind": "call",
+    "spot": 100.0,
+    "strike": 1e-07,
+    "days": 365,
+    "volatility": 0.25,
+    "rate": 0.05,
+    "dividend_yield": 0.01,
+    "npv": 99.9999999
+   },
+   {
+    "kind": "call",
+    "spot": 100.0,
+    "strike": 50.0,
+    "days": 365,
+    "volatility": 0.0,
+    "rate": 0.05,
+    "dividend_yield": 0.01,
+    "npv": 51.44351214988111
+   },
+   {
+    "kind": "put",
+    "spot": 100.0,
+    "strike": 120.0,
+    "days": 14600,
+    "volatility": 0.0,
+    "rate": 0.01,
+    "dividend_yield": 0.5,
+    "npv": 108.9809045611846
+   },
+   {
+    "kind": "put",
+    "spot": 100.0,
+    "strike": 120.0,
+    "days": 365,
+    "volatility": 0.0,
+    "rate": 0.05,
+    "dividend_yield": 0.01,
+    "npv": 20.0
+   },
+   {
+    "kind": "put",
+    "spot": 100.0,
+    "strike": 120.0,
+    "days": 365,
+    "volatility": 0.0,
+    "rate": 0.0,
+    "dividend_yield": 0.05,
+    "npv": 24.877057549928608
+   },
+   {
+    "kind": "put",
+    "spot": 100.0,
+    "strike": 120.0,
+    "days": 365,
+    "volatility": 0.01,
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "npv": 23.683037599828786
+   },
+   {
+    "kind": "call",
+    "spot": 100.0,
+    "strike": 100.0,
+    "days": 365,
+    "volatility": 0.005,
+    "rate": 0.03,
+    "dividend_yield": 0.05,
+    "npv": 0.02296373248816005
+   },
+   {
+    "kind": "put",
+    "spot": 1e-06,
+    "strike": 120.0,
+    "days": 365,
+    "volatility": 0.25,
+    "rate": -0.075,
+    "dividend_yield": 0.05,
+    "npv": 129.34609715492635
+   },
+   {
+    "kind": "call",
+    "spot": 1e-06,
+    "strike": 120.0,
+    "days": 365,
+    "volatility": 0.25,
+    "rate": 0.075,
+    "dividend_yield": 0.05,
+    "npv": 0.0
+   },
+   {
+    "kind": "put",
+    "spot": 100.0,
+    "strike": 120.0,
+    "days": 1,
+    "volatility": 0.25,
+    "rate": 0.05,
+    "dividend_yield": 0.0,
+    "npv": 20.0
+   },
+   {
+    "kind": "put",
+    "spot": 100.0,
+    "strike": 100.0,
+    "days": 1,
+    "volatility": 0.25,
+    "rate": 0.05,
+    "dividend_yield": 0.0,
+    "npv": 0.515825054108322
+   },
+   {
+    "kind": "call",
+    "spot": 100.0,
+    "strike": 100.0,
+    "days": 365,
+    "volatility": 0.25,
+    "rate": 0.0,
+    "dividend_yield": 0.025,
+    "npv": 8.865365198287916
+   },
+   {
+    "kind": "call",
+    "spot": 100.0,
+    "strike": 100.0,
+    "days": 365,
+    "volatility": 0.25,
+    "rate": 0.05,
+    "dividend_yield": 0.0,
+    "npv": 12.335998930368724
+   },
+   {
+    "kind": "call",
+    "spot": 10000000000.0,
+    "strike": 100.0,
+    "days": 365,
+    "volatility": 0.25,
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "npv": 9999999900.0
+   },
+   {
+    "kind": "call",
+    "spot": 100.0,
+    "strike": 10000000000.0,
+    "days": 365,
+    "volatility": 0.25,
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "npv": 0.0
+   },
+   {
+    "kind": "call",
+    "spot": 100.0,
+    "strike": 100.0,
+    "days": 365,
+    "volatility": 5.0,
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "npv": 96.483948958636
+   },
+   {
+    "kind": "call",
+    "spot": 100.0,
+    "strike": 100.0,
+    "days": 365,
+    "volatility": 0.25,
+    "rate": 0.1,
+    "dividend_yield": 2.0,
+    "npv": 0.5996302592424388
+   },
+   {
+    "kind": "call",
+    "spot": 100.0,
+    "strike": 100.0,
+    "days": 62050,
+    "volatility": 0.25,
+    "rate": 0.01,
+    "dividend_yield": 0.002,
+    "npv": 80.39025025748356
+   },
+   {
+    "kind": "put",
+    "spot": 100.0,
+    "strike": 90.0,
+    "days": 547,
+    "volatility": 0.4,
+    "rate": 0.5,
+    "dividend_yield": -0.5,
+    "npv": 0.7450579086681479
+   },
+   {
+    "kind": "put",
+    "spot": 100.0,
+    "strike": 90.0,
+    "days": 547,
+    "volatility": 0.4,
+    "rate": 1e-06,
+    "dividend_yield": -0.05,
+    "npv": 11.773366998497968
+   }
+  ]
+ }
+}

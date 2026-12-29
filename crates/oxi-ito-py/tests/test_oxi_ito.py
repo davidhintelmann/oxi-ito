@@ -571,6 +571,125 @@ def test_european_options_match_quantlib():
                 assert getattr(value, name) == pytest.approx(expected, abs=1e-9, rel=1e-11), name
 
 
+def test_american_options_match_quantlib():
+    data = fixture("american_options")
+    base = oi.Market(date.fromisoformat(data["as_of"]))
+    for case in data["cases"][::3]:
+        market = base.with_flat_curve("USD", case["rate"]).with_underlying(
+            "X", data["spot"], discount_curve="USD", dividend_yield=case["dividend_yield"],
+            volatility=case["volatility"])
+        for kind in ("call", "put"):
+            option = oi.AmericanOption(
+                "X", kind, strike=case["strike"], expiry=date.fromisoformat(case["expiry"]))
+            assert option.price(market).npv == pytest.approx(case[kind], abs=1e-4)
+            assert option.price(market, precise=True).npv == pytest.approx(case[kind], abs=1e-6)
+
+
+def test_digital_and_barrier_options_match_quantlib():
+    data = fixture("digital_and_barrier_options")
+    markets = [
+        oi.Market(date.fromisoformat(data["as_of"])).with_flat_curve("USD", m["rate"])
+        .with_underlying("X", data["spot"], discount_curve="USD",
+                         dividend_yield=m["dividend_yield"], volatility=m["volatility"])
+        for m in data["markets"]]
+
+    def check(option, case, name):
+        npv = option.price(markets[case["market"]]).npv
+        if case[name] is not None:
+            assert npv == pytest.approx(case[name], abs=1e-8), (option, case)
+
+    for case in data["digitals"]:
+        check(oi.DigitalOption("X", case["kind"], strike=case["strike"], payout=case["payout"],
+                               expiry=date.fromisoformat(case["expiry"])), case, "npv")
+    for case in data["touches"]:
+        terms = {"expiry": date.fromisoformat(case["expiry"]), "payout": case["payout"],
+                 "lower": case["lower"], "upper": case["upper"]}
+        check(oi.TouchOption("X", "one_touch", **terms), case, "one_touch")
+        check(oi.TouchOption("X", "one_touch", paid="expiry", **terms), case, "one_touch_at_expiry")
+        check(oi.TouchOption("X", "no_touch", **terms), case, "no_touch")
+    for case in data["barriers"]:
+        check(oi.BarrierOption("X", case["kind"], case["knock"], strike=case["strike"],
+                               expiry=date.fromisoformat(case["expiry"]), rebate=case["rebate"],
+                               lower=case["lower"], upper=case["upper"]), case, "npv")
+
+
+def test_american_digital_and_barrier_options():
+    def with_smile(middle):
+        return options_market().with_volatility(
+            "ACME", {date(2027, 6, 18): {80: 0.32, 100: middle, 125: 0.21}})
+
+    market = with_smile(0.25)
+    expiry = date(2026, 12, 18)
+    put = oi.AmericanOption("ACME", "put", strike=110, expiry=expiry, quantity=5)
+    value = put.price(market)
+    european = oi.EuropeanOption("ACME", "put", strike=110, expiry=expiry, quantity=5)
+    assert value.npv > european.price(market).npv
+    found = put.implied_volatility(market, value.npv / 5)
+    assert found == pytest.approx(market.volatility("ACME", expiry, 110), abs=1e-9)
+    with pytest.raises(oi.InvalidInputError, match="without any volatility"):
+        put.implied_volatility(market, 9.0)
+
+    digital = oi.DigitalOption("ACME", "call", strike=100, expiry=expiry, payout=50)
+    asset = oi.DigitalOption("ACME", "call", strike=100, expiry=expiry, payout="asset")
+    assert (digital.payout, asset.payout) == (50.0, "asset")
+    call = oi.EuropeanOption("ACME", "call", strike=100, expiry=expiry)
+    parts = asset.price(market).npv - 2 * digital.price(market).npv
+    assert parts == pytest.approx(call.price(market).npv, abs=1e-12)
+
+    knock = oi.BarrierOption("ACME", "call", "OUT", strike=100, expiry=expiry, lower=85,
+                             upper=130, rebate=2, rebate_paid="expiry", watched="daily")
+    assert (knock.kind, knock.knock, knock.strike, knock.lower, knock.upper) == (
+        "call", "out", 100.0, 85.0, 130.0)
+    assert (knock.rebate, knock.rebate_paid, knock.watched) == (2.0, "expiry", "daily")
+    touch = oi.TouchOption("EURUSD", "no_touch", expiry=expiry, lower=1.1, upper=1.25,
+                           payout=1e6, quantity=-1)
+    assert (touch.pays_on, touch.paid, touch.watched, touch.lower, touch.upper) == (
+        "no_touch", "expiry", "continuously", 1.1, 1.25)
+    assert touch.payout == 1e6 and touch.price(market).npv < 0
+
+    book = [put, digital, asset, knock]
+    npvs = oi.price_many([*book, touch], market)
+    assert list(npvs) == [option.price(market).npv for option in [*book, touch]]
+    for option in book:
+        assert option.underlying == "ACME" and option.expiry == expiry
+        assert "ACME" in repr(option)
+        slopes = option.volatility_sensitivities(market)
+        assert list(slopes) == list(market.volatility_quotes("ACME"))
+        up, down = (option.price(with_smile(0.25 + by)).npv for by in (1e-5, -1e-5))
+        assert list(slopes.values())[1] == pytest.approx((up - down) / 2e-5, rel=1e-4)
+        for label, slope in option.quote_sensitivities(market, "SOFR").items():
+            quote = market.quotes("SOFR")[label]
+            up, down = (option.price(market.with_quote("SOFR", label, quote + by)).npv
+                        for by in (1e-5, -1e-5))
+            assert slope == pytest.approx((up - down) / 2e-5, abs=2e-2)
+    rows = np.array([list(market.quotes("SOFR").values())] * 3) + [[0.0], [1e-3], [2e-3]]
+    assert np.all(np.diff(oi.scenarios(put, market, "SOFR", rows)) < 0)
+
+
+@pytest.mark.parametrize("make, message", [
+    (lambda t: oi.BarrierOption("X", "call", "out", strike=1, **t), "lower or an upper"),
+    (lambda t: oi.BarrierOption("X", "call", "up", strike=1, lower=1, **t), "knocks"),
+    (lambda t: oi.BarrierOption("X", "call", "in", strike=1, lower=2, upper=1, **t), "must be below"),
+    (lambda t: oi.BarrierOption("X", "call", "in", strike=1, lower=1, rebate_paid="now", **t),
+     "rebate_paid"),
+    (lambda t: oi.TouchOption("X", "no_touch", lower=1, paid="touch", **t), "at expiry"),
+    (lambda t: oi.TouchOption("X", "touch", lower=1, **t), "one_touch"),
+    (lambda t: oi.TouchOption("X", "one_touch", lower=1, watched="hourly", **t), "watched"),
+    (lambda t: oi.DigitalOption("X", "put", strike=1, payout="gold", **t), "payout"),
+    (lambda t: oi.AmericanOption("X", "put", strike=0, **t), "strike"),
+])
+def test_bad_option_terms(make, message):
+    with pytest.raises(oi.InvalidInputError, match=message):
+        make({"expiry": date(2027, 1, 4)})
+
+
+def test_american_options_with_two_boundaries():
+    market = oi.Market(date(2026, 3, 16)).with_flat_curve("CHF", -0.01).with_underlying(
+        "X", 100, discount_curve="CHF", dividend_yield=-0.03, volatility=0.2)
+    with pytest.raises(oi.UnsupportedError, match="both rates are negative"):
+        oi.AmericanOption("X", "put", strike=100, expiry=date(2027, 3, 16)).price(market)
+
+
 def test_options():
     market = options_market()
     assert market.underlying_names == ["ACME", "EURUSD"]
