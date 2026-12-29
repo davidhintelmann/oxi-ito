@@ -1062,6 +1062,13 @@ def finite_differences():
                     option.setPricingEngine(
                         ql.FdBlackScholesVanillaEngine(process, paid, 2000, 1600, 2))
                     result[name] = option.NPV()
+                    # The dividends are taken from the spot price at once, and the rest has
+                    # the volatility. That is how quoted volatilities are read.
+                    if market["dividends"] and name != "bermudan":
+                        option.setPricingEngine(ql.FdBlackScholesVanillaEngine(
+                            process, paid, 2000, 1600, 2, ql.FdmSchemeDesc.Douglas(), False, -1.0,
+                            ql.FdBlackScholesVanillaEngine.Escrowed))
+                        result[name + "_escrowed"] = option.NPV()
                 for name, barrier, level in (("above_75", ql.Barrier.DownOut, 75.0),
                                              ("below_130", ql.Barrier.UpOut, 130.0)):
                     option = ql.BarrierOption(barrier, level, 0.0, payoff,

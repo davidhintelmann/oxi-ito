@@ -621,6 +621,8 @@ impl Market {
     /// `cash_dividends` gives amounts per share by ex-dividend date, on which the price
     /// drops by that amount. They come on top of a dividend yield or curve. Options
     /// that expire on or after such a date are valued by finite differences.
+    /// Volatilities by strike are then read as options are quoted, by Black's formula
+    /// on the forward. One volatility for all strikes is that of the price itself.
     #[pyo3(signature = (name, spot, *, discount_curve, dividend_yield=None, dividend_curve=None,
         cash_dividends=None, volatility=None))]
     #[allow(clippy::too_many_arguments)]
@@ -743,7 +745,8 @@ impl Market {
     /// Between expiries, total variance is linear in time. The first volatility also
     /// applies before its expiry, and the last one after it if `extrapolate` is true.
     /// Between strikes, variance is "linear", or a "cubic" spline if `strikes` says
-    /// so. Beyond the first and last strike, volatility stays the same. `day_count`
+    /// so. Beyond the first and last strike, the slope of the smile fades over about one
+    /// standard deviation of the price. `day_count`
     /// measures time from the evaluation date.
     #[pyo3(signature = (underlying, volatility, *, strikes="linear", day_count="ACT/365F",
         extrapolate=false))]
@@ -793,7 +796,7 @@ impl Market {
     /// strikes for which it was given.
     ///
     /// Returns what was found, so an empty list is good news. Volatilities between
-    /// the strikes are not checked.
+    /// the strikes are not checked. Local volatility needs a surface that passes.
     fn volatility_arbitrage(
         &self,
         py: Python<'_>,
@@ -802,6 +805,17 @@ impl Market {
         let found = py.detach(|| self.0.volatility_arbitrage(underlying));
         let found = found.map_err(raise)?.into_iter();
         Ok(found.map(volatility::Arbitrage).collect())
+    }
+
+    /// Change the volatility quotes of an underlying as little as possible, so that
+    /// `volatility_arbitrage` finds nothing.
+    ///
+    /// "Little" is measured by the sum of squared changes. Quotes without arbitrage stay
+    /// exactly as they are. Compare `volatility_quotes` before and after to see what
+    /// moved: a large change often means that a quote is old or wrong.
+    fn with_arbitrage_removed(&self, py: Python<'_>, underlying: &str) -> PyResult<Self> {
+        let market = py.detach(|| self.0.with_arbitrage_removed(underlying));
+        market.map(Self).map_err(raise)
     }
 
     /// The strike at which a "call" or "put" has a delta of a given size, such as

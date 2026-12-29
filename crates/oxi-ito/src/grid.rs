@@ -520,11 +520,25 @@ impl Claim {
     }
 }
 
+/// The distribution of the price at a moment.
+///
+/// Dividends still to come have a known value, below which the price cannot fall. The
+/// variance is that of the rest of the price.
+#[derive(Debug, Clone)]
+pub(crate) struct Moment<T> {
+    /// Forward value of the rest.
+    pub(crate) risky: T,
+    /// Value of the dividends to come.
+    pub(crate) floor: T,
+    /// Total implied variance of the rest, by node.
+    pub(crate) variances: Vec<T>,
+}
+
 /// What a local volatility has to agree with at the end of a step.
 pub(crate) struct Target<T> {
-    pub(crate) forward: T,
-    /// Total implied variance up to then, by node.
-    pub(crate) variances: Vec<T>,
+    pub(crate) end: Moment<T>,
+    /// The same once a dividend is paid then.
+    pub(crate) after: Option<Moment<T>>,
     /// Time up to the end of the step, and length of the step, over the whole time.
     pub(crate) time: f64,
     pub(crate) length: f64,
@@ -539,24 +553,38 @@ const REPAIR: f64 = 60.0;
 const PHASE: f64 = 0.5;
 
 /// Sets the spread of every step to the local volatility that agrees with implied
-/// variances.
+/// variances. `start` is the distribution today.
 ///
 /// This is Dupire's formula, with derivatives in the strike taken on the mesh. What the
 /// steps so far have missed of the values of European options is added little by
 /// little, so that the mesh returns these values as far as they allow no arbitrage.
 /// Adding it at once would make the spread uneven, which spoils deltas and gammas.
-pub(crate) fn calibrate<T: Real>(mesh: &Mesh, steps: &mut [Step<T>], targets: &[Target<T>]) {
+pub(crate) fn calibrate<T: Real>(
+    mesh: &Mesh,
+    steps: &mut [Step<T>],
+    start: &Moment<T>,
+    targets: &[Target<T>],
+) {
     let (prices, count) = (&mesh.prices, mesh.len());
     let zero = T::from(0.0);
-    let logs: Vec<f64> = prices.iter().map(|p| p.ln()).collect();
+    // Logarithms of the rest of the price at each node, if it can get there.
+    let measure = |floor: T| -> Vec<Option<T>> {
+        let one = |&p: &f64| (p > floor.value()).then(|| (-floor + p).ln());
+        prices.iter().map(one).collect()
+    };
+    let mut start = start;
+    let mut logs = measure(start.floor);
     let mut chances = vec![zero; count];
     chances[mesh.spot] = 1.0.into();
-    // Implied variances and option values at the start of the step.
-    let mut variances = vec![zero; count];
+    // Option values at the start of the step.
     let mut values: Option<Vec<T>> = None;
     for (step, target) in steps.iter_mut().zip(targets) {
-        let (forward, next) = (target.forward, &target.variances);
-        let growth = -step.fall.ln();
+        let (end, next) = (&target.end, &target.end.variances);
+        let same_floor = end.floor.value() == 0.0 && start.floor.value() == 0.0;
+        let before_logs = (!same_floor).then(|| std::mem::replace(&mut logs, measure(end.floor)));
+        // How far the forward of the rest moves.
+        let growth = (end.risky / start.risky).ln();
+        let centre = end.risky.ln();
 
         // What options are worth at the prices where the steps so far arrived: puts up
         // to the spot price and calls above it.
@@ -581,24 +609,33 @@ pub(crate) fn calibrate<T: Real>(mesh: &Mesh, steps: &mut [Step<T>], targets: &[
         let mut spreads = vec![zero; count];
         for i in 1..count - 1 {
             let w = next[i];
-            let (l, r) = (logs[i] - logs[i - 1], logs[i + 1] - logs[i]);
+            let (Some(before), Some(own), Some(after)) = (logs[i - 1], logs[i], logs[i + 1]) else {
+                continue;
+            };
+            let rest = -end.floor + prices[i];
+            let (l, r) = (own - before, after - own);
             let (before, after) = ((w - next[i - 1]) / l, (next[i + 1] - w) / r);
             let slope = (before * r + after * l) / (l + r);
-            let bend = (after - before) * (2.0 / (l + r));
-            let y = -(forward / prices[i]).ln();
+            let bend = (after - before) * 2.0 / (l + r);
+            let y = own - centre;
             // Chance of the price over that without a smile.
             let ratio = y / w;
             let relative = -(ratio * slope)
                 + 1.0
                 + (ratio * ratio - T::from(1.0) / w - 0.25) * slope * slope * 0.25
                 + bend * 0.5;
-            let square = 0.5 * prices[i] * prices[i];
-            let mut found = (w - variances[i] + slope * growth) * square / relative;
+            let square = rest * rest * 0.5;
+            // The node moves against the forward of the rest.
+            let moved = match &before_logs {
+                Some(before) => before[i].map_or(zero, |b| own - b) - growth,
+                None => -growth,
+            };
+            let mut found = (w - start.variances[i] - slope * moved) * square / relative;
 
             let (l, r) = (prices[i] - prices[i - 1], prices[i + 1] - prices[i]);
             let d2 = -(y / w.sqrt()) - w.sqrt() * 0.5;
             let normal = (d2 * d2 * -0.5).exp() * (0.5 * std::f64::consts::FRAC_1_PI).sqrt();
-            let chance = relative * normal * (0.5 * (l + r) / prices[i]) / w.sqrt();
+            let chance = relative * normal * (0.5 * (l + r)) / (rest * w.sqrt());
             if chance.value() > RARE {
                 found += missed[i] * (repair * 0.5 * (l + r)) / chance;
             }
@@ -615,15 +652,39 @@ pub(crate) fn calibrate<T: Real>(mesh: &Mesh, steps: &mut [Step<T>], targets: &[
         }
         step.spread = Spread::Nodes(spreads);
         chances = Rows::new(mesh, step).transposed().solve(&chances, |_| None);
+        if step.event.drop > 0.0 {
+            // The opposite of what the drop does to values.
+            let mut dropped = vec![zero; count];
+            for (&price, &chance) in prices.iter().zip(&chances) {
+                let (first, weights) = mesh.interpolation(price - step.event.drop);
+                for (x, weight) in dropped[first..].iter_mut().zip(weights) {
+                    *x += chance * weight;
+                }
+            }
+            chances = dropped;
+        }
+        start = target.after.as_ref().unwrap_or(end);
+        if target.after.is_some() {
+            logs = measure(start.floor);
+        }
         let value = |i: usize| {
             let kind = if i <= mesh.spot {
                 OptionKind::Put
             } else {
                 OptionKind::Call
             };
-            black(kind, forward, prices[i], next[i].sqrt(), 1.0.into())
+            let rest = -start.floor + prices[i];
+            if rest.value() <= 0.0 {
+                return zero;
+            }
+            rest * black(
+                kind,
+                start.risky / rest,
+                1.0,
+                start.variances[i].sqrt(),
+                1.0.into(),
+            )
         };
         values = Some((0..count).map(value).collect());
-        variances.clone_from(next);
     }
 }

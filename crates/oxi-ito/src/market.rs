@@ -507,7 +507,7 @@ impl Market {
 
     /// Share of the price of an underlying that is not paid out by the settlement
     /// of an expiry.
-    fn kept(&self, underlying: &str) -> impl Fn(Date) -> Result<f64> {
+    pub(crate) fn kept(&self, underlying: &str) -> impl Fn(Date) -> Result<f64> {
         move |expiry| {
             let found = self.underlying(underlying)?;
             found.dividend_discount(self, found.settlement(expiry)?)
@@ -547,8 +547,8 @@ impl Market {
         expiry: Date,
         quotes: &'a [T],
         lift: bool,
-        forward: &'a dyn Fn() -> Result<T>,
-        kept: &'a dyn Fn(Date) -> Result<T>,
+        forward: &dyn Fn() -> Result<T>,
+        kept: &dyn Fn(Date) -> Result<T>,
     ) -> Result<Slice<'a, T>> {
         let surface = self.surface(underlying)?;
         let query = self.query(
@@ -564,16 +564,16 @@ impl Market {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn query<'a, T: Real>(
+    fn query<'a, 'f, T: Real>(
         &'a self,
         (underlying, surface): (&str, &'a Surface),
         expiry: Date,
         strike: Option<f64>,
         quotes: &'a [T],
         lift: bool,
-        forward: &'a dyn Fn() -> Result<T>,
-        kept: &'a dyn Fn(Date) -> Result<T>,
-    ) -> Result<Query<'a, T>> {
+        forward: &'f dyn Fn() -> Result<T>,
+        kept: &'f dyn Fn(Date) -> Result<T>,
+    ) -> Result<Query<'a, 'f, T>> {
         let as_of = self.0.as_of;
         if expiry < as_of {
             return Err(Error::OutOfRange(format!(

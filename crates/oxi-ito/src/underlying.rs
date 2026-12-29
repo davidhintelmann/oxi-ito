@@ -115,8 +115,8 @@ impl Underlying {
     /// value on that day.
     ///
     /// All options on this underlying are then valued by the
-    /// [`FiniteDifferenceEngine`](crate::FiniteDifferenceEngine), where volatility is
-    /// that of the price between dividends.
+    /// [`FiniteDifferenceEngine`](crate::FiniteDifferenceEngine), which says how it
+    /// reads volatilities.
     pub fn with_cash_dividends(mut self, dividends: &[(Date, f64)]) -> Result<Self> {
         if self.pair.is_some() {
             return Err(Error::invalid("a currency pays no cash dividends"));

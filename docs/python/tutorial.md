@@ -267,6 +267,21 @@ print(call.volatility_sensitivities(smiles))   # one entry per quote
 print(smiles.volatility_arbitrage("ACME"))     # empty: these quotes are consistent
 ```
 
+Beyond the first and last strike, the smile goes on for a while and levels off.
+
+Quotes from a real market can contradict each other, because some are old or far from the
+last trade. `with_arbitrage_removed` changes them as little as possible until they agree:
+
+```python
+wrong = smiles.with_volatility_quote("ACME", "2027-06-18 100", 0.20)
+print(wrong.volatility_arbitrage("ACME"))
+repaired = wrong.with_arbitrage_removed("ACME")
+before, after = (m.volatility_quotes("ACME") for m in (wrong, repaired))
+print({label: after[label] - before[label] for label in before})
+```
+
+A large change is a reason to look at the quote.
+
 Greeks keep the volatility at the option's strike as it is when the spot price moves.
 
 For a model of your own, give a function of the years to expiry and the strike:
@@ -415,11 +430,12 @@ Keep in mind:
 - With the default 200 prices and 200 steps, values of options up to about a year are within
   a few thousandths for a price of 100. `FiniteDifferences(prices=800, steps=800)` is about
   ten times more accurate and about ten times slower.
-- Local volatility needs a surface without arbitrage. Check `volatility_arbitrage` first:
-  where quotes contradict each other, it is only as close as it can be. Use
-  `strikes="cubic"`, because straight lines bend at every quote.
-- Local volatility and cash dividends cannot be combined yet if volatility depends on the
-  strike.
+- Local volatility needs quotes without arbitrage, and is an error otherwise. See
+  `with_arbitrage_removed` above. Use `strikes="cubic"`, because straight lines bend at every
+  quote, and a sharp bend can put prices there a point of volatility off.
+- With cash dividends, volatilities by strike are read as options are quoted: by Black's
+  formula on the forward. One volatility for all strikes is that of the share price
+  itself, which gives slightly higher option values.
 
 ## Price currency options
 

@@ -81,6 +81,8 @@ mod money_market;
 mod option;
 mod payoff;
 mod plan;
+mod repair;
+mod rest;
 mod smile;
 mod spec;
 mod swap;

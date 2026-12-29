@@ -9,11 +9,11 @@ use std::sync::Arc;
 
 use oxi_ito::OptionKind::{Call, Put};
 use oxi_ito::{
-    AmericanEngine, AmericanOption, Barrier, BarrierOption, BermudanOption, BlackScholesEngine,
-    CustomPayoff, CustomVolatility, Date, DayCount, DeltaConvention, DeltaSmile, DigitalOption,
-    DiscountCurve, Error, EuropeanOption, FiniteDifferenceEngine, Instrument, Knock, Market,
-    OptionKind, OptionValue, OvernightIndex, PayoffOption, Payout, PricingEngine, Result,
-    TouchOption, Underlying, Volatility, black_volatility,
+    AmericanEngine, AmericanOption, ArbitrageKind, Barrier, BarrierOption, BermudanOption,
+    BlackScholesEngine, CustomPayoff, CustomVolatility, Date, DayCount, DeltaConvention,
+    DeltaSmile, DigitalOption, DiscountCurve, Error, EuropeanOption, FiniteDifferenceEngine,
+    Instrument, Knock, Market, OptionKind, OptionValue, OvernightIndex, PayoffOption, Payout,
+    PricingEngine, Result, TouchOption, Underlying, Volatility, black_price, black_volatility,
 };
 use serde_json::Value;
 
@@ -133,6 +133,58 @@ fn values_match_quantlib() {
     // QuantLib's grid for barriers is this far from its own closed form.
     for errors in &worst[3..] {
         assert!(errors.iter().all(|&x| x < 6e-3), "{worst:?}");
+    }
+}
+
+#[test]
+fn quoted_volatilities_match_quantlibs_escrowed_dividends() {
+    let text = include_str!("../../../fixtures/finite_differences.json");
+    let file: Value = serde_json::from_str(text).unwrap();
+    let data = &file["data"];
+    let mut worst = [[0.0f64; 2]; 2];
+    for case in data["cases"].as_array().unwrap() {
+        let terms = &data["markets"][num(&case["market"]) as usize];
+        let (Some(rate), true) = (
+            terms["rate"].as_f64(),
+            case.get("american_escrowed").is_some(),
+        ) else {
+            continue;
+        };
+        let kind: OptionKind = case["kind"].as_str().unwrap().parse().unwrap();
+        let (strike, expiry) = (num(&case["strike"]), d(case["expiry"].as_str().unwrap()));
+        let share = Underlying::new(100.0, "r").unwrap();
+        let share = share
+            .with_dividend_yield(num(&terms["dividend_yield"]))
+            .unwrap();
+        let share = share
+            .with_cash_dividends(&nodes(&terms["dividends"]))
+            .unwrap();
+        let quotes = vec![(strike, num(&terms["volatility"]))];
+        let market = Market::new(d(data["as_of"].as_str().unwrap()))
+            .with_curve("r", flat(rate))
+            .with_underlying("S", share)
+            .with_volatility("S", Volatility::by_strike(&[(expiry, quotes)]).unwrap())
+            .unwrap();
+        let european = EuropeanOption::new("S", kind, strike, expiry).unwrap();
+        let american = AmericanOption::new("S", kind, strike, expiry).unwrap();
+        for (j, engine) in [GRID(), FiniteDifferenceEngine::precise()]
+            .into_iter()
+            .enumerate()
+        {
+            let npv = engine.price(&european, &market).unwrap().npv;
+            let gap = (npv - num(&case["european_escrowed"])).abs();
+            worst[0][j] = worst[0][j].max(gap);
+            let npv = engine.price(&american, &market).unwrap().npv;
+            let gap = (npv - num(&case["american_escrowed"])).abs();
+            worst[1][j] = worst[1][j].max(gap);
+        }
+    }
+    println!("{worst:?}");
+    for [standard, precise] in worst {
+        assert!(
+            standard > 0.0 && standard < 3e-3 && precise < 5e-4,
+            "{worst:?}"
+        );
     }
 }
 
@@ -366,18 +418,13 @@ fn local_volatility_returns_the_quotes() {
             .unwrap();
         let local = GRID().with_local_volatility();
         for (expiry, smile) in &smiles {
-            for &(strike, quote) in smile {
+            for &(strike, _) in smile {
                 let kind = if strike < 100.0 { Put } else { Call };
                 let option = EuropeanOption::new("S", kind, strike, *expiry).unwrap();
                 let exact = option.price(&market).unwrap();
                 let ours = local.price(&option, &market).unwrap();
                 let gap = (ours.npv - exact.npv) / exact.vega;
-                // Below the lowest strike volatility stays the same, which allows arbitrage.
-                let limit = if Some(&(strike, quote)) == smile.first() {
-                    6e-3
-                } else {
-                    1e-4
-                };
+                let limit = 1e-4;
                 assert!(gap.abs() < limit, "{name} {expiry} {strike}: {gap}");
             }
         }
@@ -414,12 +461,27 @@ fn quoted_market() -> Market {
         .with_underlying(
             "D",
             share
+                .clone()
                 .with_cash_dividends(&[(d("2026-08-13"), 3.0)])
                 .unwrap(),
         )
         .with_volatility(
             "D",
             Volatility::by_expiry(&[(d("2026-06-19"), 0.3), (d("2027-06-18"), 0.25)]).unwrap(),
+        )
+        .unwrap()
+        .with_underlying(
+            "G",
+            share
+                .with_cash_dividends(&[(d("2026-08-13"), 3.0), (d("2027-02-11"), 2.0)])
+                .unwrap(),
+        )
+        .with_volatility(
+            "G",
+            Volatility::by_strike(&smiles)
+                .unwrap()
+                .with_cubic_strikes()
+                .unwrap(),
         )
         .unwrap()
         .with_underlying("EURUSD", pair)
@@ -502,6 +564,15 @@ fn sensitivities_match_differences() {
     check!(
         "EURUSD",
         knock_out("EURUSD", 1.16, 1.12).with_finite_differences(local)
+    );
+    results.push(check!("G", american("G", Call, 95.0)));
+    check!(
+        "G",
+        american("G", Put, 105.0).with_finite_differences(local)
+    );
+    check!(
+        "G",
+        knock_out("G", 95.0, 85.0).with_finite_differences(local)
     );
     let digital = DigitalOption::new("D", Call, 100.0, expiry, Payout::Cash(20.0)).unwrap();
     results.push(check!("D", digital));
@@ -745,11 +816,11 @@ fn cash_dividends_lower_the_price() {
     let smile = Volatility::by_strike(&[(expiry, smile)]).unwrap();
     let on_smile = paying.with_volatility("S", smile).unwrap();
     assert!(put.price(&on_smile).is_ok());
-    refused(
+    assert!(
         GRID()
             .with_local_volatility()
             .price(&put, &on_smile)
-            .unwrap_err(),
+            .is_ok()
     );
     let whole = plain.with_underlying("S", share(200.0));
     assert!(whole.forward("S", expiry).is_err());
@@ -786,4 +857,219 @@ fn two_exercise_boundaries() {
 
 fn market_with(r: f64, q: f64) -> Market {
     market(100.0, r, q, 0.15)
+}
+
+/// A market with cash dividends before, on and after the expiries of its volatilities.
+fn paying_market(volatility: Volatility) -> Market {
+    let dividends = [
+        (d("2026-05-14"), 2.5),
+        (d("2026-12-18"), 2.5),
+        (d("2027-05-13"), 3.0),
+    ];
+    let share = Underlying::new(100.0, "r").unwrap();
+    let share = share.with_dividend_yield(0.01).unwrap();
+    market(100.0, 0.04, 0.01, 0.2)
+        .with_underlying("S", share.with_cash_dividends(&dividends).unwrap())
+        .with_volatility("S", volatility)
+        .unwrap()
+}
+
+/// Price of a European option from the volatility quoted for it.
+fn as_quoted(market: &Market, kind: OptionKind, strike: f64, expiry: Date) -> f64 {
+    let years = f64::from(expiry.unix_days() - market.as_of().unix_days()) / 365.0;
+    let volatility = market.volatility("S", expiry, Some(strike)).unwrap();
+    let discount = market.curve("r").unwrap().discount(expiry).unwrap();
+    let forward = market.forward("S", expiry).unwrap();
+    black_price(kind, forward, strike, volatility, years, discount).unwrap()
+}
+
+#[test]
+fn quoted_volatilities_are_those_of_the_forward() {
+    let smile = |a: f64| vec![(75.0, a + 0.07), (100.0, a), (130.0, a - 0.02)];
+    let dates = ["2026-04-17", "2026-12-18", "2027-06-18"].map(d);
+    let smiles = [0.27, 0.26, 0.25].map(smile);
+    let smiles: Vec<_> = dates.into_iter().zip(smiles).collect();
+    let cubic = Volatility::by_strike(&smiles).unwrap();
+    let market = paying_market(cubic.with_cubic_strikes().unwrap());
+    let local = GRID().with_local_volatility();
+    let between = d("2026-10-16");
+    for expiry in dates {
+        for (kind, strike) in [(Put, 75.0), (Put, 90.0), (Call, 100.0), (Call, 130.0)] {
+            let option = EuropeanOption::new("S", kind, strike, expiry).unwrap();
+            let exact = as_quoted(&market, kind, strike, expiry);
+            // One volatility for the option, and all of them together.
+            for value in [option.price(&market), local.price(&option, &market)] {
+                let value = value.unwrap();
+                assert!(
+                    (value.npv - exact).abs() < 1.5e-3,
+                    "{option:?} {value:?} {exact}"
+                );
+            }
+            let implied = option.implied_volatility(&market, exact).unwrap();
+            let quote = market.volatility("S", expiry, Some(strike)).unwrap();
+            assert!((implied - quote).abs() < 1e-3, "{implied} {quote}");
+        }
+    }
+    // Between expiries, the smile moves with the dividends. Prices at a strike then fall by
+    // the drop, and no profit is left in calls that expire just before and after.
+    let ex = d("2026-05-14");
+    let call = |strike, expiry| {
+        let option = EuropeanOption::new("S", Call, strike, expiry).unwrap();
+        local.price(&option, &market).unwrap().npv
+    };
+    let gap = call(100.0, ex.add_days(-1).unwrap()) - call(97.5, ex);
+    assert!(gap.abs() < 0.05, "{gap}");
+    let put = EuropeanOption::new("S", Put, 95.0, between).unwrap();
+    assert!(local.price(&put, &market).is_ok());
+}
+
+/// If the price without its dividends has one constant volatility, that is the local
+/// volatility too. Each option with the surface of this model must be worth the same as
+/// with the one volatility.
+#[test]
+fn local_volatility_with_dividends_reproduces_a_known_model() {
+    let expiry = d("2027-06-18");
+    let flat = |v: f64| Volatility::by_strike(&[(expiry, vec![(100.0, v)])]).unwrap();
+    let model = paying_market(flat(0.25));
+    let mut smiles = Vec::new();
+    for date in ["2026-04-17", "2026-07-17", "2026-12-18", "2027-03-19"].map(d) {
+        let years = f64::from(date.unix_days() - model.as_of().unix_days()) / 365.0;
+        let curve = model.curve("r").unwrap();
+        let grown = |from: Date, to: Date| {
+            let days = f64::from(to.unix_days() - from.unix_days());
+            curve.discount(from).unwrap() / curve.discount(to).unwrap()
+                * (-0.01 * days / 365.0).exp()
+        };
+        let later = model.underlying("S").unwrap().cash_dividends().iter();
+        let later = later.filter(|x| x.0 > date && x.0 <= expiry);
+        let floor: f64 = later.map(|x| x.1 / grown(date, x.0)).sum();
+        let forward = model.forward("S", date).unwrap();
+        let mut smile = Vec::new();
+        for i in -12i32..=12 {
+            let strike = 100.0 * (0.25 * years.sqrt() * 0.4 * f64::from(i)).exp();
+            let kind = if strike > forward { Call } else { Put };
+            let price =
+                black_price(kind, forward - floor, strike - floor, 0.25, years, 1.0).unwrap();
+            smile.push((
+                strike,
+                black_volatility(kind, price, forward, strike, years, 1.0).unwrap(),
+            ));
+        }
+        smiles.push((date, smile));
+    }
+    smiles.push((
+        expiry,
+        [60.0, 80.0, 100.0, 125.0, 160.0]
+            .map(|k| (k, 0.25))
+            .to_vec(),
+    ));
+    let surface = Volatility::by_strike(&smiles).unwrap();
+    let market = paying_market(surface.with_cubic_strikes().unwrap());
+    assert_eq!(market.volatility_arbitrage("S"), Ok(vec![]));
+    let engine = FiniteDifferenceEngine::default()
+        .with_size(400, 400)
+        .unwrap();
+    let local = engine.with_local_volatility();
+    macro_rules! same {
+        ($option:expr) => {{
+            let option = $option;
+            let (a, b) = (
+                local.price(&option, &market).unwrap(),
+                engine.price(&option, &model).unwrap(),
+            );
+            assert!((a.npv - b.npv).abs() < 4e-3, "{option:?} {a:?} {b:?}");
+            assert!((a.delta - b.delta).abs() < 2e-3, "{option:?} {a:?} {b:?}");
+            assert!(
+                (a.gamma - b.gamma).abs() < 0.03 * b.gamma.abs().max(0.01),
+                "{a:?} {b:?}"
+            );
+        }};
+    }
+    for (kind, strike) in [(Put, 90.0), (Put, 110.0), (Call, 85.0), (Call, 105.0)] {
+        same!(AmericanOption::new("S", kind, strike, expiry).unwrap());
+        let below = Barrier::below(82.0).unwrap();
+        same!(BarrierOption::new("S", kind, strike, expiry, Knock::Out, below).unwrap());
+        let dates = [d("2026-06-19"), d("2026-12-17"), expiry];
+        same!(BermudanOption::new("S", kind, strike, &dates).unwrap());
+    }
+}
+
+#[test]
+fn contradictions_are_refused_and_can_be_repaired() {
+    let dates = ["2026-12-18", "2027-06-18", "2027-12-17"].map(d);
+    let row = |v: [f64; 4]| {
+        [80.0, 95.0, 105.0, 125.0]
+            .into_iter()
+            .zip(v)
+            .collect::<Vec<_>>()
+    };
+    let good = [
+        (dates[0], row([0.31, 0.27, 0.25, 0.23])),
+        (dates[1], row([0.30, 0.265, 0.25, 0.235])),
+        (dates[2], row([0.29, 0.262, 0.25, 0.24])),
+    ];
+    let mut calendar = good.clone();
+    calendar[1].1.iter_mut().for_each(|x| x.1 -= 0.09);
+    let mut butterfly = good.clone();
+    butterfly[2].1[1].1 = 0.36;
+    let local = GRID().with_local_volatility();
+    let make = |smiles: &[(Date, Vec<(f64, f64)>)], paid: bool| {
+        let surface = Volatility::by_strike(smiles)
+            .unwrap()
+            .with_cubic_strikes()
+            .unwrap();
+        if paid {
+            return paying_market(surface);
+        }
+        market(100.0, 0.04, 0.01, 0.2)
+            .with_volatility("S", surface)
+            .unwrap()
+    };
+    let put = |expiry| EuropeanOption::new("S", Put, 95.0, expiry).unwrap();
+    for paid in [false, true] {
+        let market = make(&good, paid);
+        let same = market.with_arbitrage_removed("S").unwrap();
+        let quotes = |m: &Market| m.volatility_surface("S").unwrap().quotes();
+        assert_eq!(quotes(&same), quotes(&market));
+        for (bad, kind, place, moved) in [
+            (&calendar, ArbitrageKind::Calendar, 1, 4..8),
+            (&butterfly, ArbitrageKind::Butterfly, 2, 9..10),
+        ] {
+            let market = make(bad, paid);
+            let found = market.volatility_arbitrage("S").unwrap();
+            assert!(
+                found
+                    .iter()
+                    .any(|a| a.kind == kind && a.expiry == dates[place])
+            );
+            let error = local
+                .price(&put(dates[2]), &market)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(&kind.to_string()), "{error}");
+            assert!(error.contains(&dates[place].to_string()), "{error}");
+            // Quotes after the option's expiry do not matter, nor do they for one volatility.
+            assert!(local.price(&put(dates[0]), &market).is_ok());
+            assert!(put(dates[2]).price(&market).is_ok());
+
+            let fixed = market.with_arbitrage_removed("S").unwrap();
+            assert_eq!(fixed.volatility_arbitrage("S"), Ok(vec![]));
+            let changes: Vec<f64> = quotes(&fixed)
+                .iter()
+                .zip(quotes(&market))
+                .map(|(a, b)| (a.1 - b.1).abs())
+                .collect();
+            let largest = changes.iter().copied().fold(0.0, f64::max);
+            let place = changes.iter().position(|&x| x == largest).unwrap();
+            assert!(moved.contains(&place) && largest < 0.09, "{changes:?}");
+            for (date, smile) in &good {
+                for &(strike, _) in smile {
+                    let option = EuropeanOption::new("S", Put, strike, *date).unwrap();
+                    let npv = local.price(&option, &fixed).unwrap().npv;
+                    let exact = as_quoted(&fixed, Put, strike, *date);
+                    assert!((npv - exact).abs() < 0.05, "{date} {strike} {npv} {exact}");
+                }
+            }
+        }
+    }
 }

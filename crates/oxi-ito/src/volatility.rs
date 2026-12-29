@@ -5,7 +5,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use oxi_ito_math::{Real, Spline};
+use oxi_ito_math::{Reach, Real, Spline};
 use oxi_ito_time::{Date, DayCount};
 
 use crate::curve::additive;
@@ -57,15 +57,15 @@ pub struct Volatility {
 }
 
 /// What a volatility may depend on besides its own quotes.
-pub(crate) struct Query<'a, T> {
+pub(crate) struct Query<'a, 'f, T> {
     pub(crate) as_of: Date,
     pub(crate) expiry: Date,
     /// The forward's own price if not given.
     pub(crate) strike: Option<f64>,
-    pub(crate) forward: &'a dyn Fn() -> Result<T>,
+    pub(crate) forward: &'f dyn Fn() -> Result<T>,
     /// Share of the underlying's price not paid out by the settlement of an
     /// expiry.
-    pub(crate) kept: &'a dyn Fn(Date) -> Result<T>,
+    pub(crate) kept: &'f dyn Fn(Date) -> Result<T>,
     pub(crate) quotes: &'a [T],
     pub(crate) solved: Solved<'a>,
 }
@@ -127,7 +127,8 @@ impl Volatility {
     /// Each expiry can have its own strikes. Between two of them, variance follows
     /// a straight line, or a natural cubic spline after
     /// [`with_cubic_strikes`](Self::with_cubic_strikes). Beyond the first and last
-    /// strike, volatility stays the same.
+    /// strike, variance follows its slope there, which fades over about one standard
+    /// deviation of the price. A single strike gives the same volatility everywhere.
     ///
     /// ```
     /// use oxi_ito::{Date, Market, Volatility};
@@ -137,7 +138,8 @@ impl Volatility {
     /// let market = Market::new(Date::new(2026, 3, 16)?)
     ///     .with_volatility("ACME", Volatility::by_strike(&[(expiry, smile)])?)?;
     /// assert_eq!(market.volatility("ACME", expiry, Some(90.0))?, 0.29);
-    /// assert_eq!(market.volatility("ACME", expiry, Some(80.0))?, 0.29);
+    /// let beyond = market.volatility("ACME", expiry, Some(80.0))?;
+    /// assert!(beyond > 0.31 && beyond < 0.33);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn by_strike(smiles: &[(Date, Vec<(f64, f64)>)]) -> Result<Self> {
@@ -164,8 +166,8 @@ impl Volatility {
     /// quoted.
     ///
     /// Strikes follow from the deltas, so they move with the forward. Between
-    /// strikes, volatility is a natural cubic spline, and beyond the outermost
-    /// deltas it stays the same. Between expiries, the volatility at each delta is
+    /// strikes, volatility is a natural cubic spline. Beyond the outermost deltas its
+    /// slope fades over about one standard deviation of the price. Between expiries, the volatility at each delta is
     /// interpolated. Butterflies are read as brokers quote them unless
     /// [`with_butterfly`](Self::with_butterfly) says otherwise.
     ///
@@ -403,7 +405,7 @@ impl Volatility {
     }
 
     /// Volatilities at all strikes, up to an expiry on or after the market's date.
-    pub(crate) fn slice<'a, T: Real>(&'a self, query: &Query<'a, T>) -> Result<Slice<'a, T>> {
+    pub(crate) fn slice<'a, T: Real>(&'a self, query: &Query<'a, '_, T>) -> Result<Slice<'a, T>> {
         let (as_of, expiry, quotes) = (query.as_of, query.expiry, query.quotes);
         if matches!(self.shape, Shape::Flat) {
             return Ok(Slice::Same(quotes[0]));
@@ -440,6 +442,9 @@ impl Volatility {
             } else {
                 Spline::linear(strikes, variances)
             };
+            // Beyond the quotes, over about one standard deviation.
+            let years = self.years(as_of, rows[i].0);
+            let curve = curve.with_tails(Reach::Root(years));
             Row::Curve {
                 expiry: rows[i].0,
                 strikes: &rows[i].1,
@@ -546,7 +551,7 @@ impl<T: Real> Slice<'_, T> {
     }
 
     /// Volatility at a strike that may itself move, such as the forward.
-    fn follow(&self, strike: T) -> Result<T> {
+    pub(crate) fn follow(&self, strike: T) -> Result<T> {
         match self {
             Self::Same(volatility) => Ok(*volatility),
             Self::Custom(surface, years) => {

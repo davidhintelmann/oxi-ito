@@ -34,4 +34,4 @@ pub use normal::{inverse_normal_cdf, normal_cdf, normal_density};
 pub use quadrature::gauss_legendre;
 pub use real::{Dual, Real};
 pub use solver::{SolverError, brent};
-pub use spline::Spline;
+pub use spline::{Reach, Spline};

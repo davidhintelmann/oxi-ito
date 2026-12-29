@@ -126,7 +126,8 @@ fn surfaces_by_strike_match_quantlib() {
         let market = Market::new(today).with_volatility("X", volatility).unwrap();
         let rows = list(&surface[name]);
         assert!(rows.len() >= 32);
-        for row in rows {
+        // Beyond the quotes QuantLib's volatility stays the same.
+        for row in rows.iter().filter(|r| (70.0..=140.0).contains(&num(&r[1]))) {
             let found = market.volatility("X", date(&row[0]), Some(num(&row[1])));
             close(found.unwrap(), num(&row[2]), 1e-13);
         }
@@ -182,11 +183,22 @@ fn surfaces_by_delta_match_quantlib() {
         let market = delta_market(adjusted, Butterfly::Smile, false);
         let rows = list(&data["by_delta"]["smiles"][name]);
         assert_eq!(rows.len(), 56);
+        let mut inside = 0;
         for row in rows {
+            let (expiry, strike) = (date(&row[0]), num(&row[1]));
+            let late = usize::from(expiry > d("2027-03-16"));
+            let convention = CONVENTIONS[late + 2 * usize::from(adjusted)];
+            let end = |kind| market.strike_for_delta("EURUSD", kind, 0.1, expiry, convention);
+            // Beyond the last deltas QuantLib's volatility stays the same.
+            if strike < end(Put).unwrap() || strike > end(Call).unwrap() {
+                continue;
+            }
+            inside += 1;
             let found = market.volatility("EURUSD", date(&row[0]), Some(num(&row[1])));
             // Strikes differ in the ninth digit, as above.
             close(found.unwrap(), num(&row[2]), 1e-9);
         }
+        assert!(inside >= 30, "{inside}");
     }
 }
 
@@ -774,4 +786,90 @@ fn bad_input_is_explained() {
     assert!(wild.unwrap().volatility("EURUSD", near, None).is_err());
     let fx = Underlying::fx(pair("EURUSD"), 1.1, "EUR", "USD").unwrap();
     assert!(fx.with_dividend_yield(0.01).is_err());
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(150))]
+
+    /// However wrong the quotes, a repair finds some that are consistent.
+    #[test]
+    fn repairs_end_without_arbitrage(
+        noise in prop::collection::vec(-0.06f64..0.06, 21), cubic in any::<bool>(),
+        dividend in 0.0f64..4.0,
+    ) {
+        let today = d("2026-03-16");
+        let strikes = [75.0, 85.0, 95.0, 100.0, 105.0, 115.0, 130.0];
+        let smiles: Vec<_> = ["2026-06-19", "2026-12-18", "2027-12-17"]
+            .iter()
+            .enumerate()
+            .map(|(i, date)| {
+                let volatility = |k: f64| 0.24 + 0.2 * (k / 100.0 - 1.1).powi(2) - 0.1 * (k / 100.0).ln();
+                let quotes = strikes.iter().zip(&noise[7 * i..]);
+                (d(date), quotes.map(|(&k, x)| (k, volatility(k) + x)).collect())
+            })
+            .collect();
+        let mut surface = Volatility::by_strike(&smiles).unwrap();
+        if cubic {
+            surface = surface.with_cubic_strikes().unwrap();
+        }
+        let share = Underlying::new(100.0, "USD").unwrap();
+        let paid = [(d("2026-08-13"), dividend), (d("2027-08-12"), dividend)];
+        let market = Market::new(today)
+            .with_curve("USD", flat(today, 0.04))
+            .with_underlying("X", share.with_cash_dividends(&paid).unwrap())
+            .with_volatility("X", surface)
+            .unwrap();
+        // Curves through quotes this wild can fall below zero, which is an error.
+        if let Err(e) = market.volatility_arbitrage("X") {
+            prop_assert!(e.to_string().contains("below zero"), "{e}");
+            return Ok(());
+        }
+        let repaired = market.with_arbitrage_removed("X");
+        prop_assert!(repaired.is_ok(), "{:?}", repaired.err());
+        prop_assert_eq!(repaired.unwrap().volatility_arbitrage("X"), Ok(vec![]));
+    }
+}
+
+#[test]
+fn smiles_by_delta_can_be_repaired() {
+    for butterfly in [Butterfly::Broker, Butterfly::Smile] {
+        let market = delta_market(false, butterfly, true);
+        let bad = market
+            .with_volatility_quote("EURUSD", "2027-03-16 ATM", 0.036)
+            .unwrap();
+        assert!(!bad.volatility_arbitrage("EURUSD").unwrap().is_empty());
+        let repaired = bad.with_arbitrage_removed("EURUSD").unwrap();
+        assert_eq!(repaired.volatility_arbitrage("EURUSD"), Ok(vec![]));
+        let quote = |m: &Market, i: usize| m.volatility_surface("EURUSD").unwrap().quotes()[i].1;
+        assert!(quote(&repaired, 10) > quote(&bad, 10) + 0.005);
+    }
+}
+
+/// Beyond the quotes the slope goes on and fades, so no price allows arbitrage there.
+#[test]
+fn smiles_level_off_beyond_their_quotes() {
+    let today = d("2026-03-16");
+    let expiry = d("2026-12-18");
+    let smile = vec![(80.0, 0.33), (100.0, 0.28), (120.0, 0.25)];
+    let years = f64::from(expiry.unix_days() - today.unix_days()) / 365.0;
+    for cubic in [false, true] {
+        let mut surface = Volatility::by_strike(&[(expiry, smile.clone())]).unwrap();
+        if cubic {
+            surface = surface.with_cubic_strikes().unwrap();
+        }
+        let market = Market::new(today)
+            .with_curve("USD", flat(today, 0.04))
+            .with_underlying("X", Underlying::new(100.0, "USD").unwrap())
+            .with_volatility("X", surface)
+            .unwrap();
+        let volatility = |k: f64| market.volatility("X", expiry, Some(k)).unwrap();
+        assert!(volatility(60.0) > volatility(70.0) && volatility(70.0) > 0.34);
+        assert!(volatility(1.0) < 0.42 && volatility(1000.0) > 0.2);
+        let forward = market.forward("X", expiry).unwrap();
+        let put = |k: f64| black_price(Put, forward, k, volatility(k), years, 1.0).unwrap();
+        for k in (30..=80).chain(120..220).map(f64::from) {
+            let bend = put(k + 0.1) + put(k - 0.1) - 2.0 * put(k);
+            assert!(bend > -1e-12, "{k} {bend}");
+        }
+    }
 }

@@ -695,8 +695,8 @@ class FiniteDifferences:
 
     `local_volatility=True` uses the local volatility that agrees with the whole
     volatility surface, found by Dupire's formula, instead of the one volatility of the
-    option's strike. That matters most for barriers. It cannot be combined with cash
-    dividends if volatility depends on the strike.
+    option's strike. That matters most for barriers. Volatilities that contradict each other
+    are then an error: see `Market.with_arbitrage_removed`.
     """
     def __new__(cls, /, *, prices: SupportsIndex = 200, steps: SupportsIndex = 200, local_volatility: bool = False) -> FiniteDifferences:
         """
@@ -1027,7 +1027,7 @@ class Market:
         strikes for which it was given.
 
         Returns what was found, so an empty list is good news. Volatilities between
-        the strikes are not checked.
+        the strikes are not checked. Local volatility needs a surface that passes.
         """
     def volatility_quotes(self, /, underlying: str) -> dict[str, float]:
         """
@@ -1035,6 +1035,15 @@ class Market:
 
         Labels are "VOL" for a single volatility, or the expiry date, followed by the
         strike or by "ATM", "25RR" or "25BF". A function has no quotes.
+        """
+    def with_arbitrage_removed(self, /, underlying: str) -> Market:
+        """
+        Change the volatility quotes of an underlying as little as possible, so that
+        `volatility_arbitrage` finds nothing.
+
+        "Little" is measured by the sum of squared changes. Quotes without arbitrage stay
+        exactly as they are. Compare `volatility_quotes` before and after to see what
+        moved: a large change often means that a quote is old or wrong.
         """
     def with_fixings(self, /, index: str, rates: dict[date, float]) -> Market:
         """
@@ -1131,6 +1140,8 @@ class Market:
         `cash_dividends` gives amounts per share by ex-dividend date, on which the price
         drops by that amount. They come on top of a dividend yield or curve. Options
         that expire on or after such a date are valued by finite differences.
+        Volatilities by strike are then read as options are quoted, by Black's formula
+        on the forward. One volatility for all strikes is that of the price itself.
         """
     def with_volatility(self, /, underlying: str, volatility: float | dict[date, float] | dict[date, dict[float, float]] | Callable[[float, float], float], *, strikes: str = "linear", day_count: str = "ACT/365F", extrapolate: bool = False) -> Market:
         """
@@ -1143,7 +1154,8 @@ class Market:
         Between expiries, total variance is linear in time. The first volatility also
         applies before its expiry, and the last one after it if `extrapolate` is true.
         Between strikes, variance is "linear", or a "cubic" spline if `strikes` says
-        so. Beyond the first and last strike, volatility stays the same. `day_count`
+        so. Beyond the first and last strike, the slope of the smile fades over about one
+        standard deviation of the price. `day_count`
         measures time from the evaluation date.
         """
     def with_volatility_quote(self, /, underlying: str, label: str, value: SupportsFloat | SupportsIndex) -> Market:

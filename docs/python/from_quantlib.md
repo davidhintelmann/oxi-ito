@@ -81,6 +81,7 @@ oxi-ito uses its own names. Two ideas differ most:
 | the same with `ql.BermudanExercise(dates)` | `BermudanOption("ACME", "put", strike=k, exercise_dates=dates)` |
 | `ql.FdBlackScholesVanillaEngine(process, 200, 200)`, `ql.FdBlackScholesBarrierEngine(...)` | `finite_differences=FiniteDifferences(steps=200, prices=200)` when creating the option |
 | `ql.FdBlackScholesVanillaEngine(process, ql.DividendVector(dates, amounts))` | `market.with_underlying("ACME", 100.0, ..., cash_dividends={d: amount})` |
+| `cashDividendModel=ql.FdBlackScholesVanillaEngine.Escrowed` | the same with volatilities by strike, which are read that way |
 | `ql.LocalVolSurface(...)`, `localVol=True` in finite-difference engines | `FiniteDifferences(local_volatility=True)` |
 | a custom payoff, which Python cannot write | `PayoffOption("ACME", lambda prices: ..., expiry=d)` |
 | `ql.AnalyticEuropeanEngine(process, discount)` | `discount_curve="ESTR"` when creating the option |
@@ -109,8 +110,7 @@ swap.price(market.with_quote("ESTR", "10Y", 0.0340)).npv
 ## Not available yet
 
 - Barriers on American options.
-- Local volatility together with cash dividends, if volatility depends on the strike.
-- Dividends taken from the spot price at once (QuantLib's escrowed model).
+- Local volatility from a function of your own together with cash dividends.
 - Caps and floors, on bonds or swaps, and spreads inside the compounding of overnight
   rates.
 - Amortizing, callable and inflation bonds.

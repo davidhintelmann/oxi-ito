@@ -40,8 +40,8 @@ pub(crate) fn read_kind(kind: &str) -> PyResult<OptionKind> {
 ///
 /// `local_volatility=True` uses the local volatility that agrees with the whole
 /// volatility surface, found by Dupire's formula, instead of the one volatility of the
-/// option's strike. That matters most for barriers. It cannot be combined with cash
-/// dividends if volatility depends on the strike.
+/// option's strike. That matters most for barriers. Volatilities that contradict each other
+/// are then an error: see `Market.with_arbitrage_removed`.
 #[pyclass(frozen, module = "oxi_ito")]
 pub(crate) struct FiniteDifferences(oxi_ito::FiniteDifferenceEngine);
 
