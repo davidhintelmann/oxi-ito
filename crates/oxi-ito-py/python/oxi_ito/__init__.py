@@ -4,8 +4,8 @@
 Start with `Market`, which holds the evaluation date, curves and fixings. Swaps
 (`OvernightSwap`, `TermSwap`), bonds (`Bond`, `FloatingRateBond`), `Deposit`, `Fra`
 and `RateFuture` are priced against it, as are options (`EuropeanOption`,
-`AmericanOption`, `DigitalOption`, `BarrierOption`, `TouchOption`). Rates and
-volatilities are decimals: 0.03 is 3%.
+`AmericanOption`, `BermudanOption`, `DigitalOption`, `BarrierOption`, `TouchOption`,
+`PayoffOption`). Rates and volatilities are decimals: 0.03 is 3%.
 
 oxi-ito is a port of QuantLib and is not affiliated with it.
 """
@@ -22,6 +22,7 @@ from ._native import (
     AmericanOption,
     Arbitrage,
     BarrierOption,
+    BermudanOption,
     Bond,
     BondRisk,
     BondValue,
@@ -30,6 +31,7 @@ from ._native import (
     DepositValue,
     DigitalOption,
     EuropeanOption,
+    FiniteDifferences,
     FloatingRateBond,
     Fra,
     FraValue,
@@ -39,6 +41,7 @@ from ._native import (
     Market,
     OptionValue,
     OvernightSwap,
+    PayoffOption,
     RateFuture,
     Schedule,
     SwapValue,
@@ -57,6 +60,7 @@ __all__ = [
     "AmericanOption",
     "Arbitrage",
     "BarrierOption",
+    "BermudanOption",
     "Bond",
     "BondRisk",
     "BondValue",
@@ -66,6 +70,7 @@ __all__ = [
     "DepositValue",
     "DigitalOption",
     "EuropeanOption",
+    "FiniteDifferences",
     "FloatingRateBond",
     "Fra",
     "FraValue",
@@ -79,6 +84,7 @@ __all__ = [
     "OutOfRangeError",
     "OvernightSwap",
     "OxiItoError",
+    "PayoffOption",
     "RateFuture",
     "Schedule",
     "SwapValue",

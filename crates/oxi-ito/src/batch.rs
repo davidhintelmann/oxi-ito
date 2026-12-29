@@ -5,8 +5,8 @@
 use rayon::prelude::*;
 
 use crate::{
-    Bond, Deposit, Error, EuropeanOption, FloatingRateBond, Fra, Market, OvernightSwap, RateFuture,
-    Result, TermSwap,
+    Bond, Deposit, Error, FloatingRateBond, Fra, Market, OvernightSwap, RateFuture, Result,
+    TermSwap,
 };
 
 /// Anything with a value in a market.
@@ -50,7 +50,7 @@ macro_rules! instruments {
     )*};
 }
 
-instruments!(OvernightSwap TermSwap Bond FloatingRateBond Deposit Fra RateFuture EuropeanOption);
+instruments!(OvernightSwap TermSwap Bond FloatingRateBond Deposit Fra RateFuture);
 
 macro_rules! pointers {
     ($($pointer:ty)*) => {$(

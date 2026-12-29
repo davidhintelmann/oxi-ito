@@ -264,6 +264,10 @@ mod tests {
             carry in -0.2f64..0.2, interest in -0.1f64..0.2,
         ) {
             let walk = Walk { carry, deviation, lower: Some(lower), upper: Some(upper) };
+            // The series divides by this sine if rates are negative enough.
+            let square = (carry / deviation - 0.5 * deviation).powi(2) + 2.0 * interest;
+            let angle = (upper - lower) / deviation * (-square).max(0.0).sqrt();
+            prop_assume!(square >= 0.0 || angle.sin().abs() > 0.05);
             let (alive, [low, high]) = by_sines(&walk, interest);
             // The sines grow without limit where a rate is too negative.
             prop_assume!(low.is_finite() && high.is_finite() && low.abs() < 2.0 && high.abs() < 2.0);

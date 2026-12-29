@@ -1017,6 +1017,71 @@ def american_options():
     return {"as_of": today.ISO(), "spot": 100.0, "cases": cases, "extremes": extremes}
 
 
+def finite_differences():
+    """Options with cash dividends and rates that change over time, on fine grids."""
+    today = ql.Date(16, 3, 2026)
+    ql.Settings.instance().evaluationDate = today
+    a365, null = ql.Actual365Fixed(), ql.NullCalendar()
+    rate_nodes = [("2026-03-16", 1.0), ("2026-09-16", 0.989), ("2027-03-16", 0.969),
+                  ("2031-03-17", 0.80)]
+    vol_nodes = [("2026-06-19", 0.34), ("2027-03-19", 0.27), ("2031-03-17", 0.25)]
+    dividends = [("2026-05-14", 2.5), ("2026-11-12", 2.5), ("2027-05-13", 3.0)]
+    markets = [
+        {"rate": 0.04, "dividend_yield": 0.01, "volatility": 0.25, "dividends": dividends},
+        {"rate": None, "dividend_yield": 0.0, "volatility": None, "dividends": dividends},
+        {"rate": None, "dividend_yield": 0.03, "volatility": None, "dividends": []},
+        {"rate": -0.01, "dividend_yield": -0.04, "volatility": 0.15, "dividends": []},
+        {"rate": 0.05, "dividend_yield": 0.0, "volatility": 0.08, "dividends": [("2026-05-14", 6.0)]},
+    ]
+    exercise_dates = ["2026-04-17", "2026-06-19", "2026-09-18", "2026-12-18", "2027-03-19"]
+    cases = []
+    for i, market in enumerate(markets):
+        rates = ql.DiscountCurve([date_of(d) for d, _ in rate_nodes], [v for _, v in rate_nodes],
+                                 a365) if market["rate"] is None else \
+            ql.FlatForward(today, market["rate"], a365)
+        vols = ql.BlackVarianceCurve(today, [date_of(d) for d, _ in vol_nodes],
+                                     [v for _, v in vol_nodes], a365) \
+            if market["volatility"] is None else \
+            ql.BlackConstantVol(today, null, market["volatility"], a365)
+        process = ql.BlackScholesMertonProcess(
+            ql.QuoteHandle(ql.SimpleQuote(100.0)),
+            ql.YieldTermStructureHandle(ql.FlatForward(today, market["dividend_yield"], a365)),
+            ql.YieldTermStructureHandle(rates), ql.BlackVolTermStructureHandle(vols))
+        paid = ql.DividendVector([date_of(d) for d, _ in market["dividends"]],
+                                 [v for _, v in market["dividends"]])
+        for kind, side in (("call", ql.Option.Call), ("put", ql.Option.Put)):
+            for strike in (85.0, 100.0, 120.0):
+                payoff = ql.PlainVanillaPayoff(side, strike)
+                result = {"market": i, "kind": kind, "strike": strike, "expiry": "2027-03-19"}
+                expiry = date_of(result["expiry"])
+                for name, exercise in (
+                        ("european", ql.EuropeanExercise(expiry)),
+                        ("american", ql.AmericanExercise(today, expiry)),
+                        ("bermudan", ql.BermudanExercise([date_of(d) for d in exercise_dates]))):
+                    option = ql.VanillaOption(payoff, exercise)
+                    option.setPricingEngine(
+                        ql.FdBlackScholesVanillaEngine(process, paid, 2000, 1600, 2))
+                    result[name] = option.NPV()
+                    # The dividends are taken from the spot price at once, and the rest has
+                    # the volatility. That is how quoted volatilities are read.
+                    if market["dividends"] and name != "bermudan":
+                        option.setPricingEngine(ql.FdBlackScholesVanillaEngine(
+                            process, paid, 2000, 1600, 2, ql.FdmSchemeDesc.Douglas(), False, -1.0,
+                            ql.FdBlackScholesVanillaEngine.Escrowed))
+                        result[name + "_escrowed"] = option.NPV()
+                for name, barrier, level in (("above_75", ql.Barrier.DownOut, 75.0),
+                                             ("below_130", ql.Barrier.UpOut, 130.0)):
+                    option = ql.BarrierOption(barrier, level, 0.0, payoff,
+                                              ql.EuropeanExercise(expiry))
+                    option.setPricingEngine(
+                        ql.FdBlackScholesBarrierEngine(process, paid, 2000, 1600, 2))
+                    result[name] = option.NPV()
+                cases.append(result)
+    return {"as_of": today.ISO(), "spot": 100.0, "rate_nodes": rate_nodes,
+            "volatility_nodes": vol_nodes, "exercise_dates": exercise_dates, "markets": markets,
+            "cases": cases}
+
+
 def close(a, b):
     """Compare nested JSON values, allowing tiny numeric noise."""
     if isinstance(a, dict) and isinstance(b, dict):
@@ -1035,7 +1100,8 @@ def main():
     stale = []
     for build in (calendars, day_counts, advances, schedules, general_schedules, flat, bootstrap,
                   indexes, overnight, curves, money_market, bonds, european_options,
-                  volatility_surfaces, digital_and_barrier_options, american_options):
+                  volatility_surfaces, digital_and_barrier_options, american_options,
+                  finite_differences):
         path = OUT / f"{build.__name__}.json"
         data = {"quantlib_version": ql.__version__, "script": "tools/generate_fixtures.py",
                 "data": build()}

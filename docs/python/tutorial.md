@@ -267,6 +267,21 @@ print(call.volatility_sensitivities(smiles))   # one entry per quote
 print(smiles.volatility_arbitrage("ACME"))     # empty: these quotes are consistent
 ```
 
+Beyond the first and last strike, the smile goes on for a while and levels off.
+
+Quotes from a real market can contradict each other, because some are old or far from the
+last trade. `with_arbitrage_removed` changes them as little as possible until they agree:
+
+```python
+wrong = smiles.with_volatility_quote("ACME", "2027-06-18 100", 0.20)
+print(wrong.volatility_arbitrage("ACME"))
+repaired = wrong.with_arbitrage_removed("ACME")
+before, after = (m.volatility_quotes("ACME") for m in (wrong, repaired))
+print({label: after[label] - before[label] for label in before})
+```
+
+A large change is a reason to look at the quote.
+
 Greeks keep the volatility at the option's strike as it is when the spot price moves.
 
 For a model of your own, give a function of the years to expiry and the strike:
@@ -348,11 +363,79 @@ print(stays_inside.price(shares).npv)
 Keep in mind:
 
 - Barrier and touch options use one volatility, that of the strike or the barrier. With a
-  pronounced smile, market prices differ.
+  pronounced smile, market prices differ, and local volatility (below) is a better guide.
 - They do not know past prices. If a barrier was touched before today, a knock-in is now
   a `EuropeanOption` and a knock-out is over.
 - Barriers watched daily are approximate, most of all when the price is within a day's
-  move of one.
+  move of one. `finite_differences=oi.FiniteDifferences()` looks at the real days instead.
+
+## Use finite differences
+
+Some options have no formula and are valued on a grid of prices and dates. A Bermudan
+option, which can be exercised on some dates, is one:
+
+```python
+quarterly = [date(2026, 6, 19), date(2026, 9, 18), date(2026, 12, 18), date(2027, 3, 19)]
+bermudan = oi.BermudanOption("ACME", "put", strike=110, exercise_dates=quarterly)
+print(bermudan.price(shares).npv)
+```
+
+Give an underlying `cash_dividends` by ex-dividend date, and the price is expected to drop
+by each amount on its date. All its options then use a grid by themselves:
+
+```python
+paying = rates.with_underlying(
+    "ACME", 100.0, discount_curve="SOFR", volatility=0.25,
+    cash_dividends={date(2026, 5, 14): 0.8, date(2026, 8, 13): 0.8, date(2026, 11, 12): 0.8},
+)
+print(oi.AmericanOption("ACME", "call", strike=95, expiry=date(2026, 12, 18)).price(paying).npv)
+```
+
+For a payoff of your own, write a function of an array of prices. It is called a few
+times for each value, not once per price, so it costs little. Name the prices at which it
+bends or jumps in `bends`:
+
+```python
+def butterfly(prices):
+    return np.maximum(10 - np.abs(prices - 100), 0)
+
+option = oi.PayoffOption(
+    "ACME", butterfly, expiry=date(2026, 12, 18), bends=[90, 100, 110], exercise="american"
+)
+print(option.price(shares).npv)
+```
+
+`exercise` can also be a list of dates.
+
+Any option takes `finite_differences`, which sets the size of the grid and can turn on
+**local volatility**. Volatility then depends on the price and the date in the one way
+that agrees with the whole surface, by Dupire's formula. This matters for barriers, whose
+value depends on more than one strike:
+
+```python
+smooth = shares.with_volatility("ACME", {
+    date(2026, 12, 18): {80: 0.33, 100: 0.28, 120: 0.25},
+    date(2027, 6, 18): {70: 0.34, 100: 0.27, 130: 0.24},
+}, strikes="cubic")
+terms = {"strike": 100, "expiry": date(2027, 3, 19), "lower": 80}
+one_volatility = oi.BarrierOption("ACME", "call", "out", **terms)
+local = oi.BarrierOption(
+    "ACME", "call", "out", finite_differences=oi.FiniteDifferences(local_volatility=True), **terms
+)
+print(one_volatility.price(smooth).npv, local.price(smooth).npv)
+```
+
+Keep in mind:
+
+- With the default 200 prices and 200 steps, values of options up to about a year are within
+  a few thousandths for a price of 100. `FiniteDifferences(prices=800, steps=800)` is about
+  ten times more accurate and about ten times slower.
+- Local volatility needs quotes without arbitrage, and is an error otherwise. See
+  `with_arbitrage_removed` above. Use `strikes="cubic"`, because straight lines bend at every
+  quote, and a sharp bend can put prices there a point of volatility off.
+- With cash dividends, volatilities by strike are read as options are quoted: by Black's
+  formula on the forward. One volatility for all strikes is that of the share price
+  itself, which gives slightly higher option values.
 
 ## Price currency options
 

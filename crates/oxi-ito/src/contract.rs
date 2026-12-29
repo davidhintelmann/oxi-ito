@@ -11,6 +11,7 @@ use crate::bootstrap::WIDTH;
 use crate::curve::View;
 use crate::engine::gradient;
 use crate::error::finite;
+use crate::finite_difference::{FiniteDifferenceEngine, no_quotes};
 use crate::underlying::Dividends;
 use crate::{Error, Market, OptionValue, Result, Underlying};
 
@@ -32,6 +33,8 @@ pub(crate) struct Contract {
     pub(crate) expiry: Date,
     pub(crate) quantity: f64,
     pub(crate) discount_curve: Option<String>,
+    /// Set if the option is to be valued on a grid.
+    pub(crate) engine: Option<FiniteDifferenceEngine>,
 }
 
 /// The market as a formula sees it, on the day the spot price is paid.
@@ -116,6 +119,7 @@ impl Contract {
             expiry,
             quantity: 1.0,
             discount_curve: None,
+            engine: None,
         }
     }
 
@@ -130,9 +134,47 @@ impl Contract {
             .unwrap_or(underlying.discount_curve())
     }
 
+    /// The grid to use, if there is one or if only a grid will do.
+    pub(crate) fn grid(&self, market: &Market) -> Result<Option<FiniteDifferenceEngine>> {
+        // On its last day an option is worth its payoff.
+        if self.expiry <= market.as_of() {
+            return Ok(None);
+        }
+        if self.engine.is_some() {
+            return Ok(self.engine);
+        }
+        let paid = self.pays_cash(market, market.underlying(&self.underlying)?);
+        Ok(paid.then(FiniteDifferenceEngine::default))
+    }
+
+    /// For options that always have a grid.
+    pub(crate) fn no_closed_form<T>(&self, _: &Market) -> Result<T> {
+        Err(Error::Unsupported(
+            "this option needs the FiniteDifferenceEngine".to_owned(),
+        ))
+    }
+
+    /// An error if the underlying pays cash dividends, for closed forms.
+    pub(crate) fn refuse_cash(&self, market: &Market, underlying: &Underlying) -> Result<()> {
+        if self.pays_cash(market, underlying) {
+            return Err(Error::Unsupported(format!(
+                "{:?} pays cash dividends, for which only the FiniteDifferenceEngine works",
+                self.underlying
+            )));
+        }
+        Ok(())
+    }
+
+    /// Whether the underlying pays cash dividends before the option expires.
+    fn pays_cash(&self, market: &Market, underlying: &Underlying) -> bool {
+        let mut paid = underlying.cash_dividends_between(market.as_of(), self.expiry);
+        paid.next().is_some()
+    }
+
     /// Market data without the volatility.
     fn setting_without_volatility<'a>(&self, market: &'a Market) -> Result<Setting<'a>> {
         let underlying = market.underlying(&self.underlying)?;
+        self.refuse_cash(market, underlying)?;
         let end = underlying.settlement(self.expiry)?;
         let discount = market.curve(self.curve_name(underlying))?;
         let initial = match underlying.pair() {
@@ -375,9 +417,7 @@ impl Contract {
         let name = &self.underlying;
         let surface = market.volatility_surface(name)?;
         if surface.is_custom() {
-            return Err(Error::Unsupported(format!(
-                "the volatility of {name:?} comes from user code, so it has no quotes"
-            )));
+            return Err(no_quotes(name));
         }
         let values = surface.values();
         if self.expiry < market.as_of() {
@@ -424,10 +464,9 @@ impl Setting<'_> {
     }
 }
 
-/// Methods that every option has. `$name` holds a [`Contract`] in `contract` and is a
-/// [`Formula`].
-macro_rules! option_methods {
-    ($name:ident, $engine:ident) => {
+/// The terms that every option has. `$name` holds a [`Contract`] in `contract`.
+macro_rules! contract_terms {
+    ($name:ident) => {
         impl $name {
             /// Sets the number of units, negative for options sold.
             pub fn with_quantity(mut self, quantity: f64) -> Result<Self> {
@@ -439,6 +478,16 @@ macro_rules! option_methods {
             /// the curve on which the underlying grows.
             pub fn with_discount_curve(mut self, name: impl Into<String>) -> Self {
                 self.contract.discount_curve = Some(name.into());
+                self
+            }
+
+            /// Values the option by finite differences with these settings, which also
+            /// choose between one volatility and local volatility.
+            pub fn with_finite_differences(
+                mut self,
+                engine: crate::FiniteDifferenceEngine,
+            ) -> Self {
+                self.contract.engine = Some(engine);
                 self
             }
 
@@ -462,17 +511,63 @@ macro_rules! option_methods {
                 self.contract.discount_curve.as_deref()
             }
 
-            #[doc = concat!("Values the option with the [`", stringify!($engine), "`].")]
+            /// Settings for finite differences, if they were given.
+            pub fn finite_differences(&self) -> Option<crate::FiniteDifferenceEngine> {
+                self.contract.engine
+            }
+        }
+
+        impl crate::PricingEngine<$name> for crate::FiniteDifferenceEngine {
+            type Output = OptionValue;
+
+            fn price(&self, option: &$name, market: &Market) -> Result<OptionValue> {
+                crate::finite_difference::price(option, &option.contract, *self, market)
+            }
+        }
+    };
+}
+
+pub(crate) use contract_terms;
+
+/// How an option is valued. `$name` has its [`contract_terms`], and is
+/// [`Gridded`](crate::finite_difference::Gridded). `$grid` gives the grid to use in a
+/// market, if any, and the rest is used without one.
+macro_rules! option_values {
+    ($name:ident, $grid:ident) => {
+        crate::contract::option_values!(
+            $name,
+            $grid,
+            |x: &$name, market: &Market| x.contract.no_closed_form(market),
+            |x: &$name, market: &Market| x.contract.no_closed_form(market),
+            |x: &$name, market: &Market, _: &str| x.contract.no_closed_form(market),
+            |x: &$name, market: &Market| x.contract.no_closed_form(market),
+            "[`FiniteDifferenceEngine`](crate::FiniteDifferenceEngine)"
+        );
+    };
+    ($name:ident, $grid:ident, $price:expr, $npv:expr, $quotes:expr, $volatilities:expr,
+     $engine:literal) => {
+        impl $name {
+            #[doc = concat!("Values the option with the ", $engine, ".")]
             pub fn price(&self, market: &Market) -> Result<OptionValue> {
-                self.contract.price(self, market)
+                match self.$grid(market)? {
+                    Some(e) => crate::finite_difference::price(self, &self.contract, e, market),
+                    None => $price(self, market),
+                }
             }
 
             /// Exact derivatives of the NPV with respect to each quote of a curve.
             ///
             /// Entries are per unit of quote, in quote order. The curve must have been
-            /// built from quotes. It is followed wherever the option uses it.
+            /// built from quotes. It is followed wherever the option uses it: for the
+            /// growth of the underlying, its dividends, discounting, or strikes that
+            /// belong to quoted deltas. Volatilities otherwise stay the same at each
+            /// strike.
             pub fn quote_sensitivities(&self, market: &Market, curve: &str) -> Result<Vec<f64>> {
-                self.contract.quote_sensitivities(self, market, curve)
+                use crate::finite_difference::quote_sensitivities;
+                match self.$grid(market)? {
+                    Some(e) => quote_sensitivities(self, &self.contract, e, market, curve),
+                    None => $quotes(self, market, curve),
+                }
             }
 
             /// Exact derivatives of the NPV with respect to each volatility quote of the
@@ -481,19 +576,53 @@ macro_rules! option_methods {
             ///
             /// Entries are per unit of quote; multiply by 0.01 for one percentage point.
             pub fn volatility_sensitivities(&self, market: &Market) -> Result<Vec<f64>> {
-                self.contract.volatility_sensitivities(self, market)
+                use crate::finite_difference::volatility_sensitivities;
+                match self.$grid(market)? {
+                    Some(e) => volatility_sensitivities(self, &self.contract, e, market),
+                    None => $volatilities(self, market),
+                }
             }
         }
 
         impl crate::Instrument for $name {
             fn npv(&self, market: &Market) -> Result<f64> {
-                self.contract.npv(self, market)
+                match self.$grid(market)? {
+                    Some(e) => crate::finite_difference::npv(self, &self.contract, e, market),
+                    None => $npv(self, market),
+                }
             }
 
             fn quote_sensitivities(&self, market: &Market, curve: &str) -> Result<Vec<f64>> {
                 $name::quote_sensitivities(self, market, curve)
             }
         }
+    };
+}
+
+pub(crate) use option_values;
+
+/// The methods of an option that is also a [`Formula`].
+macro_rules! option_methods {
+    ($name:ident) => {
+        impl $name {
+            fn grid(&self, market: &Market) -> Result<Option<crate::FiniteDifferenceEngine>> {
+                self.contract.grid(market)
+            }
+        }
+
+        crate::contract::contract_terms!($name);
+        crate::contract::option_values!(
+            $name,
+            grid,
+            |x: &$name, market: &Market| x.contract.price(x, market),
+            |x: &$name, market: &Market| x.contract.npv(x, market),
+            |x: &$name, market: &Market, curve: &str| {
+                x.contract.quote_sensitivities(x, market, curve)
+            },
+            |x: &$name, market: &Market| x.contract.volatility_sensitivities(x, market),
+            "engine that suits it: the [`FiniteDifferenceEngine`](crate::FiniteDifferenceEngine) \
+             if it was chosen or the underlying pays cash dividends, and closed forms otherwise"
+        );
     };
 }
 

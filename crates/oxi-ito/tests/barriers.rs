@@ -34,8 +34,9 @@ use oxi_ito::Knock::{In, Out};
 use oxi_ito::OptionKind::{Call, Put};
 use oxi_ito::{
     Barrier, BarrierOption, CustomVolatility, Date, DayCount, DigitalOption, DiscountCurve,
-    EuropeanOption, FxPair, Instrument, Knock, Market, OptionKind, OptionValue, OvernightIndex,
-    Payout, TouchOption, Underlying, Volatility, price_many,
+    EuropeanOption, FiniteDifferenceEngine, FxPair, Instrument, Knock, Market, OptionKind,
+    OptionValue, OvernightIndex, Payout, PricingEngine, TouchOption, Underlying, Volatility,
+    price_many,
 };
 use proptest::prelude::*;
 use serde_json::Value;
@@ -796,22 +797,28 @@ proptest! {
     }
 }
 
-/// The density of the price at each look is integrated in time, step by step.
-fn watched_on_each_day(kind: OptionKind, strike: f64, lower: f64, days: usize, v: f64) -> f64 {
-    let step = v * (1.4f64 / 365.0).sqrt();
-    let drift = -0.5 * step * step;
+/// The density of the price at each look is integrated in time, look by look. `gaps`
+/// are the days from each look to the next.
+fn watched(kind: OptionKind, strike: f64, lower: f64, gaps: &[f64], v: f64) -> f64 {
+    let whole = v * (gaps.iter().sum::<f64>() / 365.0).sqrt();
     let low = (lower / 100.0).ln();
-    let (n, high) = (1000, 8.0 * step * (days as f64).sqrt());
+    let (n, high) = (1000, 8.0 * whole);
     let width = (high - low) / n as f64;
     let place = |i: usize| low + (i as f64 + 0.5) * width;
-    let density =
-        |x: f64| (-0.5 * (x / step).powi(2)).exp() / (step * (2.0 * std::f64::consts::PI).sqrt());
-    let mut now: Vec<f64> = (0..n).map(|i| density(place(i) - drift)).collect();
-    let reach = (10.0 * step / width) as usize;
-    let kernel: Vec<f64> = (0..=2 * reach)
-        .map(|k| density((k as f64 - reach as f64) * width - drift) * width)
-        .collect();
-    for _ in 1..days {
+    let density = |x: f64, gap: f64| {
+        let step = v * (gap / 365.0).sqrt();
+        let x = (x + 0.5 * step * step) / step;
+        (-0.5 * x * x).exp() / (step * (2.0 * std::f64::consts::PI).sqrt())
+    };
+    let reach = (10.0 * v * (3.0f64 / 365.0).sqrt() / width) as usize;
+    let kernel = |gap: f64| -> Vec<f64> {
+        let one = |k| density((k as f64 - reach as f64) * width, gap) * width;
+        (0..=2 * reach).map(one).collect()
+    };
+    let kernels = [1.0, 1.4, 3.0].map(|gap| (gap, kernel(gap)));
+    let mut now: Vec<f64> = (0..n).map(|i| density(place(i), gaps[0])).collect();
+    for gap in &gaps[1..] {
+        let kernel = &kernels.iter().find(|k| k.0 == *gap).unwrap().1;
         now = (0..n)
             .map(|i| {
                 let from = i.saturating_sub(reach)..(i + reach + 1).min(n);
@@ -832,7 +839,8 @@ fn daily_watching_is_corrected_for() {
         let expiry = market.as_of().add_days(7 * weeks).unwrap();
         for level in [80.0, 90.0, 95.0] {
             for (kind, strike) in [(Call, 100.0), (Put, 105.0)] {
-                let exact = watched_on_each_day(kind, strike, level, 5 * weeks as usize, 0.25);
+                let even = vec![1.4; 5 * weeks as usize];
+                let exact = watched(kind, strike, level, &even, 0.25);
                 let value = |barrier| {
                     let option = BarrierOption::new("S", kind, strike, expiry, Out, barrier);
                     option.unwrap().price(&market).unwrap().npv
@@ -841,6 +849,17 @@ fn daily_watching_is_corrected_for() {
                 let daily = value(Barrier::below(level).unwrap().watched_daily());
                 assert!((daily - exact).abs() < tolerance, "{daily} is not {exact}");
                 assert!((daily - exact).abs() < 0.05 * (continuous - exact).abs() + 1e-4);
+                // On a grid nothing needs correcting, and the days are the real ones.
+                let option = Barrier::below(level).unwrap().watched_daily();
+                let option = BarrierOption::new("S", kind, strike, expiry, Out, option).unwrap();
+                let grid = FiniteDifferenceEngine::default()
+                    .price(&option, &market)
+                    .unwrap()
+                    .npv;
+                // The first look is on a Tuesday, and weekends have none.
+                let real = [1.0, 1.0, 1.0, 1.0, 3.0].repeat(weeks as usize);
+                let exact = watched(kind, strike, level, &real, 0.25);
+                assert!((grid - exact).abs() < 0.004, "{grid} is not {exact}");
             }
         }
     }

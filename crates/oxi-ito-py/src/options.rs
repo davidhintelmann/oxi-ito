@@ -3,16 +3,95 @@
 
 //! Options.
 
+use std::sync::Arc;
+
 use numpy::{IntoPyArray, PyArrayDyn, PyArrayMethods, PyReadonlyArrayDyn};
-use oxi_ito::{Barrier, Error, OptionKind, Payout, PricingEngine};
+use oxi_ito::{Barrier, Date, Error, OptionKind, Payout, PricingEngine};
 use pyo3::prelude::*;
-use pyo3::types::{PyDate, PyDict, PyFloat, PyTuple};
+use pyo3::types::{PyDate, PyDict, PyFloat, PyList, PyTuple};
 
 use crate::volatility::read_convention;
 use crate::{Market, invalid, label_slopes, labelled, raise, read_date, write_date};
 
+/// Sets the terms that every option has.
+macro_rules! with_terms {
+    ($option:expr, $quantity:expr, $discount_curve:expr, $finite_differences:expr) => {{
+        let option = $option.with_quantity($quantity).map_err(raise)?;
+        let option = match $discount_curve {
+            Some(name) => option.with_discount_curve(name),
+            None => option,
+        };
+        match $finite_differences {
+            Some(engine) => option.with_finite_differences(engine.get().0),
+            None => option,
+        }
+    }};
+}
+
 pub(crate) fn read_kind(kind: &str) -> PyResult<OptionKind> {
     kind.parse().map_err(raise)
+}
+
+/// Settings for valuing options by finite differences.
+///
+/// Give one to an option as `finite_differences`. Options that have no other method, such
+/// as `BermudanOption` and `PayoffOption`, and all options on an underlying with cash
+/// dividends, use the default settings by themselves.
+///
+/// `local_volatility=True` uses the local volatility that agrees with the whole
+/// volatility surface, found by Dupire's formula, instead of the one volatility of the
+/// option's strike. That matters most for barriers. Volatilities that contradict each other
+/// are then an error: see `Market.with_arbitrage_removed`.
+#[pyclass(frozen, module = "oxi_ito")]
+pub(crate) struct FiniteDifferences(oxi_ito::FiniteDifferenceEngine);
+
+#[pymethods]
+impl FiniteDifferences {
+    /// Choose the approximate number of prices and of steps through time.
+    ///
+    /// The time a value takes grows with their product.
+    #[new]
+    #[pyo3(signature = (*, prices=200, steps=200, local_volatility=false))]
+    fn new(prices: usize, steps: usize, local_volatility: bool) -> PyResult<Self> {
+        let engine = oxi_ito::FiniteDifferenceEngine::default();
+        let engine = engine.with_size(prices, steps).map_err(raise)?;
+        Ok(Self(if local_volatility {
+            engine.with_local_volatility()
+        } else {
+            engine
+        }))
+    }
+
+    /// Approximate number of prices.
+    #[getter]
+    fn prices(&self) -> usize {
+        self.0.prices()
+    }
+
+    /// Approximate number of steps through time.
+    #[getter]
+    fn steps(&self) -> usize {
+        self.0.steps()
+    }
+
+    /// Whether it uses local volatility.
+    #[getter]
+    fn local_volatility(&self) -> bool {
+        self.0.uses_local_volatility()
+    }
+
+    fn __repr__(&self) -> String {
+        let local = if self.0.uses_local_volatility() {
+            "True"
+        } else {
+            "False"
+        };
+        format!(
+            "FiniteDifferences(prices={}, steps={}, local_volatility={local})",
+            self.0.prices(),
+            self.0.steps(),
+        )
+    }
 }
 
 /// An option that can be exercised only on its expiry date.
@@ -31,9 +110,10 @@ impl EuropeanOption {
     /// `kind` is "call" or "put". `quantity` counts units of the underlying, and is
     /// negative for options sold. The option is discounted on the curve on which
     /// the underlying grows unless `discount_curve` names another, such as that of
-    /// the collateral.
+    /// the collateral. `finite_differences` sets how to value it on a grid.
     #[new]
-    #[pyo3(signature = (underlying, kind, *, strike, expiry, quantity=1.0, discount_curve=None))]
+    #[pyo3(signature = (underlying, kind, *, strike, expiry, quantity=1.0, discount_curve=None,
+        finite_differences=None))]
     fn new(
         underlying: &str,
         kind: &str,
@@ -41,15 +121,16 @@ impl EuropeanOption {
         expiry: &Bound<'_, PyDate>,
         quantity: f64,
         discount_curve: Option<String>,
+        finite_differences: Option<Bound<'_, FiniteDifferences>>,
     ) -> PyResult<Self> {
         let kind = read_kind(kind)?;
-        let option = oxi_ito::EuropeanOption::new(underlying, kind, strike, read_date(expiry)?)
-            .and_then(|o| o.with_quantity(quantity))
-            .map_err(raise)?;
-        Ok(Self(match discount_curve {
-            Some(name) => option.with_discount_curve(name),
-            None => option,
-        }))
+        let option = oxi_ito::EuropeanOption::new(underlying, kind, strike, read_date(expiry)?);
+        Ok(Self(with_terms!(
+            option.map_err(raise)?,
+            quantity,
+            discount_curve,
+            finite_differences
+        )))
     }
 
     /// Name of the underlying.
@@ -82,7 +163,8 @@ impl EuropeanOption {
         self.0.quantity()
     }
 
-    /// Value the option in a market, by the Black-Scholes formula.
+    /// Value the option in a market, by the Black-Scholes formula unless it needs or has
+    /// finite differences.
     fn price(&self, py: Python<'_>, market: &Market) -> PyResult<OptionValue> {
         let value = py.detach(|| self.0.price(&market.0));
         value.map(OptionValue).map_err(raise)
@@ -227,17 +309,6 @@ fn label_volatility_slopes<'py>(
     labelled(py, labels.zip(slopes).collect())
 }
 
-/// Sets the terms that every option has.
-macro_rules! with_terms {
-    ($option:expr, $quantity:expr, $discount_curve:expr) => {{
-        let option = $option.with_quantity($quantity).map_err(raise)?;
-        match $discount_curve {
-            Some(name) => option.with_discount_curve(name),
-            None => option,
-        }
-    }};
-}
-
 /// An amount of money, or "asset".
 #[derive(FromPyObject, IntoPyObject)]
 enum PayoutValue {
@@ -320,7 +391,8 @@ AmericanOption {
     ///
     /// Arguments are those of `EuropeanOption`.
     #[new]
-    #[pyo3(signature = (underlying, kind, *, strike, expiry, quantity=1.0, discount_curve=None))]
+    #[pyo3(signature = (underlying, kind, *, strike, expiry, quantity=1.0, discount_curve=None,
+        finite_differences=None))]
     fn new(
         underlying: &str,
         kind: &str,
@@ -328,10 +400,11 @@ AmericanOption {
         expiry: &Bound<'_, PyDate>,
         quantity: f64,
         discount_curve: Option<String>,
+        finite_differences: Option<Bound<'_, FiniteDifferences>>,
     ) -> PyResult<Self> {
         let (kind, expiry) = (read_kind(kind)?, read_date(expiry)?);
         let option = oxi_ito::AmericanOption::new(underlying, kind, strike, expiry);
-        Ok(Self(with_terms!(option.map_err(raise)?, quantity, discount_curve)))
+        Ok(Self(with_terms!(option.map_err(raise)?, quantity, discount_curve, finite_differences)))
     }
 
     /// "call" or "put".
@@ -350,14 +423,26 @@ AmericanOption {
     ///
     /// Values are within a millionth of the strike for expiries up to ten years.
     /// `precise=True` is about a hundred times more accurate and six times slower.
+    ///
+    /// Finite differences are used instead if the option has `finite_differences`, if
+    /// the underlying pays cash dividends, or if interest rates and dividend yields are
+    /// negative in such a way that exercise is best only between two prices.
+    /// `precise` cannot be used then.
     #[pyo3(signature = (market, *, precise=false))]
     fn price(&self, py: Python<'_>, market: &Market, precise: bool) -> PyResult<OptionValue> {
-        let engine = if precise {
-            oxi_ito::AmericanEngine::precise()
-        } else {
-            oxi_ito::AmericanEngine::default()
-        };
-        let value = py.detach(|| engine.price(&self.0, &market.0));
+        if precise && self.0.finite_differences().is_some() {
+            return Err(invalid(
+                "precise is not for finite differences: give FiniteDifferences more prices and steps"
+                    .to_owned(),
+            ));
+        }
+        let value = py.detach(|| {
+            if precise {
+                oxi_ito::AmericanEngine::precise().price(&self.0, &market.0)
+            } else {
+                self.0.price(&market.0)
+            }
+        });
         value.map(OptionValue).map_err(raise)
     }
 
@@ -395,8 +480,9 @@ DigitalOption {
     #[new]
     #[pyo3(signature = (
         underlying, kind, *, strike, expiry, payout=PayoutValue::Cash(1.0), quantity=1.0,
-        discount_curve=None
-    ), text_signature = "(underlying, kind, *, strike, expiry, payout=1.0, quantity=1.0, discount_curve=None)")]
+        discount_curve=None, finite_differences=None
+    ), text_signature = "(underlying, kind, *, strike, expiry, payout=1.0, quantity=1.0, discount_curve=None, finite_differences=None)")]
+    #[allow(clippy::too_many_arguments)]
     fn new(
         underlying: &str,
         kind: &str,
@@ -405,10 +491,11 @@ DigitalOption {
         payout: PayoutValue,
         quantity: f64,
         discount_curve: Option<String>,
+        finite_differences: Option<Bound<'_, FiniteDifferences>>,
     ) -> PyResult<Self> {
         let (kind, expiry, payout) = (read_kind(kind)?, read_date(expiry)?, payout.read()?);
         let option = oxi_ito::DigitalOption::new(underlying, kind, strike, expiry, payout);
-        Ok(Self(with_terms!(option.map_err(raise)?, quantity, discount_curve)))
+        Ok(Self(with_terms!(option.map_err(raise)?, quantity, discount_curve, finite_differences)))
     }
 
     /// "call" or "put".
@@ -429,7 +516,8 @@ DigitalOption {
         PayoutValue::write(self.0.payout())
     }
 
-    /// Value the option in a market, in closed form.
+    /// Value the option in a market, in closed form unless it needs or has finite
+    /// differences.
     fn price(&self, py: Python<'_>, market: &Market) -> PyResult<OptionValue> {
         let value = py.detach(|| self.0.price(&market.0));
         value.map(OptionValue).map_err(raise)
@@ -470,7 +558,8 @@ BarrierOption {
     #[new]
     #[pyo3(signature = (
         underlying, kind, knock, *, strike, expiry, lower=None, upper=None, rebate=0.0,
-        rebate_paid="touch", watched="continuously", quantity=1.0, discount_curve=None
+        rebate_paid="touch", watched="continuously", quantity=1.0, discount_curve=None,
+        finite_differences=None
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -486,6 +575,7 @@ BarrierOption {
         watched: &str,
         quantity: f64,
         discount_curve: Option<String>,
+        finite_differences: Option<Bound<'_, FiniteDifferences>>,
     ) -> PyResult<Self> {
         let (kind, expiry) = (read_kind(kind)?, read_date(expiry)?);
         let knock = knock.parse().map_err(raise)?;
@@ -498,7 +588,7 @@ BarrierOption {
         } else {
             option
         };
-        Ok(Self(with_terms!(option, quantity, discount_curve)))
+        Ok(Self(with_terms!(option, quantity, discount_curve, finite_differences)))
     }
 
     /// "call" or "put".
@@ -549,7 +639,8 @@ BarrierOption {
         write_watched(self.0.barrier())
     }
 
-    /// Value the option in a market, in closed form.
+    /// Value the option in a market, in closed form unless it needs or has finite
+    /// differences.
     fn price(&self, py: Python<'_>, market: &Market) -> PyResult<OptionValue> {
         let value = py.detach(|| self.0.price(&market.0));
         value.map(OptionValue).map_err(raise)
@@ -590,8 +681,8 @@ TouchOption {
     #[new]
     #[pyo3(signature = (
         underlying, pays_on, *, expiry, lower=None, upper=None, payout=PayoutValue::Cash(1.0),
-        paid=None, watched="continuously", quantity=1.0, discount_curve=None
-    ), text_signature = "(underlying, pays_on, *, expiry, lower=None, upper=None, payout=1.0, paid=None, watched='continuously', quantity=1.0, discount_curve=None)")]
+        paid=None, watched="continuously", quantity=1.0, discount_curve=None, finite_differences=None
+    ), text_signature = "(underlying, pays_on, *, expiry, lower=None, upper=None, payout=1.0, paid=None, watched='continuously', quantity=1.0, discount_curve=None, finite_differences=None)")]
     #[allow(clippy::too_many_arguments)]
     fn new(
         underlying: &str,
@@ -604,6 +695,7 @@ TouchOption {
         watched: &str,
         quantity: f64,
         discount_curve: Option<String>,
+        finite_differences: Option<Bound<'_, FiniteDifferences>>,
     ) -> PyResult<Self> {
         let (expiry, payout) = (read_date(expiry)?, payout.read()?);
         let barrier = read_barrier(lower, upper, watched)?;
@@ -624,7 +716,7 @@ TouchOption {
         if at_expiry == Some(true) {
             option = option.paid_at_expiry();
         }
-        Ok(Self(with_terms!(option, quantity, discount_curve)))
+        Ok(Self(with_terms!(option, quantity, discount_curve, finite_differences)))
     }
 
     /// "one_touch" or "no_touch".
@@ -663,7 +755,8 @@ TouchOption {
         write_watched(self.0.barrier())
     }
 
-    /// Value the option in a market, in closed form.
+    /// Value the option in a market, in closed form unless it needs or has finite
+    /// differences.
     fn price(&self, py: Python<'_>, market: &Market) -> PyResult<OptionValue> {
         let value = py.detach(|| self.0.price(&market.0));
         value.map(OptionValue).map_err(raise)
@@ -675,6 +768,198 @@ TouchOption {
             "TouchOption({} {}, expiry={}, {}, payout={}, quantity={})",
             o.underlying(), self.pays_on(), o.expiry(), describe(o.barrier()), o.payout(),
             o.quantity(),
+        )
+    }
+}
+}
+
+/// Reads dates, in any order.
+fn read_dates(dates: &[Bound<'_, PyDate>]) -> PyResult<Vec<Date>> {
+    dates.iter().map(read_date).collect()
+}
+
+fn write_dates<'py>(py: Python<'py>, dates: &[Date]) -> PyResult<Bound<'py, PyList>> {
+    let dates: PyResult<Vec<_>> = dates.iter().map(|&date| write_date(py, date)).collect();
+    PyList::new(py, dates?)
+}
+
+option_class! {
+/// An option that can be exercised on some dates, of which the last is its expiry.
+///
+/// It is valued by finite differences. Dates before the market date no longer count.
+BermudanOption {
+    /// Create an option.
+    ///
+    /// Other arguments are those of `EuropeanOption`.
+    #[new]
+    #[pyo3(signature = (underlying, kind, *, strike, exercise_dates, quantity=1.0,
+        discount_curve=None, finite_differences=None))]
+    fn new(
+        underlying: &str,
+        kind: &str,
+        strike: f64,
+        exercise_dates: Vec<Bound<'_, PyDate>>,
+        quantity: f64,
+        discount_curve: Option<String>,
+        finite_differences: Option<Bound<'_, FiniteDifferences>>,
+    ) -> PyResult<Self> {
+        let (kind, dates) = (read_kind(kind)?, read_dates(&exercise_dates)?);
+        let option = oxi_ito::BermudanOption::new(underlying, kind, strike, &dates);
+        Ok(Self(with_terms!(option.map_err(raise)?, quantity, discount_curve, finite_differences)))
+    }
+
+    /// "call" or "put".
+    #[getter]
+    fn kind(&self) -> String {
+        self.0.kind().to_string()
+    }
+
+    /// The strike.
+    #[getter]
+    fn strike(&self) -> f64 {
+        self.0.strike()
+    }
+
+    /// Dates on which it can be exercised, in order.
+    #[getter]
+    fn exercise_dates<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        write_dates(py, self.0.exercise_dates())
+    }
+
+    /// Value the option in a market, by finite differences.
+    fn price(&self, py: Python<'_>, market: &Market) -> PyResult<OptionValue> {
+        let value = py.detach(|| self.0.price(&market.0));
+        value.map(OptionValue).map_err(raise)
+    }
+
+    /// The volatility at which one option, bought, is worth `price`.
+    fn implied_volatility(&self, py: Python<'_>, market: &Market, price: f64) -> PyResult<f64> {
+        py.detach(|| self.0.implied_volatility(&market.0, price))
+            .map_err(raise)
+    }
+
+    fn __repr__(&self) -> String {
+        let o = &self.0;
+        format!(
+            "BermudanOption({} {}, strike={}, {} exercise dates to {}, quantity={})",
+            o.underlying(), o.kind(), o.strike(), o.exercise_dates().len(), o.expiry(),
+            o.quantity(),
+        )
+    }
+}
+}
+
+/// A Python function of an array of prices.
+#[derive(Debug)]
+struct PayoffFunction(Py<PyAny>);
+
+impl oxi_ito::CustomPayoff for PayoffFunction {
+    fn values(&self, prices: &[f64]) -> oxi_ito::Result<Vec<f64>> {
+        Python::attach(|py| {
+            let call = || -> PyResult<Vec<f64>> {
+                let result = self.0.bind(py).call1((prices.to_vec().into_pyarray(py),))?;
+                let numpy = py.import("numpy")?;
+                let result = numpy.call_method1("asarray", (result, "float64"))?;
+                let result: PyReadonlyArrayDyn<'_, f64> = result.extract()?;
+                let result = result.as_array();
+                if result.shape() != [prices.len()] {
+                    return Err(invalid(format!(
+                        "it returned an array of shape {:?} for {} prices",
+                        result.shape(),
+                        prices.len(),
+                    )));
+                }
+                Ok(result.iter().copied().collect())
+            };
+            call().map_err(|e| Error::InvalidInput(format!("the payoff function failed with {e}")))
+        })
+    }
+}
+
+/// When an option can be exercised: "european", "american" or dates.
+#[derive(FromPyObject)]
+enum ExerciseInput<'py> {
+    Style(String),
+    Dates(Vec<Bound<'py, PyDate>>),
+}
+
+option_class! {
+/// An option with a payoff of your own, valued by finite differences.
+///
+/// `payoff` is a function that takes a NumPy array of prices of the underlying and
+/// returns an array of what one option pays at each. It is called a few times for each
+/// value, never once per price, and must return the same amounts every time.
+///
+/// If volatility depends on the strike, local volatility is used, because the option has
+/// no strike of its own.
+PayoffOption {
+    /// Create an option.
+    ///
+    /// `exercise` is "european", "american" or a list of dates on which it can be
+    /// exercised as well as at expiry. Name the prices at which the payoff bends or
+    /// jumps, such as strikes, in `bends`: values are more accurate with them. Other
+    /// arguments are those of `EuropeanOption`.
+    #[new]
+    #[pyo3(signature = (
+        underlying, payoff, *, expiry, exercise=ExerciseInput::Style("european".to_owned()),
+        bends=Vec::new(), quantity=1.0, discount_curve=None, finite_differences=None
+    ), text_signature = "(underlying, payoff, *, expiry, exercise='european', bends=(), quantity=1.0, discount_curve=None, finite_differences=None)")]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        underlying: &str,
+        payoff: Bound<'_, PyAny>,
+        expiry: &Bound<'_, PyDate>,
+        exercise: ExerciseInput<'_>,
+        bends: Vec<f64>,
+        quantity: f64,
+        discount_curve: Option<String>,
+        finite_differences: Option<Bound<'_, FiniteDifferences>>,
+    ) -> PyResult<Self> {
+        if !payoff.is_callable() {
+            return Err(invalid("payoff must be a function".to_owned()));
+        }
+        let payoff = Arc::new(PayoffFunction(payoff.unbind()));
+        let option = oxi_ito::PayoffOption::new(underlying, payoff, read_date(expiry)?);
+        let option = option.with_bends(&bends).map_err(raise)?;
+        let option = match exercise {
+            ExerciseInput::Style(style) => match style.as_str() {
+                "european" => option,
+                "american" => option.exercisable_at_any_time(),
+                _ => {
+                    return Err(invalid(format!(
+                        "exercise must be \"european\", \"american\" or dates, got {style:?}"
+                    )));
+                }
+            },
+            ExerciseInput::Dates(dates) => {
+                option.exercisable_on(&read_dates(&dates)?).map_err(raise)?
+            }
+        };
+        Ok(Self(with_terms!(option, quantity, discount_curve, finite_differences)))
+    }
+
+    /// Prices at which the payoff bends or jumps.
+    #[getter]
+    fn bends(&self) -> Vec<f64> {
+        self.0.bends().to_vec()
+    }
+
+    /// Value the option in a market, by finite differences.
+    fn price(&self, py: Python<'_>, market: &Market) -> PyResult<OptionValue> {
+        let value = py.detach(|| self.0.price(&market.0));
+        value.map(OptionValue).map_err(raise)
+    }
+
+    fn __repr__(&self) -> String {
+        let o = &self.0;
+        let exercise = match o.exercise_dates() {
+            None => "american".to_owned(),
+            Some([]) => "european".to_owned(),
+            Some(dates) => format!("{} dates", dates.len()),
+        };
+        format!(
+            "PayoffOption({}, expiry={}, exercise={exercise}, quantity={})",
+            o.underlying(), o.expiry(), o.quantity(),
         )
     }
 }

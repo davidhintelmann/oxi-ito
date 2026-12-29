@@ -77,8 +77,13 @@ pub(crate) fn black<T: Real>(
     if deviation.value() == 0.0 || strike == 0.0 {
         return intrinsic * discount;
     }
-    // Sign of the option that is out of the money.
-    let sign = if forward.value() > strike { -1.0 } else { 1.0 };
+    // Sign of the option that is out of the money. At the money it is the option itself,
+    // whose value equals that of its counterpart while its slopes do not.
+    let sign = if in_the_money {
+        -kind.sign()
+    } else {
+        kind.sign()
+    };
     let d1 = (forward / strike).ln() / deviation + deviation * 0.5;
     let d2 = d1 - deviation;
     let extra = (forward * (d1 * sign).normal_cdf() - (d2 * sign).normal_cdf() * strike) * sign;

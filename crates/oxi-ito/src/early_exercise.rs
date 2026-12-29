@@ -446,7 +446,7 @@ pub(crate) fn american_put<T: Real>(put: &Put<T>, grid: &Grid) -> Result<Option<
     if r.value() < 0.0 {
         return Err(Error::Unsupported(
             "early exercise pays only between two prices, because both rates are negative; \
-             this engine finds only one"
+             this needs the FiniteDifferenceEngine"
                 .into(),
         ));
     }

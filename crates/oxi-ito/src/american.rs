@@ -4,9 +4,12 @@
 use oxi_ito_math::{Real, brent};
 use oxi_ito_time::Date;
 
-use crate::contract::{Contract, Formula, Terms, check_level, option_methods};
+use crate::contract::{Contract, Formula, Terms, check_level, contract_terms, option_values};
 use crate::early_exercise::{Grid, Put, american_put};
-use crate::{Error, Market, OptionKind, OptionValue, PricingEngine, Result};
+use crate::finite_difference::{Gridded, Part, Profile, Rights, implied_volatility};
+use crate::{
+    Error, FiniteDifferenceEngine, Market, OptionKind, OptionValue, PricingEngine, Result,
+};
 
 /// An option that can be exercised on any day up to its expiry date.
 ///
@@ -71,6 +74,9 @@ impl AmericanOption {
     /// [`Error::ImpossiblePrice`].
     pub fn implied_volatility(&self, market: &Market, price: f64) -> Result<f64> {
         let option = &self.contract;
+        if let Some(engine) = self.grid(market)? {
+            return implied_volatility(self, option, engine, market, price);
+        }
         if option.expiry <= market.as_of() {
             return Err(Error::OutOfRange(format!(
                 "the option expired on {}, so its price implies no volatility",
@@ -144,7 +150,52 @@ impl AmericanOption {
     }
 }
 
-option_methods!(AmericanOption, AmericanEngine);
+contract_terms!(AmericanOption);
+option_values!(
+    AmericanOption,
+    grid,
+    |x: &AmericanOption, market: &Market| x.contract.price(x, market),
+    |x: &AmericanOption, market: &Market| x.contract.npv(x, market),
+    |x: &AmericanOption, market: &Market, curve: &str| {
+        x.contract.quote_sensitivities(x, market, curve)
+    },
+    |x: &AmericanOption, market: &Market| x.contract.volatility_sensitivities(x, market),
+    "[`AmericanEngine`], or with the [`FiniteDifferenceEngine`](crate::FiniteDifferenceEngine) \
+     if it was chosen, if the underlying pays cash dividends, or if rates give two exercise \
+     boundaries"
+);
+
+impl AmericanOption {
+    /// The grid to use, if there is one or if only a grid will do.
+    fn grid(&self, market: &Market) -> Result<Option<FiniteDifferenceEngine>> {
+        let chosen = self.contract.grid(market)?;
+        if chosen.is_some() || self.contract.expiry <= market.as_of() {
+            return Ok(chosen);
+        }
+        let (terms, _) = self.contract.rates(market)?;
+        let income = terms.interest - terms.carry;
+        let (earned, given_up) = match self.kind {
+            OptionKind::Put => (terms.interest, income),
+            OptionKind::Call => (income, terms.interest),
+        };
+        let two = earned < 0.0 && given_up < earned;
+        Ok(two.then(FiniteDifferenceEngine::default))
+    }
+}
+
+impl Gridded for AmericanOption {
+    fn parts(&self) -> Vec<Part> {
+        vec![Part::new(Profile::vanilla(self.kind, self.strike))]
+    }
+
+    fn rights(&self) -> Rights {
+        Rights::Always
+    }
+
+    fn single_strike(&self) -> Option<f64> {
+        Some(self.strike)
+    }
+}
 
 impl Formula for AmericanOption {
     fn volatility_strike(&self) -> f64 {
@@ -184,13 +235,15 @@ impl Formula for Precise<'_> {
 ///
 /// # Assumptions
 ///
-/// - Dividends are paid continuously, at a yield.
+/// - Dividends are paid continuously, at a yield. Cash dividends need the
+///   [`FiniteDifferenceEngine`].
 /// - Rates and volatility are constant, at their averages up to expiry. The
 ///   volatility is that of the strike.
 /// - Greeks take the volatility as given. Where exercise is best now, the option
 ///   is worth its payoff.
 /// - If both rates are negative in such a way that exercise is best only between two
-///   prices, the result is an [`Error::Unsupported`]. For a put, that needs a negative interest
+///   prices, the result is an [`Error::Unsupported`]. [`AmericanOption::price`] then
+///   uses the [`FiniteDifferenceEngine`]. For a put, that needs a negative interest
 ///   rate and a dividend yield below it, and for a call the opposite.
 ///
 /// # Method
@@ -240,7 +293,7 @@ impl PricingEngine<AmericanOption> for AmericanEngine {
         if self.precise {
             option.contract.price(&Precise(option), market)
         } else {
-            option.price(market)
+            option.contract.price(option, market)
         }
     }
 }

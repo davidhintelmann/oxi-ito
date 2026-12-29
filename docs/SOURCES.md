@@ -175,8 +175,23 @@ and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
 | Barrier and touch options | [walk.rs](../crates/oxi-ito/src/walk.rs), [barrier.rs](../crates/oxi-ito/src/barrier.rs) | Derived from the [reflection principle](https://en.wikipedia.org/wiki/Reflection_principle_(Wiener_process)), and checked against QuantLib and an independent series |
 | Barriers watched daily | [barrier.rs](../crates/oxi-ito/src/barrier.rs) | M. Broadie, P. Glasserman and S. Kou, ["A continuity correction for discrete barrier options"](https://ideas.repec.org/a/bla/mathfi/v7y1997i4p325-349.html), Mathematical Finance 7 (1997) |
 
+| Local volatility | [grid.rs](../crates/oxi-ito/src/grid.rs) | B. Dupire, "Pricing with a smile", Risk 7 (1994), in terms of total implied variance as in J. Gatheral, "The Volatility Surface" (2006) and Theorem 5.1 of [this paper](https://arxiv.org/abs/2608.05198) |
+| Cash dividends with quoted volatilities | [rest.rs](../crates/oxi-ito/src/rest.rs) | H. Buehler, ["Volatility and Dividends II: Consistent Cash Dividends"](https://www.quantitative-research.de/dl/Volatility%20and%20Dividends%20II%20-%20Consistent%20Cash%20Dividends.pdf): the price is the value of future dividends plus a part without jumps |
+| Repair of quotes | [repair.rs](../crates/oxi-ito/src/repair.rs) | C. Hildreth, ["A quadratic programming procedure"](https://ideas.repec.org/a/wly/navlog/v4y1957i1p79-85.html), Naval Research Logistics Quarterly 4 (1957), with the conditions of P. Carr and D. Madan that `volatility_arbitrage` checks |
+| Early exercise on a grid | [grid.rs](../crates/oxi-ito/src/grid.rs) | C. Reisinger and J. H. Witte, ["On the use of policy iteration as an easy way of pricing American options"](https://arxiv.org/abs/1012.4976), SIAM Journal on Financial Mathematics 3 (2012) |
+
 ### Please check by hand
 
+- [ ] Three choices of oxi-ito have no source: the way smiles level off beyond their last
+  quotes, in [spline.rs](../crates/oxi-ito-math/src/spline.rs); how far repaired quotes stay
+  from arbitrage; and measuring repairs by the sum of squared changes in volatility, in
+  [repair.rs](../crates/oxi-ito/src/repair.rs). Compare them with what your market data
+  provider or desk does. Hildreth's and Buehler's papers were not read in full.
+- [ ] Dupire's article and Gatheral's book were not read; the formula was checked against a
+  model whose local volatility is known. Correcting the local volatility so that European
+  options return their quotes, and the speed of that correction, are choices of oxi-ito.
+  If you have them, compare them with `calibrate` in
+  [grid.rs](../crates/oxi-ito/src/grid.rs).
 - [ ] The full papers were not read. The American method follows QuantLib's code. For
   daily watching, only the shift of the barrier (0.5826 of a day's standard deviation) was
   confirmed, from search results; counting weekdays and using the true level on the last

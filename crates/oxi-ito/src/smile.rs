@@ -5,7 +5,7 @@
 
 //! Volatility smiles quoted by delta.
 
-use oxi_ito_math::{Dual, Factored, Real, Spline};
+use oxi_ito_math::{Dual, Factored, Reach, Real, Spline};
 use oxi_ito_time::Date;
 
 use crate::black::black;
@@ -181,7 +181,8 @@ impl DeltaSurface {
                 row.expiry
             )));
         }
-        Ok(Spline::cubic(strikes, nodes))
+        let root = years.sqrt();
+        Ok(Spline::cubic(strikes, nodes).with_tails(Reach::Height(root)))
     }
 
     /// How far the smile misprices each quoted strangle, per unit of forward and

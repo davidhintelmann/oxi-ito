@@ -27,7 +27,7 @@ REPLACEMENTS = [
     ("rates: dict", "rates: dict[date, float]", 1),
     ("quotes: dict", "quotes: dict[str, float]", 2),
     ("convexity: dict", "convexity: dict[str, float]", 2),
-    (") -> dict:", ") -> dict[str, float]:", 19),
+    (") -> dict:", ") -> dict[str, float]:", 23),
     (f"rates: {NUMBERS}", "rates: Sequence[float] | npt.NDArray[np.float64]", 1),
     ("instruments: SupportsGetItem[int, ", "instruments: Sequence[", 1),
     ("curve: Any", "curve: str | Mapping[str, npt.ArrayLike]", 1),
@@ -46,7 +46,13 @@ REPLACEMENTS = [
     ("smiles: dict", "smiles: dict[Any, dict[str, float]]", 1),
     (f"values: {NUMBERS}", "values: Sequence[float] | npt.NDArray[np.float64]", 1),
     (f" | {NUMBERS},", " | Sequence[float],", 1),
-    ("dates: SupportsGetItem[int, date]", "dates: Sequence[date]", 1),
+    ("dates: SupportsGetItem[int, date]", "dates: Sequence[date]", 2),
+    ("cash_dividends: dict | None", "cash_dividends: dict[date, float] | None", 1),
+    ("payoff: Any", "payoff: Callable[[npt.NDArray[np.float64]], npt.ArrayLike]", 1),
+    ("exercise: str | SupportsGetItem[int, date] = ...",
+     "exercise: str | Sequence[date] = \"european\"", 1),
+    (f"bends: {NUMBERS} = ...", "bends: Sequence[float] = ()", 1),
+    ("-> list:", "-> list[date]:", 1),
     ("regular: SupportsGetItem[int, bool]", "regular: Sequence[bool]", 1),
 ]
 

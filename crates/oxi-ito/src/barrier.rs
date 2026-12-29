@@ -11,6 +11,7 @@ use oxi_ito_time::Date;
 use crate::black::black;
 use crate::contract::{Contract, Formula, Terms, check_level, option_methods};
 use crate::error::finite;
+use crate::finite_difference::{Gridded, Levels, Part, Profile};
 use crate::walk::{Edge, Walk};
 use crate::{Error, Market, OptionKind, OptionValue, Payout, PricingEngine, Result};
 
@@ -66,7 +67,8 @@ impl Barrier {
     /// Watches the levels only once each weekday, such as at the close, from the day
     /// after the market date up to expiry.
     ///
-    /// Values are then approximate: see [`BarrierEngine`].
+    /// Values in closed form are then approximate: see [`BarrierEngine`]. The
+    /// [`FiniteDifferenceEngine`](crate::FiniteDifferenceEngine) is more accurate.
     pub fn watched_daily(mut self) -> Self {
         self.daily = true;
         self
@@ -85,6 +87,16 @@ impl Barrier {
     /// Whether the levels are watched only once each weekday.
     pub fn is_watched_daily(&self) -> bool {
         self.daily
+    }
+
+    /// The levels, with what is paid on a touch as a constant and a slope.
+    fn levels(&self, paid: (f64, f64)) -> Levels {
+        Levels {
+            lower: self.lower,
+            upper: self.upper,
+            daily: self.daily,
+            paid,
+        }
     }
 
     /// The price as a walk between the levels.
@@ -342,7 +354,31 @@ impl BarrierOption {
     }
 }
 
-option_methods!(BarrierOption, BarrierEngine);
+option_methods!(BarrierOption);
+
+impl Gridded for BarrierOption {
+    fn parts(&self) -> Vec<Part> {
+        let payoff = Profile::vanilla(self.kind, self.strike);
+        let until =
+            |payoff: Profile, paid: f64| Part::until(payoff, self.barrier.levels((paid, 0.0)));
+        match (self.knock, self.at_expiry) {
+            (Knock::Out, false) => vec![until(payoff, self.rebate)],
+            // The rebate is certain, except that it is lost if no level is touched.
+            (Knock::Out, true) => vec![
+                Part::new(Profile::everywhere(self.rebate, 0.0)),
+                until(payoff.less(self.rebate), 0.0),
+            ],
+            (Knock::In, _) => vec![
+                Part::new(payoff.clone()),
+                until(payoff.less(self.rebate), 0.0).sold(),
+            ],
+        }
+    }
+
+    fn single_strike(&self) -> Option<f64> {
+        Some(self.strike)
+    }
+}
 
 impl Formula for BarrierOption {
     fn volatility_strike(&self) -> f64 {
@@ -478,7 +514,27 @@ impl TouchOption {
     }
 }
 
-option_methods!(TouchOption, BarrierEngine);
+option_methods!(TouchOption);
+
+impl Gridded for TouchOption {
+    fn parts(&self) -> Vec<Part> {
+        let (constant, slope) = self.payout.line();
+        let paid = Profile::everywhere(constant, slope);
+        let untouched = Part::until(paid.clone(), self.barrier.levels((0.0, 0.0)));
+        match (self.if_touched, self.at_expiry) {
+            (false, _) => vec![untouched],
+            (true, true) => vec![Part::new(paid), untouched.sold()],
+            (true, false) => {
+                let levels = self.barrier.levels((constant, slope));
+                vec![Part::until(Profile::everywhere(0.0, 0.0), levels)]
+            }
+        }
+    }
+
+    fn single_strike(&self) -> Option<f64> {
+        Some(self.volatility_strike())
+    }
+}
 
 impl Formula for TouchOption {
     fn volatility_strike(&self) -> f64 {
@@ -532,7 +588,9 @@ impl Formula for TouchOption {
 ///   weekday to the next, except for the last look, on the expiry date. Holidays are
 ///   not left out.
 ///   This is an approximation, poor if the price is within a day's move of a
-///   level or if only a few days are left.
+///   level or if only a few days are left. Even otherwise it can be 1% off, because it
+///   spreads weekends evenly. The
+///   [`FiniteDifferenceEngine`](crate::FiniteDifferenceEngine) looks at real days.
 ///
 /// # Method
 ///
@@ -568,7 +626,7 @@ impl PricingEngine<BarrierOption> for BarrierEngine {
     type Output = OptionValue;
 
     fn price(&self, option: &BarrierOption, market: &Market) -> Result<OptionValue> {
-        option.price(market)
+        option.contract.price(option, market)
     }
 }
 
@@ -576,6 +634,6 @@ impl PricingEngine<TouchOption> for BarrierEngine {
     type Output = OptionValue;
 
     fn price(&self, option: &TouchOption, market: &Market) -> Result<OptionValue> {
-        option.price(market)
+        option.contract.price(option, market)
     }
 }

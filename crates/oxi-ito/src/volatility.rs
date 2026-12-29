@@ -5,7 +5,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use oxi_ito_math::{Real, Spline};
+use oxi_ito_math::{Reach, Real, Spline};
 use oxi_ito_time::{Date, DayCount};
 
 use crate::curve::additive;
@@ -57,15 +57,15 @@ pub struct Volatility {
 }
 
 /// What a volatility may depend on besides its own quotes.
-pub(crate) struct Query<'a, T> {
+pub(crate) struct Query<'a, 'f, T> {
     pub(crate) as_of: Date,
     pub(crate) expiry: Date,
     /// The forward's own price if not given.
     pub(crate) strike: Option<f64>,
-    pub(crate) forward: &'a dyn Fn() -> Result<T>,
+    pub(crate) forward: &'f dyn Fn() -> Result<T>,
     /// Share of the underlying's price not paid out by the settlement of an
     /// expiry.
-    pub(crate) kept: &'a dyn Fn(Date) -> Result<T>,
+    pub(crate) kept: &'f dyn Fn(Date) -> Result<T>,
     pub(crate) quotes: &'a [T],
     pub(crate) solved: Solved<'a>,
 }
@@ -127,7 +127,8 @@ impl Volatility {
     /// Each expiry can have its own strikes. Between two of them, variance follows
     /// a straight line, or a natural cubic spline after
     /// [`with_cubic_strikes`](Self::with_cubic_strikes). Beyond the first and last
-    /// strike, volatility stays the same.
+    /// strike, variance follows its slope there, which fades over about one standard
+    /// deviation of the price. A single strike gives the same volatility everywhere.
     ///
     /// ```
     /// use oxi_ito::{Date, Market, Volatility};
@@ -137,7 +138,8 @@ impl Volatility {
     /// let market = Market::new(Date::new(2026, 3, 16)?)
     ///     .with_volatility("ACME", Volatility::by_strike(&[(expiry, smile)])?)?;
     /// assert_eq!(market.volatility("ACME", expiry, Some(90.0))?, 0.29);
-    /// assert_eq!(market.volatility("ACME", expiry, Some(80.0))?, 0.29);
+    /// let beyond = market.volatility("ACME", expiry, Some(80.0))?;
+    /// assert!(beyond > 0.31 && beyond < 0.33);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn by_strike(smiles: &[(Date, Vec<(f64, f64)>)]) -> Result<Self> {
@@ -164,8 +166,8 @@ impl Volatility {
     /// quoted.
     ///
     /// Strikes follow from the deltas, so they move with the forward. Between
-    /// strikes, volatility is a natural cubic spline, and beyond the outermost
-    /// deltas it stays the same. Between expiries, the volatility at each delta is
+    /// strikes, volatility is a natural cubic spline. Beyond the outermost deltas its
+    /// slope fades over about one standard deviation of the price. Between expiries, the volatility at each delta is
     /// interpolated. Butterflies are read as brokers quote them unless
     /// [`with_butterfly`](Self::with_butterfly) says otherwise.
     ///
@@ -394,19 +396,22 @@ impl Volatility {
 
     /// Volatility up to an expiry on or after the market's date.
     pub(crate) fn at<T: Real>(&self, query: &Query<T>) -> Result<T> {
+        let slice = self.slice(query)?;
+        match query.strike {
+            Some(strike) => slice.at(strike),
+            None if matches!(slice, Slice::Same(_)) => slice.at(0.0),
+            None => slice.follow((query.forward)()?),
+        }
+    }
+
+    /// Volatilities at all strikes, up to an expiry on or after the market's date.
+    pub(crate) fn slice<'a, T: Real>(&'a self, query: &Query<'a, '_, T>) -> Result<Slice<'a, T>> {
         let (as_of, expiry, quotes) = (query.as_of, query.expiry, query.quotes);
-        let strike = || -> Result<T> {
-            match query.strike {
-                Some(strike) => Ok(strike.into()),
-                None => (query.forward)(),
-            }
-        };
         if matches!(self.shape, Shape::Flat) {
-            return Ok(quotes[0]);
+            return Ok(Slice::Same(quotes[0]));
         }
         if let Shape::Custom(surface) = &self.shape {
-            let found = surface.volatility(self.years(as_of, expiry), strike()?.value())?;
-            return check(found).map(T::from);
+            return Ok(Slice::Custom(surface.as_ref(), self.years(as_of, expiry)));
         }
         let after = self.expiries().take_while(|&d| d < expiry).count();
         let next = self.expiry(after);
@@ -421,50 +426,143 @@ impl Volatility {
             let date = expiry.max(as_of.add_days(1)?);
             let years = |date| self.years(as_of, date);
             let smile = surface.at(date, years, quotes, query.solved, query.kept)?;
-            return Ok(smile.value(strike()? / (query.forward)()?));
+            return Ok(Slice::Smile(smile, (query.forward)()?));
         }
-        // Volatility at the strike on one of the given expiries.
-        let on = |i: usize| -> Result<T> {
+        // Volatility on one of the given expiries.
+        let on = |i: usize| -> Row<'a, T> {
             let Shape::Strikes { rows, cubic } = &self.shape else {
-                return Ok(quotes[i]);
+                return Row::Same(quotes[i]);
             };
             let start: usize = rows[..i].iter().map(|r| r.1.len()).sum();
-            let strikes: Vec<T> = rows[i].1.iter().map(|&k| T::from(k)).collect();
-            let own = &quotes[start..start + strikes.len()];
-            let strike = strike()?;
-            if let Some(j) = rows[i].1.iter().position(|&k| k == strike.value())
-                && query.strike.is_some()
-            {
-                return Ok(own[j]);
-            }
+            let own = &quotes[start..start + rows[i].1.len()];
+            let strikes = rows[i].1.iter().map(|&k| T::from(k)).collect();
             let variances = own.iter().map(|&v| v * v).collect();
             let curve = if *cubic {
                 Spline::cubic(strikes, variances)
             } else {
                 Spline::linear(strikes, variances)
             };
-            let variance = curve.value(strike);
-            if variance.value() < 0.0 {
-                return Err(Error::invalid(format!(
-                    "the cubic curve through the volatilities up to {} falls below zero at {}",
-                    rows[i].0,
-                    strike.value()
-                )));
+            // Beyond the quotes, over about one standard deviation.
+            let years = self.years(as_of, rows[i].0);
+            let curve = curve.with_tails(Reach::Root(years));
+            Row::Curve {
+                expiry: rows[i].0,
+                strikes: &rows[i].1,
+                quotes: own,
+                curve,
             }
-            Ok(variance.sqrt())
+        };
+        let single = |row| match row {
+            Row::Same(volatility) => Slice::Same(volatility),
+            row => Slice::On(row),
         };
         let (before, next) = match (before, next) {
-            (Some(_), None) => return on(after - 1),
+            (Some(_), None) => return Ok(single(on(after - 1))),
             (Some(before), Some(next)) if next != expiry => (before, next),
-            _ => return on(after),
+            _ => return Ok(single(on(after))),
         };
-        let [t0, t, t1] = [before, expiry, next].map(|date| self.years(as_of, date));
+        let times = [before, expiry, next].map(|date| self.years(as_of, date));
         // Some day counts give two dates the same time.
-        if t1 <= t0 {
-            return on(after);
+        if times[2] <= times[0] {
+            return Ok(single(on(after)));
         }
-        let (v0, v1) = (on(after - 1)?, on(after)?);
-        let (w0, w1) = (v0 * v0 * t0, v1 * v1 * t1);
-        Ok(((w0 + (w1 - w0) * ((t - t0) / (t1 - t0))) / t).sqrt())
+        let (rows, last) = (on(after - 1), on(after));
+        if let (Row::Same(v0), Row::Same(v1)) = (&rows, &last) {
+            return Ok(Slice::Same(between(*v0, *v1, times)));
+        }
+        Ok(Slice::Between([rows, last], times))
+    }
+
+    /// Whether volatility depends on the strike.
+    pub(crate) fn has_smile(&self) -> bool {
+        !matches!(self.shape, Shape::Flat | Shape::Term(_))
+    }
+}
+
+/// Interpolates total variance over time.
+fn between<T: Real>(v0: T, v1: T, [t0, t, t1]: [f64; 3]) -> T {
+    let (w0, w1) = (v0 * v0 * t0, v1 * v1 * t1);
+    ((w0 + (w1 - w0) * ((t - t0) / (t1 - t0))) / t).sqrt()
+}
+
+/// Volatilities for one of the expiries that were given.
+pub(crate) enum Row<'a, T> {
+    Same(T),
+    Curve {
+        expiry: Date,
+        strikes: &'a [f64],
+        quotes: &'a [T],
+        /// Variance by strike.
+        curve: Spline<T>,
+    },
+}
+
+impl<T: Real> Row<'_, T> {
+    fn follow(&self, strike: T) -> Result<T> {
+        match self {
+            Self::Same(volatility) => Ok(*volatility),
+            Self::Curve { expiry, curve, .. } => {
+                let variance = curve.value(strike);
+                if variance.value() < 0.0 {
+                    return Err(Error::invalid(format!(
+                        "the cubic curve through the volatilities up to {expiry} falls below \
+                         zero at {}",
+                        strike.value()
+                    )));
+                }
+                Ok(variance.sqrt())
+            }
+        }
+    }
+
+    fn at(&self, strike: f64) -> Result<T> {
+        if let Self::Curve {
+            strikes, quotes, ..
+        } = self
+            && let Some(i) = strikes.iter().position(|&k| k == strike)
+        {
+            return Ok(quotes[i]);
+        }
+        self.follow(strike.into())
+    }
+}
+
+/// Volatilities up to one expiry.
+pub(crate) enum Slice<'a, T> {
+    /// The same at every strike.
+    Same(T),
+    Custom(&'a dyn CustomVolatility, f64),
+    /// By strike over the forward, which comes second.
+    Smile(Spline<T>, T),
+    On(Row<'a, T>),
+    Between([Row<'a, T>; 2], [f64; 3]),
+}
+
+impl<T: Real> Slice<'_, T> {
+    /// Volatility at a strike.
+    pub(crate) fn at(&self, strike: f64) -> Result<T> {
+        match self {
+            Self::On(row) => row.at(strike),
+            Self::Between([before, next], times) => {
+                Ok(between(before.at(strike)?, next.at(strike)?, *times))
+            }
+            _ => self.follow(strike.into()),
+        }
+    }
+
+    /// Volatility at a strike that may itself move, such as the forward.
+    pub(crate) fn follow(&self, strike: T) -> Result<T> {
+        match self {
+            Self::Same(volatility) => Ok(*volatility),
+            Self::Custom(surface, years) => {
+                check(surface.volatility(*years, strike.value())?).map(T::from)
+            }
+            Self::Smile(smile, forward) => Ok(smile.value(strike / *forward)),
+            Self::On(row) => row.follow(strike),
+            Self::Between([before, next], times) => {
+                let (v0, v1) = (before.follow(strike)?, next.follow(strike)?);
+                Ok(between(v0, v1, *times))
+            }
+        }
     }
 }

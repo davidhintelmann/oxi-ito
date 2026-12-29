@@ -1,0 +1,1421 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Original to oxi-ito.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
+
+use oxi_ito_math::{Dual, Real, Spline, brent};
+use oxi_ito_time::{Date, DayCount};
+
+use crate::bootstrap::WIDTH;
+use crate::contract::Contract;
+use crate::curve::View;
+use crate::engine::gradient;
+use crate::grid::{Claim, Event, Exercise, Knocked, Mesh, Moment, Spread, Step, Target, calibrate};
+use crate::rest::{rest_variance, too_much};
+use crate::underlying::Dividends;
+use crate::{Error, Market, OptionKind, OptionValue, Result, Underlying, Volatility};
+
+/// What an option pays at each price of its underlying, computed by user code.
+///
+/// Used by [`PayoffOption`](crate::PayoffOption).
+pub trait CustomPayoff: Send + Sync + fmt::Debug {
+    /// One amount for each price, in the same order. Prices rise and are not negative.
+    fn values(&self, prices: &[f64]) -> Result<Vec<f64>>;
+}
+
+/// An amount by price, for one unit.
+#[derive(Debug, Clone)]
+pub(crate) enum Profile {
+    /// Straight lines. Each starts above a price and has a constant and a slope.
+    Lines(Vec<(f64, f64, f64)>),
+    Custom(Arc<dyn CustomPayoff>),
+}
+
+impl Profile {
+    pub(crate) fn everywhere(constant: f64, slope: f64) -> Self {
+        Self::Lines(vec![(f64::NEG_INFINITY, constant, slope)])
+    }
+
+    /// One line up to a price and another above it.
+    pub(crate) fn split(price: f64, below: (f64, f64), above: (f64, f64)) -> Self {
+        Self::Lines(vec![
+            (f64::NEG_INFINITY, below.0, below.1),
+            (price, above.0, above.1),
+        ])
+    }
+
+    /// What an ordinary option pays.
+    pub(crate) fn vanilla(kind: OptionKind, strike: f64) -> Self {
+        match kind {
+            OptionKind::Call => Self::split(strike, (0.0, 0.0), (-strike, 1.0)),
+            OptionKind::Put => Self::split(strike, (strike, -1.0), (0.0, 0.0)),
+        }
+    }
+
+    /// Subtracts an amount of cash.
+    pub(crate) fn less(self, cash: f64) -> Self {
+        match self {
+            Self::Lines(lines) => Self::Lines(
+                lines
+                    .into_iter()
+                    .map(|(p, a, b)| (p, a - cash, b))
+                    .collect(),
+            ),
+            custom => custom,
+        }
+    }
+
+    /// Amounts at the nodes of a mesh, and averages around them.
+    ///
+    /// Averages keep the error small where the payoff jumps or bends between nodes.
+    fn on(&self, mesh: &Mesh) -> Result<(Vec<f64>, Vec<f64>)> {
+        match self {
+            Self::Lines(lines) => {
+                let line = |price: f64| {
+                    let found = lines.iter().rev().find(|l| l.0 < price);
+                    found.map_or(0.0, |l| l.1 + l.2 * price)
+                };
+                let average = |i: usize| {
+                    let (low, high) = mesh.cell(i);
+                    if !lines.iter().any(|l| l.0 > low && l.0 < high) {
+                        return line(mesh.prices[i]);
+                    }
+                    let mut total = 0.0;
+                    for (k, &(start, a, b)) in lines.iter().enumerate() {
+                        let end = lines.get(k + 1).map_or(high, |l| l.0.min(high));
+                        let start = start.max(low);
+                        if end > start {
+                            total += (end - start) * (a + 0.5 * b * (start + end));
+                        }
+                    }
+                    total / (high - low)
+                };
+                let points = mesh.prices.iter().map(|&p| line(p)).collect();
+                Ok((points, (0..mesh.len()).map(average).collect()))
+            }
+            Self::Custom(payoff) => {
+                // Nodes, with the middles of equal parts between them.
+                const PARTS: usize = 8;
+                let p = &mesh.prices;
+                let mut prices = Vec::with_capacity(p.len() * (PARTS + 1));
+                for pair in p.windows(2) {
+                    prices.push(pair[0]);
+                    let part = (pair[1] - pair[0]) / PARTS as f64;
+                    prices.extend((0..PARTS).map(|k| pair[0] + part * (k as f64 + 0.5)));
+                }
+                prices.push(p[p.len() - 1]);
+                let values = custom(payoff.as_ref(), &prices)?;
+                let point = |i: usize| values[i * (PARTS + 1)];
+                let average = |i: usize| {
+                    let (low, high) = mesh.cell(i);
+                    let at = i * (PARTS + 1);
+                    let half = PARTS / 2;
+                    let mean = |x: &[f64]| x.iter().sum::<f64>() / half as f64;
+                    let mut total = 0.0;
+                    if i > 0 {
+                        total += (p[i] - low) * mean(&values[at - half..at]);
+                    }
+                    if i + 1 < p.len() {
+                        total += (high - p[i]) * mean(&values[at + 1..at + 1 + half]);
+                    }
+                    total / (high - low)
+                };
+                let points = (0..p.len()).map(point).collect();
+                Ok((points, (0..p.len()).map(average).collect()))
+            }
+        }
+    }
+
+    /// Amount at one price, and how fast it changes there.
+    fn at(&self, price: f64) -> Result<(f64, f64)> {
+        match self {
+            Self::Lines(lines) => {
+                let found = lines.iter().rev().find(|l| l.0 < price);
+                Ok(found.map_or((0.0, 0.0), |l| (l.1 + l.2 * price, l.2)))
+            }
+            Self::Custom(payoff) => {
+                let step = 1e-6 * price;
+                let x = custom(payoff.as_ref(), &[price - step, price, price + step])?;
+                Ok((x[1], (x[2] - x[0]) / (2.0 * step)))
+            }
+        }
+    }
+}
+
+fn custom(payoff: &dyn CustomPayoff, prices: &[f64]) -> Result<Vec<f64>> {
+    let values = payoff.values(prices)?;
+    if values.len() != prices.len() {
+        return Err(Error::invalid(format!(
+            "the payoff gave {} amounts for {} prices",
+            values.len(),
+            prices.len()
+        )));
+    }
+    match values.iter().zip(prices).find(|x| !x.0.is_finite()) {
+        Some((x, price)) => Err(Error::invalid(format!(
+            "the payoff must be finite, but is {x} at a price of {price}"
+        ))),
+        None => Ok(values),
+    }
+}
+
+/// Levels that end a claim when the price touches them.
+#[derive(Debug, Clone)]
+pub(crate) struct Levels {
+    pub(crate) lower: Option<f64>,
+    pub(crate) upper: Option<f64>,
+    pub(crate) daily: bool,
+    /// What is paid on a touch: a constant and a slope in the price.
+    pub(crate) paid: (f64, f64),
+}
+
+impl Levels {
+    fn is_outside(&self, price: f64) -> bool {
+        self.lower.is_some_and(|l| price <= l) || self.upper.is_some_and(|u| price >= u)
+    }
+
+    fn on(&self, mesh: &Mesh) -> Knocked {
+        let share = |i: usize| {
+            let price = mesh.prices[i];
+            if !self.daily {
+                return f64::from(u8::from(self.is_outside(price)));
+            }
+            let (low, high) = mesh.cell(i);
+            let below = self.lower.map_or(0.0, |l| l.min(high) - low).max(0.0);
+            let above = self.upper.map_or(0.0, |u| high - u.max(low)).max(0.0);
+            ((below + above) / (high - low)).min(1.0)
+        };
+        Knocked {
+            share: (0..mesh.len()).map(share).collect(),
+            value: mesh
+                .prices
+                .iter()
+                .map(|p| self.paid.0 + self.paid.1 * p)
+                .collect(),
+            always: !self.daily,
+        }
+    }
+}
+
+/// One part of what an option is worth.
+#[derive(Debug, Clone)]
+pub(crate) struct Part {
+    pub(crate) sign: f64,
+    pub(crate) payoff: Profile,
+    pub(crate) levels: Option<Levels>,
+}
+
+impl Part {
+    pub(crate) fn new(payoff: Profile) -> Self {
+        Self {
+            sign: 1.0,
+            payoff,
+            levels: None,
+        }
+    }
+
+    pub(crate) fn until(payoff: Profile, levels: Levels) -> Self {
+        Self {
+            sign: 1.0,
+            payoff,
+            levels: Some(levels),
+        }
+    }
+
+    pub(crate) fn sold(mut self) -> Self {
+        self.sign = -self.sign;
+        self
+    }
+}
+
+/// When an option can be exercised.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) enum Rights {
+    /// On its expiry date only.
+    #[default]
+    AtExpiry,
+    /// On these dates.
+    On(Vec<Date>),
+    Always,
+}
+
+/// An option that can be valued on a grid.
+pub(crate) trait Gridded {
+    /// The option as a sum of parts.
+    fn parts(&self) -> Vec<Part>;
+
+    fn rights(&self) -> Rights {
+        Rights::AtExpiry
+    }
+
+    /// Prices at which the payoff bends or jumps, if the parts do not say.
+    fn bends(&self) -> &[f64] {
+        &[]
+    }
+
+    /// The one strike whose volatility the option is valued at, if it has one.
+    fn single_strike(&self) -> Option<f64>;
+}
+
+/// Values options by finite differences.
+///
+/// It is used by itself where there is no other method here: for a
+/// [`BermudanOption`](crate::BermudanOption) or a
+/// [`PayoffOption`](crate::PayoffOption), for all options on an underlying with
+/// [cash dividends](crate::Underlying::with_cash_dividends), and for American options
+/// on which rates give two exercise boundaries. For other options, attach it with
+/// their `with_finite_differences` method.
+///
+/// # Model
+///
+/// Between dividends, the price $S$ follows
+///
+/// $$ \frac{dS}{S} = (r_t - q_t)\\,dt + \sigma\\,dW $$
+///
+/// with rates that follow their curves through time. On its ex-date, a cash dividend
+/// lowers the price by its amount. For the volatility there are two choices:
+///
+/// - **One volatility for each option**, that of its strike and expiry. If volatility
+///   differs by expiry but not by strike, it follows its own term structure.
+/// - **Local volatility**, $\sigma(S, t)$, after
+///   [`with_local_volatility`](Self::with_local_volatility): the one that agrees with
+///   all European options of the surface at once. Options without a single strike
+///   always use it on surfaces that depend on the strike.
+///
+/// # Assumptions
+///
+/// - With cash dividends, volatility means one of two things. Volatilities
+///   [by strike](Volatility::by_strike) or from user code are read as options are quoted:
+///   by Black's formula on the forward. The known value of future dividends then does not
+///   vary, and only the rest of the price does. One volatility for all strikes is instead
+///   that of the full price between ex-dates. It gives higher option values, because
+///   the dividends still to come vary too.
+/// - Local volatility knows of all dividends up to the last expiry of the surface, so
+///   options of different expiries agree with each other. It cannot be combined with
+///   cash dividends if volatility comes from user code.
+/// - Local volatility needs quotes without arbitrage. If those up to the option's expiry
+///   allow any, the result is an [`Error::InvalidInput`]. See
+///   [`Market::with_arbitrage_removed`].
+/// - Greeks hold the volatility at the strike or, for local volatility, the function
+///   $\sigma(S, t)$ as the spot price moves. Vega is for a shift of all volatilities.
+/// - Barriers watched daily are looked at at the end of every weekday after today.
+///   Holidays are not left out.
+///
+/// # Method
+///
+/// Fully implicit steps on nodes that are closest together near strikes and
+/// barriers, with one node on each of these and on the spot price. Each value comes
+/// from two solutions, one of them with half the prices and a quarter of the steps,
+/// which cancels the leading error. American exercise is solved together with the equation
+/// at each step.
+///
+/// Local volatility is found by Dupire's formula on the grid itself. The grid then
+/// returns the values of European options with strikes on its nodes to rounding
+/// error, unless the surface allows arbitrage. Local volatilities are kept between a
+/// tenth of the implied volatility and five times that.
+///
+/// Curve and volatility sensitivities are exact derivatives of these sums.
+///
+/// # References
+///
+/// Dupire (1994), "Pricing with a smile". Buehler, "Volatility and dividends II". Wilmott, Dewynne and Howison (1993),
+/// "Option pricing: mathematical models and computation".
+///
+/// # QuantLib counterpart
+///
+/// `FdBlackScholesVanillaEngine`, with its `Escrowed` model for cash dividends if
+/// volatilities depend on the strike and its `Spot` model otherwise, and
+/// `FdBlackScholesBarrierEngine`.
+///
+/// # Tolerance
+///
+/// For a price of 100 and expiries up to about a year, values are within 0.001 of
+/// closed forms, 0.003 for American options and 0.005 for a payout of 100 on a touch.
+/// Errors are up to five times larger after four years.
+/// [`precise`](Self::precise) is about ten times more accurate.
+/// European and American values with cash dividends match QuantLib 1.44.1 within 0.0005
+/// then. QuantLib's grid for barriers is 0.005 from its own closed form, and as far from
+/// the values here.
+///
+/// With local volatility, European options at the quotes of a surface come back within
+/// 0.01 percentage points of volatility, also with cash dividends. The exception is a
+/// quote at which straight lines between strikes bend sharply downwards, which can be a
+/// point off. [`Volatility::with_cubic_strikes`] avoids that.
+///
+/// # Example
+///
+/// ```
+/// use oxi_ito::{AmericanOption, Date, DayCount, DiscountCurve, FiniteDifferenceEngine};
+/// use oxi_ito::{Market, OptionKind::Call, PricingEngine, Underlying, Volatility};
+///
+/// let today = Date::new(2026, 3, 16)?;
+/// let share = Underlying::new(100.0, "USD")?
+///     .with_cash_dividends(&[(Date::new(2026, 5, 14)?, 2.5), (Date::new(2026, 11, 12)?, 2.5)])?;
+/// let market = Market::new(today)
+///     .with_curve("USD", DiscountCurve::flat(today, 0.04, DayCount::Actual365Fixed)?)
+///     .with_underlying("ACME", share)
+///     .with_volatility("ACME", Volatility::flat(0.25)?)?;
+///
+/// let call = AmericanOption::new("ACME", Call, 90.0, Date::new(2026, 12, 18)?)?;
+/// let value = call.price(&market)?; // already by finite differences
+/// let finer = FiniteDifferenceEngine::precise().price(&call, &market)?;
+/// assert!((value.npv - finer.npv).abs() < 1e-3);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FiniteDifferenceEngine {
+    prices: usize,
+    steps: usize,
+    local: bool,
+}
+
+impl Default for FiniteDifferenceEngine {
+    fn default() -> Self {
+        Self {
+            prices: 200,
+            steps: 200,
+            local: false,
+        }
+    }
+}
+
+impl FiniteDifferenceEngine {
+    /// Uses a finer grid, for reference values.
+    pub fn precise() -> Self {
+        Self {
+            prices: 800,
+            steps: 800,
+            local: false,
+        }
+    }
+
+    /// Sets the approximate number of prices, and of steps through time.
+    pub fn with_size(mut self, prices: usize, steps: usize) -> Result<Self> {
+        if !(20..=20_000).contains(&prices) || !(8..=20_000).contains(&steps) {
+            return Err(Error::invalid(format!(
+                "a grid needs 20 to 20,000 prices and 8 to 20,000 steps, got {prices} and {steps}"
+            )));
+        }
+        (self.prices, self.steps) = (prices, steps);
+        Ok(self)
+    }
+
+    /// Uses the local volatility of the whole surface instead of one volatility for
+    /// each option.
+    pub fn with_local_volatility(mut self) -> Self {
+        self.local = true;
+        self
+    }
+
+    /// Approximate number of prices.
+    pub fn prices(&self) -> usize {
+        self.prices
+    }
+
+    /// Approximate number of steps through time.
+    pub fn steps(&self) -> usize {
+        self.steps
+    }
+
+    /// Whether it uses local volatility.
+    pub fn uses_local_volatility(&self) -> bool {
+        self.local
+    }
+}
+
+/// Market data in the number type of a calculation.
+struct Source<'a, T> {
+    /// Discount factor of the growth, dividend or discount curve, by its own time.
+    discount: Box<dyn Fn(usize, f64) -> Result<T> + 'a>,
+    /// Share of the price that a yield leaves after a number of years.
+    kept: Box<dyn Fn(f64) -> T + 'a>,
+    quotes: Vec<T>,
+    /// Added to every volatility.
+    shift: T,
+    /// Whether quotes or curves carry derivatives that volatility has to follow.
+    lift: bool,
+}
+
+/// A grid solution.
+struct Outcome<T> {
+    value: T,
+    delta: f64,
+    gamma: f64,
+    /// Whether the value is what exercise or a barrier pays now.
+    settled: bool,
+}
+
+/// What does not depend on the number type.
+struct Job<'a> {
+    contract: &'a Contract,
+    market: &'a Market,
+    underlying: &'a Underlying,
+    surface: &'a Volatility,
+    engine: FiniteDifferenceEngine,
+    parts: Vec<Part>,
+    bends: Vec<f64>,
+    rights: Rights,
+    strike: Option<f64>,
+    /// Curves of the growth, the dividends and discounting.
+    curves: [&'a str; 3],
+    /// Whole days up to expiry.
+    days: i32,
+    dividends: Vec<(i32, f64)>,
+    /// Dividends whose value is taken out of the price before volatility applies. There
+    /// are none unless volatility was quoted by strike.
+    known: Vec<(i32, f64)>,
+}
+
+/// Market data on dividends that are known, in the number type of a calculation.
+struct Known<T> {
+    /// Day and value today of each.
+    values: Vec<(i32, T)>,
+    /// What is left of the spot price without them.
+    rest: T,
+}
+
+/// Total variance of the rest of the price at each quoted expiry, by the logarithm of its
+/// ratio to the forward.
+struct Smiles<T>(Vec<(f64, Spline<T>)>);
+
+impl<T: Real> Smiles<T> {
+    fn at(&self, years: f64, place: T) -> T {
+        let after = self.0.partition_point(|r| r.0 < years);
+        let last = self.0.len() - 1;
+        let (next_years, next) = &self.0[after.min(last)];
+        let next = next.value(place);
+        if after == 0 || after > last {
+            return next * (years / next_years);
+        }
+        let (before_years, before) = &self.0[after - 1];
+        let before = before.value(place);
+        before + (next - before) * ((years - before_years) / (next_years - before_years))
+    }
+}
+
+impl<'a> Job<'a> {
+    fn new(
+        option: &impl Gridded,
+        contract: &'a Contract,
+        engine: FiniteDifferenceEngine,
+        market: &'a Market,
+    ) -> Result<Self> {
+        let underlying = market.underlying(&contract.underlying)?;
+        let surface = market.volatility_surface(&contract.underlying)?;
+        let growth = underlying.discount_curve();
+        let days = |date: Date| date.unix_days() - market.as_of().unix_days();
+        let dividends = underlying.cash_dividends_between(market.as_of(), contract.expiry);
+        let dividends: Vec<_> = dividends
+            .map(|(date, amount)| (days(date), amount))
+            .collect();
+        let strike = option.single_strike().filter(|_| !engine.local);
+        let mut known = Vec::new();
+        if surface.has_smile() {
+            // One strike follows its own expiry. Local volatility is the same for all
+            // options, so it knows of all dividends that the surface covers.
+            let last = surface.expiries().last().filter(|_| strike.is_none());
+            let last = last.map_or(contract.expiry, |last| last.max(contract.expiry));
+            let paid = underlying.cash_dividends_between(market.as_of(), last);
+            known = paid.map(|(date, amount)| (days(date), amount)).collect();
+            if strike.is_none() {
+                refuse_arbitrage(market, contract)?;
+                if surface.is_custom() && !known.is_empty() {
+                    return Err(Error::Unsupported(format!(
+                        "local volatility from user code cannot be combined with the cash \
+                         dividends of {:?}; give volatilities by strike instead",
+                        contract.underlying
+                    )));
+                }
+            }
+        }
+        Ok(Self {
+            contract,
+            market,
+            underlying,
+            surface,
+            engine,
+            parts: option.parts(),
+            bends: option.bends().to_vec(),
+            rights: option.rights(),
+            strike,
+            curves: [
+                growth,
+                match underlying.dividends() {
+                    Dividends::Yield(_) => growth,
+                    Dividends::Curve(name) => name,
+                },
+                contract.curve_name(underlying),
+            ],
+            days: days(contract.expiry),
+            dividends,
+            known,
+        })
+    }
+
+    fn known<T: Real>(&self, source: &Source<T>) -> Result<Known<T>> {
+        let mut rest = T::from(self.underlying.spot());
+        let mut values = Vec::with_capacity(self.known.len());
+        for &(day, amount) in &self.known {
+            let value = T::from(amount) / self.growth(source, f64::from(day))?;
+            rest = rest - value;
+            values.push((day, value));
+        }
+        if rest.value() <= 0.0 {
+            return Err(too_much(&self.contract.underlying));
+        }
+        Ok(Known { values, rest })
+    }
+
+    /// Forward value of the rest of the price, and the value of the dividends to come. One
+    /// on the day itself is still to come unless `paid`.
+    fn split<T: Real>(&self, known: &Known<T>, growth: T, day: f64, paid: bool) -> (T, T) {
+        let mut floor = T::from(0.0);
+        for &(ex, value) in &known.values {
+            let ex = f64::from(ex);
+            if ex > day || (ex == day && !paid) {
+                floor += value * growth;
+            }
+        }
+        (known.rest * growth, floor)
+    }
+
+    /// Volatility years up to a moment, even within a day.
+    fn years(&self, day: f64) -> Result<f64> {
+        let name = &self.contract.underlying;
+        let on = |day: f64| Ok(self.market.volatility_years(name, self.date(day as i32)?));
+        let whole = day.floor();
+        let start: f64 = on(whole)?;
+        if day == whole {
+            return Ok(start);
+        }
+        let end: Result<f64> = on(whole + 1.0);
+        Ok(start + (end? - start) * (day - whole))
+    }
+
+    /// The smiles of the rest of the price, at quoted expiries up to the first one that
+    /// is not before the option's.
+    fn smiles<T: Real>(&self, source: &Source<T>, known: &Known<T>) -> Result<Smiles<T>> {
+        let as_of = self.market.as_of().unix_days();
+        let expiries = self.surface.expiries().map(|d| d.unix_days() - as_of);
+        let mut days: Vec<i32> = expiries.collect();
+        let end = days.partition_point(|&d| d < self.days);
+        days.truncate(end + 1);
+        if end == days.len() {
+            days.push(self.days);
+        }
+        let mut rows = Vec::with_capacity(days.len());
+        for day in days {
+            let growth = self.growth(source, f64::from(day))?;
+            let (risky, floor) = self.split(known, growth, f64::from(day), true);
+            let forward = (risky + floor).value();
+            let middle = self.variances_on(source, day, &[forward])?[0].value();
+            let deviation = middle.sqrt().max(1e-3);
+            // Evenly spaced points far into the tails, and one at each quoted strike.
+            const HALF: i32 = 200;
+            let step = 10.0 * deviation / f64::from(HALF);
+            let quoted = self
+                .market
+                .volatility_strikes(&self.contract.underlying, self.date(day)?)?;
+            let quoted = quoted.iter().filter(|&&k| k > floor.value());
+            let mut places: Vec<f64> = quoted
+                .map(|k| ((k - floor.value()) / risky.value()).ln())
+                .collect();
+            let evenly = (-HALF..=HALF).map(|i| f64::from(i) * step);
+            let evenly: Vec<f64> = evenly
+                .filter(|x| places.iter().all(|p| (p - x).abs() > 0.4 * step))
+                .collect();
+            places.extend(evenly);
+            places.sort_by(f64::total_cmp);
+
+            let strikes: Vec<T> = places.iter().map(|x| risky * x.exp() + floor).collect();
+            let variances = self.variances_at(source, day, &strikes)?;
+            let found: Vec<Option<T>> = strikes
+                .iter()
+                .zip(variances)
+                .map(|(&k, w)| rest_variance(risky, floor, k, w))
+                .collect();
+            // Far from the forward, where options are worth nothing, it stays the same.
+            let first = found.iter().position(Option::is_some);
+            let Some(first) = first else {
+                return Err(Error::invalid(format!(
+                    "the volatilities up to {} are too low to separate dividends from",
+                    self.date(day)?
+                )));
+            };
+            let good = places[first..].iter().zip(&found[first..]);
+            let (x, y) = good.map_while(|(&x, w)| w.map(|w| (T::from(x), w))).unzip();
+            rows.push((self.years(f64::from(day))?, Spline::cubic(x, y)));
+        }
+        Ok(Smiles(rows))
+    }
+
+    /// The distribution of the price at a moment, on the nodes of a mesh.
+    fn moment<T: Real>(
+        &self,
+        smiles: &Smiles<T>,
+        (risky, floor): (T, T),
+        years: f64,
+        mesh: &Mesh,
+    ) -> Moment<T> {
+        let one = |&price: &f64| {
+            let rest = -floor + price;
+            if rest.value() <= 0.0 {
+                return 0.0.into();
+            }
+            smiles.at(years, (rest / risky).ln())
+        };
+        Moment {
+            risky,
+            floor,
+            variances: mesh.prices.iter().map(one).collect(),
+        }
+    }
+
+    fn date(&self, day: i32) -> Result<Date> {
+        Ok(self.market.as_of().add_days(day)?)
+    }
+
+    /// Time on a curve up to a moment, counted in days. Settlement dates follow the
+    /// calendar, and move evenly within a day.
+    fn curve_time(&self, curve: usize, day: f64) -> Result<f64> {
+        let own = self.market.curve(self.curves[curve])?;
+        let on = |day: i32| Ok::<_, Error>(own.time(self.underlying.settlement(self.date(day)?)?));
+        let whole = day.floor();
+        let start = on(whole as i32)?;
+        if day == whole {
+            return Ok(start);
+        }
+        Ok(start + (on(whole as i32 + 1)? - start) * (day - whole))
+    }
+
+    /// Discount factor on a curve from the spot date to a moment.
+    fn discount<T: Real>(&self, source: &Source<T>, curve: usize, day: f64) -> Result<T> {
+        let whole = (source.discount)(curve, self.curve_time(curve, day)?)?;
+        if self.underlying.pair().is_none() {
+            return Ok(whole);
+        }
+        Ok(whole / (source.discount)(curve, self.curve_time(curve, 0.0)?)?)
+    }
+
+    /// Forward price over the spot price, without cash dividends.
+    fn growth<T: Real>(&self, source: &Source<T>, day: f64) -> Result<T> {
+        let kept = match self.underlying.dividends() {
+            Dividends::Yield(_) => (source.kept)(day / 365.0),
+            Dividends::Curve(_) => self.discount(source, 1, day)?,
+        };
+        Ok(kept / self.discount(source, 0, day)?)
+    }
+
+    /// Total variance up to a whole day, at each of some strikes.
+    fn variances_on<T: Real>(
+        &self,
+        source: &Source<T>,
+        day: i32,
+        strikes: &[f64],
+    ) -> Result<Vec<T>> {
+        let strikes: Vec<T> = strikes.iter().map(|&k| k.into()).collect();
+        self.variances_at(source, day, &strikes)
+    }
+
+    /// The same at strikes that carry derivatives.
+    fn variances_at<T: Real>(&self, source: &Source<T>, day: i32, strikes: &[T]) -> Result<Vec<T>> {
+        let (name, date) = (&self.contract.underlying, self.date(day)?);
+        if day == 0 {
+            return Ok(vec![0.0.into(); strikes.len()]);
+        }
+        let spot = self.underlying.spot();
+        // Greeks take the volatility at each strike as given, even if it belongs to a
+        // delta. Only sensitivities to quotes follow the forward there.
+        let held = |x: T| if source.lift { x } else { x.value().into() };
+        let forward = || Ok(held(self.growth(source, f64::from(day))? * spot));
+        let as_of = self.market.as_of().unix_days();
+        let kept = |date: Date| -> Result<T> {
+            let day = f64::from(date.unix_days() - as_of);
+            Ok(held(match self.underlying.dividends() {
+                Dividends::Yield(_) => (source.kept)(day / 365.0),
+                Dividends::Curve(_) => self.discount(source, 1, day)?,
+            }))
+        };
+        let slice = self.market.volatility_slice(
+            name,
+            date,
+            &source.quotes,
+            source.lift,
+            &forward,
+            &kept,
+        )?;
+        let years = self.market.volatility_years(name, date);
+        let one = |&strike: &T| {
+            let volatility = slice.follow(strike)? + source.shift;
+            Ok(volatility * volatility * years)
+        };
+        strikes.iter().map(one).collect()
+    }
+
+    /// Total variance up to any moment, linear between whole days.
+    fn variances<T: Real>(
+        &self,
+        source: &Source<T>,
+        day: f64,
+        strikes: &[f64],
+        known: &RefCell<BTreeMap<i32, Vec<T>>>,
+    ) -> Result<Vec<T>> {
+        let on = |day: i32| -> Result<Vec<T>> {
+            if let Some(found) = known.borrow().get(&day) {
+                return Ok(found.clone());
+            }
+            let found = self.variances_on(source, day, strikes)?;
+            known.borrow_mut().insert(day, found.clone());
+            Ok(found)
+        };
+        let whole = day.floor();
+        let mut result = on(whole as i32)?;
+        if day > whole {
+            let next = on(whole as i32 + 1)?;
+            for (x, y) in result.iter_mut().zip(next) {
+                *x = *x + (y - *x) * (day - whole);
+            }
+        }
+        Ok(result)
+    }
+
+    fn uses_local(&self) -> bool {
+        self.strike.is_none() && self.surface.has_smile()
+    }
+
+    fn events(&self) -> Result<BTreeMap<i32, Event>> {
+        let mut events: BTreeMap<i32, Event> = BTreeMap::new();
+        for &(day, amount) in &self.dividends {
+            events.entry(day).or_default().drop += amount;
+        }
+        if let Rights::On(dates) = &self.rights {
+            let as_of = self.market.as_of().unix_days();
+            for date in dates {
+                let day = date.unix_days() - as_of;
+                if day > 0 && day < self.days {
+                    events.entry(day).or_default().exercise = true;
+                }
+            }
+        }
+        if self
+            .parts
+            .iter()
+            .any(|p| p.levels.as_ref().is_some_and(|l| l.daily))
+        {
+            // 1970-01-01 was a Thursday.
+            let monday = self.market.as_of().unix_days() + 3;
+            for day in (1..self.days).filter(|d| (monday + d).rem_euclid(7) < 5) {
+                events.entry(day).or_default().look = true;
+            }
+        }
+        events.entry(self.days).or_default();
+        Ok(events)
+    }
+
+    /// Moments at which values are computed, with the event at each. `split` cuts
+    /// every step in equal parts.
+    fn moments(&self, events: &BTreeMap<i32, Event>, split: usize) -> Vec<(f64, Event)> {
+        let whole = f64::from(self.days);
+        let few = events.len() <= 20;
+        let mut moments = Vec::new();
+        let mut start = 0.0;
+        for (&day, &event) in events {
+            let end = f64::from(day);
+            let share = (0.25 * self.engine.steps as f64 * (end - start) / whole).ceil() as usize;
+            // Values bend at the end of each part, so steps are shorter there.
+            let count = split * share.max(if few { 8 } else { 1 });
+            for i in 1..count {
+                let left = 1.0 - i as f64 / count as f64;
+                let left = if few { left * left } else { left };
+                moments.push((end - (end - start) * left, Event::default()));
+            }
+            moments.push((end, event));
+            start = end;
+        }
+        moments
+    }
+
+    /// The mesh, which depends on market data only as plain numbers.
+    fn mesh(&self, events: &BTreeMap<i32, Event>) -> Result<Mesh> {
+        let source = self.plain();
+        let spot = self.underlying.spot();
+        let (mut low, mut high) = (spot, spot);
+        let (mut price, mut last) = (spot, 1.0);
+        for (&day, event) in events {
+            let growth = self.growth(&source, f64::from(day))?;
+            price *= growth / last;
+            last = growth;
+            high = high.max(price);
+            price = (price - event.drop).max(1e-3 * spot);
+            low = low.min(price);
+        }
+        let mut centres = Vec::new();
+        let mut add = |price: f64| {
+            if price > 0.0 && price.is_finite() {
+                centres.push(price);
+            }
+        };
+        for part in &self.parts {
+            if let Profile::Lines(lines) = &part.payoff {
+                lines.iter().for_each(|l| add(l.0));
+            }
+            if let Some(levels) = &part.levels {
+                [levels.lower, levels.upper]
+                    .into_iter()
+                    .flatten()
+                    .for_each(&mut add);
+            }
+        }
+        self.bends.iter().for_each(|&b| add(b));
+
+        let strikes = match self.strike {
+            Some(strike) => vec![strike],
+            None => vec![price],
+        };
+        let variances = self.variances_on(&source, self.days, &strikes)?;
+        let mut deviation = variances[0].sqrt().max(1e-3);
+        if self.uses_local() {
+            let wings = [-2.0, 2.0].map(|x: f64| price * (x * deviation).exp());
+            for variance in self.variances_on(&source, self.days, &wings)? {
+                deviation = deviation.max(variance.sqrt());
+            }
+        }
+        let reach = 5.5 * deviation + 0.5 * deviation * deviation;
+        low = (low.ln() - reach).exp();
+        high = (high.ln() + reach).exp();
+        for &centre in &centres {
+            // A strike far away still counts, but only if the price can get there.
+            let far = 2.0 * reach;
+            if (centre / spot).ln().abs() < far {
+                low = low.min(centre * (-0.5 * deviation).exp());
+                high = high.max(centre * (0.5 * deviation).exp());
+            }
+        }
+        // Nothing beyond a barrier matters if it ends every part.
+        let ends = |side: fn(&Levels) -> Option<f64>| {
+            let one = |p: &Part| p.levels.as_ref().filter(|l| !l.daily).and_then(side);
+            let first = self.parts.first().and_then(one);
+            first.filter(|_| !self.uses_local() && self.parts.iter().all(|p| one(p) == first))
+        };
+        if let Some(level) = ends(|l| l.lower) {
+            low = level;
+        }
+        if let Some(level) = ends(|l| l.upper) {
+            high = level;
+        }
+        // Centres that the price does not reach would only waste nodes.
+        centres.retain(|&c| c >= low && c <= high);
+        Ok(Mesh::new(
+            (low, high),
+            spot,
+            &centres,
+            deviation,
+            self.engine.prices / 2,
+        ))
+    }
+
+    fn steps<T: Real>(
+        &self,
+        source: &Source<T>,
+        mesh: &Mesh,
+        moments: &[(f64, Event)],
+        seen: &RefCell<BTreeMap<i32, Vec<T>>>,
+    ) -> Result<Vec<Step<T>>> {
+        let one = T::from(1.0);
+        let whole = f64::from(self.days);
+        let local = self.uses_local();
+        let strikes: Vec<f64> = match self.strike {
+            _ if local => mesh.prices.clone(),
+            Some(strike) => vec![strike],
+            None => vec![self.underlying.spot()],
+        };
+        // At a single strike of a smile, variance grows evenly up to expiry.
+        let evenly = !local && self.surface.has_smile();
+        let total = if evenly {
+            Some(self.variances(source, whole, &strikes, seen)?[0])
+        } else {
+            None
+        };
+        let known = self.known(source)?;
+        let smiles = if local && !self.known.is_empty() {
+            Some(self.smiles(source, &known)?)
+        } else {
+            None
+        };
+        let mut open = self.split(&known, one, 0.0, true);
+        let first = Moment {
+            risky: open.0,
+            floor: open.1,
+            variances: vec![0.0.into(); mesh.len()],
+        };
+        let (mut start, mut growth, mut discount) = (0.0, one, one);
+        let mut variance = T::from(0.0);
+        let (mut steps, mut targets) = (Vec::new(), Vec::new());
+        for &(day, event) in moments {
+            let next_growth = self.growth(source, day)?;
+            let next_discount = self.discount(source, 2, day)?;
+            let mut spread = Spread::Same(0.0.into());
+            let close = self.split(&known, next_growth, day, false);
+            let after = self.split(&known, next_growth, day, true);
+            if local {
+                let (end, after) = match &smiles {
+                    Some(smiles) => {
+                        let years = self.years(day)?;
+                        let after =
+                            (event.drop > 0.0).then(|| self.moment(smiles, after, years, mesh));
+                        (self.moment(smiles, close, years, mesh), after)
+                    }
+                    None => {
+                        let end = Moment {
+                            risky: close.0,
+                            floor: close.1,
+                            variances: self.variances(source, day, &strikes, seen)?,
+                        };
+                        (end, None)
+                    }
+                };
+                targets.push(Target {
+                    end,
+                    after,
+                    time: day / whole,
+                    length: (day - start) / whole,
+                });
+            } else {
+                let next = match total {
+                    Some(total) => total * (day / whole),
+                    None => self.variances(source, day, &strikes, seen)?[0],
+                };
+                let half = (next - variance) * 0.5;
+                variance = next;
+                spread = if self.known.is_empty() {
+                    Spread::Same(half)
+                } else {
+                    // Known dividends do not vary.
+                    let floor = (open.1 + close.1) * 0.5;
+                    let one = |&price: &f64| {
+                        let rest = -floor + price;
+                        if rest.value() > 0.0 {
+                            half * rest * rest
+                        } else {
+                            0.0.into()
+                        }
+                    };
+                    Spread::Nodes(mesh.prices.iter().map(one).collect())
+                };
+            }
+            open = after;
+            steps.push(Step {
+                fall: growth / next_growth,
+                discount: next_discount / discount,
+                spread,
+                event,
+            });
+            (start, growth, discount) = (day, next_growth, next_discount);
+        }
+        if local {
+            calibrate(mesh, &mut steps, &first, &targets);
+        }
+        Ok(steps)
+    }
+
+    /// Solves for the value of one unit, at the day on which the spot price is paid.
+    fn solve<T: Real>(&self, source: &Source<T>) -> Result<Outcome<T>> {
+        let spot = self.underlying.spot();
+        let events = self.events()?;
+        let coarse = self.mesh(&events)?;
+        // The coarse mesh has half the nodes and a quarter of the steps.
+        let meshes = [(coarse.refined(), 4), (coarse, 1)];
+        let mut solutions = Vec::new();
+        for (mesh, split) in &meshes {
+            let known = RefCell::new(BTreeMap::new());
+            solutions.push(self.steps(source, mesh, &self.moments(&events, *split), &known)?);
+        }
+        let mut outcome = Outcome {
+            value: T::from(0.0),
+            delta: 0.0,
+            gamma: 0.0,
+            settled: true,
+        };
+        let exercise = match self.rights {
+            Rights::AtExpiry => Exercise::Never,
+            Rights::On(_) => Exercise::Sometimes,
+            Rights::Always => Exercise::Always,
+        };
+        for part in &self.parts {
+            let levels = part.levels.as_ref();
+            if let Some(levels) = levels.filter(|l| !l.daily && l.is_outside(spot)) {
+                outcome.value += T::from((levels.paid.0 + levels.paid.1 * spot) * part.sign);
+                outcome.delta += levels.paid.1 * part.sign;
+                continue;
+            }
+            // With this mesh and these steps, the coarse solution has four times the
+            // error of the fine one.
+            for (i, share) in [4.0 / 3.0, -1.0 / 3.0].into_iter().enumerate() {
+                let mesh = &meshes[i].0;
+                let (exercised, payoff) = part.payoff.on(mesh)?;
+                let claim = Claim {
+                    payoff,
+                    exercise,
+                    exercised,
+                    knocked: levels.map(|l| l.on(mesh)),
+                };
+                let (values, best) = claim.solve(mesh, &solutions[i]);
+                let plain: Vec<f64> = values.iter().map(|x| x.value()).collect();
+                let (delta, gamma) = mesh.slopes(&plain, claim.inside(mesh));
+                let share = share * part.sign;
+                outcome.value += values[mesh.spot] * share;
+                outcome.delta += delta * share;
+                outcome.gamma += gamma * share;
+                outcome.settled &= best;
+            }
+        }
+        if let Rights::On(dates) = &self.rights
+            && dates.contains(&self.market.as_of())
+        {
+            // Bermudan options have one part.
+            for part in &self.parts {
+                let (now, slope) = part.payoff.at(spot)?;
+                if now * part.sign > outcome.value.value() {
+                    outcome = Outcome {
+                        value: (now * part.sign).into(),
+                        delta: slope * part.sign,
+                        gamma: 0.0,
+                        settled: true,
+                    };
+                }
+            }
+        }
+        Ok(outcome)
+    }
+
+    /// The payoff itself, on the expiry date.
+    fn last(&self) -> Result<OptionValue> {
+        let spot = self.underlying.spot();
+        let initial = self.initial(&self.plain())?;
+        let mut result = OptionValue::default();
+        for part in &self.parts {
+            let paid = part
+                .levels
+                .as_ref()
+                .filter(|l| l.is_outside(spot))
+                .map(|l| l.paid);
+            let (value, slope) = match paid {
+                Some((constant, slope)) => (constant + slope * spot, slope),
+                None => part.payoff.at(spot)?,
+            };
+            result.npv += self.contract.quantity * initial * part.sign * value;
+            result.delta += self.contract.quantity * initial * part.sign * slope;
+        }
+        Ok(result)
+    }
+
+    /// Discount factor up to the day on which the spot price is paid.
+    fn initial<T: Real>(&self, source: &Source<T>) -> Result<T> {
+        match self.underlying.pair() {
+            None => Ok(1.0.into()),
+            Some(_) => (source.discount)(2, self.curve_time(2, 0.0)?),
+        }
+    }
+
+    /// Value of the whole quantity today.
+    fn total<T: Real>(&self, source: &Source<T>) -> Result<T> {
+        if self.days == 0 {
+            return Ok(self.last()?.npv.into());
+        }
+        let outcome = self.solve(source)?;
+        Ok(outcome.value * self.initial(source)? * self.contract.quantity)
+    }
+
+    fn plain(&self) -> Source<'_, f64> {
+        let rate = self.underlying.dividend_yield().unwrap_or(0.0);
+        Source {
+            discount: Box::new(|i, time| self.market.curve(self.curves[i])?.discount_at(time)),
+            kept: Box::new(move |years| (-rate * years).exp()),
+            quotes: self.surface.values().to_vec(),
+            shift: 0.0,
+            lift: false,
+        }
+    }
+
+    /// Market data with derivatives: to a shift in interest rates, in dividends and in
+    /// volatilities.
+    fn shifted(&self) -> Source<'_, Dual<3>> {
+        let rate = self.underlying.dividend_yield().unwrap_or(0.0);
+        let shifted = |value: f64, years: f64, direction: usize| {
+            let mut slopes = [0.0; 3];
+            slopes[direction] = -years * value;
+            Dual::new(value, slopes)
+        };
+        Source {
+            discount: Box::new(move |i, time| {
+                let value = self.market.curve(self.curves[i])?.discount_at(time)?;
+                Ok(shifted(value, time, usize::from(i == 1)))
+            }),
+            kept: Box::new(move |years| shifted((-rate * years).exp(), years, 1)),
+            quotes: self.surface.values().iter().map(|&q| q.into()).collect(),
+            shift: Dual::variable(0.0, 2),
+            lift: false,
+        }
+    }
+
+    fn price(&self) -> Result<OptionValue> {
+        if self.days == 0 {
+            return self.last();
+        }
+        let source = self.shifted();
+        let outcome = self.solve(&source)?;
+        let quantity = self.contract.quantity;
+        let total = outcome.value * self.initial(&source)? * quantity;
+        let scale = quantity * self.initial(&self.plain())?;
+        let [rho, dividend_rho, vega] = total.slopes();
+        Ok(OptionValue {
+            npv: total.value(),
+            delta: scale * outcome.delta,
+            gamma: scale * outcome.gamma,
+            vega,
+            theta: scale * self.theta(&outcome)?,
+            rho,
+            dividend_rho,
+        })
+    }
+
+    /// Change over time of the value of one unit, from the equation that it solves.
+    fn theta(&self, outcome: &Outcome<Dual<3>>) -> Result<f64> {
+        if outcome.settled {
+            return Ok(0.0);
+        }
+        let (source, spot) = (self.plain(), self.underlying.spot());
+        let day = f64::from(self.days);
+        let years = self
+            .market
+            .volatility_years(&self.contract.underlying, self.contract.expiry);
+        // Rates apply up to delivery and volatility up to expiry.
+        let start = self.underlying.spot_date(self.market)?;
+        let end = self.underlying.settlement(self.contract.expiry)?;
+        let share = day / f64::from(end.unix_days() - start.unix_days()).max(1.0);
+        let carry = self.growth(&source, day)?.ln();
+        let interest = -self.discount(&source, 2, day)?.ln();
+        let known = self.known(&source)?;
+        let (rest, floor) = self.split(&known, 1.0, 0.0, true);
+        let variance = if self.uses_local() && !self.known.is_empty() {
+            let smiles = self.smiles(&source, &known)?;
+            smiles.at(self.years(1.0)?, ((spot - floor) / rest).ln()) / self.years(1.0)?
+        } else if self.uses_local() {
+            // The local volatility of this moment is that of the shortest options.
+            let first = self
+                .market
+                .volatility_years(&self.contract.underlying, self.date(1)?);
+            self.variances_on(&source, 1, &[spot])?[0] / first
+        } else {
+            self.variances_on(&source, self.days, &[self.strike.unwrap_or(spot)])?[0] / years
+        };
+        let rates = (carry * spot * outcome.delta - interest * outcome.value.value()) * share;
+        Ok(-(rates / years + 0.5 * variance * (spot - floor).powi(2) * outcome.gamma))
+    }
+
+    fn quote_sensitivities(&self, curve: &str) -> Result<Vec<f64>> {
+        let rate = self.underlying.dividend_yield().unwrap_or(0.0);
+        gradient(self.market, curve, self.curves, |views| {
+            self.total::<Dual<WIDTH>>(&Source {
+                discount: Box::new(|i, time| View::discount(&views[i], time)),
+                kept: Box::new(move |years| (-rate * years).exp().into()),
+                quotes: self.surface.values().iter().map(|&q| q.into()).collect(),
+                shift: 0.0.into(),
+                lift: true,
+            })
+        })
+    }
+
+    fn volatility_sensitivities(&self) -> Result<Vec<f64>> {
+        let rate = self.underlying.dividend_yield().unwrap_or(0.0);
+        let values = self.surface.values();
+        let mut result = Vec::with_capacity(values.len() + WIDTH);
+        for first in (0..values.len()).step_by(WIDTH) {
+            let lift = |(i, &q): (usize, &f64)| match i.checked_sub(first) {
+                Some(k) if k < WIDTH => Dual::variable(q, k),
+                _ => Dual::from(q),
+            };
+            let total = self.total::<Dual<WIDTH>>(&Source {
+                discount: Box::new(|i, time| {
+                    let curve = self.market.curve(self.curves[i])?;
+                    curve.discount_at(time).map(Dual::from)
+                }),
+                kept: Box::new(move |years| (-rate * years).exp().into()),
+                quotes: values.iter().enumerate().map(lift).collect(),
+                shift: 0.0.into(),
+                lift: true,
+            })?;
+            result.extend(total.slopes());
+        }
+        result.truncate(values.len());
+        Ok(result)
+    }
+}
+
+/// Net present value only.
+pub(crate) fn npv(
+    option: &impl Gridded,
+    contract: &Contract,
+    engine: FiniteDifferenceEngine,
+    market: &Market,
+) -> Result<f64> {
+    if contract.expiry < market.as_of() {
+        return Ok(0.0);
+    }
+    let job = Job::new(option, contract, engine, market)?;
+    job.total(&job.plain())
+}
+
+/// Value and Greeks.
+pub(crate) fn price(
+    option: &impl Gridded,
+    contract: &Contract,
+    engine: FiniteDifferenceEngine,
+    market: &Market,
+) -> Result<OptionValue> {
+    if contract.expiry < market.as_of() {
+        return Ok(OptionValue::default());
+    }
+    Job::new(option, contract, engine, market)?.price()
+}
+
+pub(crate) fn quote_sensitivities(
+    option: &impl Gridded,
+    contract: &Contract,
+    engine: FiniteDifferenceEngine,
+    market: &Market,
+    curve: &str,
+) -> Result<Vec<f64>> {
+    if contract.expiry < market.as_of() {
+        return Ok(vec![0.0; market.quote_count(curve)?]);
+    }
+    Job::new(option, contract, engine, market)?.quote_sensitivities(curve)
+}
+
+pub(crate) fn volatility_sensitivities(
+    option: &impl Gridded,
+    contract: &Contract,
+    engine: FiniteDifferenceEngine,
+    market: &Market,
+) -> Result<Vec<f64>> {
+    let surface = market.volatility_surface(&contract.underlying)?;
+    if surface.is_custom() {
+        return Err(no_quotes(&contract.underlying));
+    }
+    if contract.expiry < market.as_of() {
+        return Ok(vec![0.0; surface.values().len()]);
+    }
+    Job::new(option, contract, engine, market)?.volatility_sensitivities()
+}
+
+/// An error if quotes contradict each other up to the option's expiry. Local volatility
+/// would then miss some of them without saying so.
+fn refuse_arbitrage(market: &Market, contract: &Contract) -> Result<()> {
+    let name = &contract.underlying;
+    let surface = market.volatility_surface(name)?;
+    if surface.is_custom() {
+        return Ok(());
+    }
+    let end = surface.expiries().find(|&d| d >= contract.expiry);
+    let checks = market.arbitrage_checks(name, surface.values(), false)?;
+    let relevant = |date: Date| end.is_none_or(|end| date <= end);
+    match checks
+        .iter()
+        .find(|c| c.fails() && relevant(c.place.expiry))
+    {
+        Some(found) => Err(Error::invalid(format!(
+            "no local volatility fits the volatilities of {name:?}, because they allow {} \
+             arbitrage up to {} at a strike of {}; Market::volatility_arbitrage lists all \
+             such places, and with_arbitrage_removed changes the quotes as little as possible",
+            found.place.kind, found.place.expiry, found.place.strike
+        ))),
+        None => Ok(()),
+    }
+}
+
+pub(crate) fn no_quotes(name: &str) -> Error {
+    Error::Unsupported(format!(
+        "the volatility of {name:?} comes from user code, so it has no quotes"
+    ))
+}
+
+/// The one volatility at which one option, bought, is worth a price.
+pub(crate) fn implied_volatility(
+    option: &impl Gridded,
+    contract: &Contract,
+    engine: FiniteDifferenceEngine,
+    market: &Market,
+    price: f64,
+) -> Result<f64> {
+    if contract.expiry <= market.as_of() {
+        return Err(Error::OutOfRange(format!(
+            "the option expired on {}, so its price implies no volatility",
+            contract.expiry
+        )));
+    }
+    if !price.is_finite() {
+        return Err(Error::invalid(format!("price must be finite, got {price}")));
+    }
+    let name = &contract.underlying;
+    let day_count = market
+        .volatility_surface(name)
+        .map(Volatility::day_count)
+        .unwrap_or(DayCount::Actual365Fixed);
+    let years = market.volatility_years(name, contract.expiry);
+    let one = Contract {
+        quantity: 1.0,
+        ..contract.clone()
+    };
+    let has_smile = market
+        .volatility_surface(name)
+        .is_ok_and(Volatility::has_smile);
+    let quoted = option.single_strike().filter(|_| has_smile);
+    let engine = FiniteDifferenceEngine {
+        local: false,
+        ..engine
+    };
+    let value = |deviation: f64| -> Result<f64> {
+        let volatility = deviation / years.sqrt();
+        let flat = match quoted {
+            // Read as the market's own volatilities are.
+            Some(strike) => {
+                Volatility::by_strike(&[(contract.expiry, vec![(strike, volatility)])])?
+            }
+            None => Volatility::flat(volatility)?,
+        };
+        let flat = flat.with_day_count(day_count)?;
+        npv(
+            option,
+            &one,
+            engine,
+            &market.with_volatility(name.as_str(), flat)?,
+        )
+    };
+    let least = value(LEAST_DEVIATION)?;
+    if price <= least {
+        return Err(Error::ImpossiblePrice(format!(
+            "price {price} is not above {least}, the value without any volatility"
+        )));
+    }
+    let mut high = 0.5;
+    while value(high)? < price {
+        high *= 2.0;
+        if high > 16.0 {
+            return Err(Error::ImpossiblePrice(format!(
+                "price {price} is above what this option can be worth"
+            )));
+        }
+    }
+    let gap = |deviation| Ok::<_, Error>(value(deviation)? - price);
+    let deviation = brent(gap, LEAST_DEVIATION, high, 1e-10).map_err(|e| match e {
+        oxi_ito_math::SolverError::Function(e) => e,
+        other => Error::NoConvergence(other.to_string()),
+    })?;
+    Ok(deviation / years.sqrt())
+}
+
+/// A deviation so small that a grid cannot tell it from none.
+const LEAST_DEVIATION: f64 = 1e-3;

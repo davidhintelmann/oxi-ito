@@ -6,7 +6,7 @@ import pathlib
 import re
 import subprocess
 import sys
-from datetime import date
+from datetime import date, timedelta
 
 import numpy as np
 import pytest
@@ -686,8 +686,171 @@ def test_bad_option_terms(make, message):
 def test_american_options_with_two_boundaries():
     market = oi.Market(date(2026, 3, 16)).with_flat_curve("CHF", -0.01).with_underlying(
         "X", 100, discount_curve="CHF", dividend_yield=-0.03, volatility=0.2)
+    option = oi.AmericanOption("X", "put", strike=100, expiry=date(2027, 3, 16))
+    european = oi.EuropeanOption("X", "put", strike=100, expiry=date(2027, 3, 16))
+    assert option.price(market).npv > european.price(market).npv + 0.01
     with pytest.raises(oi.UnsupportedError, match="both rates are negative"):
-        oi.AmericanOption("X", "put", strike=100, expiry=date(2027, 3, 16)).price(market)
+        option.price(market, precise=True)
+
+
+def test_finite_differences():
+    market = options_market().with_volatility(
+        "ACME", {date(2027, 6, 18): {80: 0.32, 100: 0.25, 125: 0.21}}, strikes="cubic")
+    grid = oi.FiniteDifferences(prices=300, steps=250)
+    local = oi.FiniteDifferences(local_volatility=True)
+    assert (grid.prices, grid.steps, grid.local_volatility) == (300, 250, False)
+    assert "local_volatility=True" in repr(local)
+    terms = {"expiry": date(2026, 12, 18)}
+    makers = [
+        lambda **x: oi.EuropeanOption("ACME", "call", strike=105, **terms, **x),
+        lambda **x: oi.AmericanOption("ACME", "put", strike=105, **terms, **x),
+        lambda **x: oi.BarrierOption("ACME", "call", "out", strike=100, lower=85, **terms, **x),
+        lambda **x: oi.TouchOption("ACME", "one_touch", lower=85, **terms, **x),
+    ]
+    for make in makers:
+        exact, ours = make().price(market), make(finite_differences=grid).price(market)
+        assert ours.npv == pytest.approx(exact.npv, abs=2e-3)
+        assert ours.delta == pytest.approx(exact.delta, abs=1e-3)
+        assert make(finite_differences=local).volatility_sensitivities(market)
+    european = makers[0]
+    assert european(finite_differences=local).price(market).npv == pytest.approx(
+        european().price(market).npv, abs=2e-3)
+    # A barrier depends on the smile between it and the strike.
+    barrier = makers[2]
+    gap = barrier(finite_differences=local).price(market).npv - barrier().price(market).npv
+    assert abs(gap) > 0.02
+    with pytest.raises(oi.InvalidInputError, match="precise"):
+        makers[1](finite_differences=grid).price(market, precise=True)
+    with pytest.raises(oi.InvalidInputError):
+        oi.FiniteDifferences(prices=2)
+
+
+def test_finite_differences_match_quantlib():
+    data = fixture("finite_differences")
+    as_of = date.fromisoformat(data["as_of"])
+
+    def by_date(pairs):
+        return {date.fromisoformat(d): x for d, x in pairs}
+
+    dates = [date.fromisoformat(d) for d in data["exercise_dates"]]
+    grid = oi.FiniteDifferences(prices=400, steps=400)
+    for case in data["cases"]:
+        terms = data["markets"][case["market"]]
+        if terms["rate"] is None:
+            continue
+        market = oi.Market(as_of).with_flat_curve("r", terms["rate"]).with_underlying(
+            "X", data["spot"], discount_curve="r", dividend_yield=terms["dividend_yield"],
+            cash_dividends=by_date(terms["dividends"]), volatility=terms["volatility"])
+        expiry = date.fromisoformat(case["expiry"])
+        same = {"strike": case["strike"], "finite_differences": grid}
+        european = oi.EuropeanOption("X", case["kind"], expiry=expiry, **same)
+        american = oi.AmericanOption("X", case["kind"], expiry=expiry, **same)
+        assert european.price(market).npv == pytest.approx(case["european"], abs=1e-3)
+        assert american.price(market).npv == pytest.approx(case["american"], abs=3e-3)
+        until = [d for d in dates if d < expiry] + [expiry]
+        bermudan = oi.BermudanOption("X", case["kind"], exercise_dates=until, **same)
+        assert bermudan.price(market).npv == pytest.approx(case["bermudan"], abs=2e-3)
+
+
+def test_cash_dividends_and_bermudan_options():
+    ex = date(2026, 8, 13)
+    plain = options_market()
+
+    def paying(amount):
+        return plain.with_underlying("ACME", 100, discount_curve="SOFR", volatility=0.25,
+                                     cash_dividends={ex: amount})
+
+    market, expiry = paying(4.0), date(2026, 12, 18)
+    drop = paying(0.0).forward("ACME", expiry) - market.forward("ACME", expiry)
+    assert drop == pytest.approx(
+        4 * market.discount("SOFR", ex) / market.discount("SOFR", expiry), abs=1e-12)
+    terms = {"strike": 90, "finite_differences": oi.FiniteDifferences()}
+    european = oi.EuropeanOption("ACME", "call", expiry=expiry, **terms).price(market).npv
+    american = oi.AmericanOption("ACME", "call", expiry=expiry, strike=90).price(market).npv
+    day_before = oi.BermudanOption(
+        "ACME", "call", exercise_dates=[expiry, ex - timedelta(days=1)], quantity=2, **terms)
+    assert european + 0.3 < american
+    # Just before a dividend is the best time to exercise a call. A whole day before it
+    # costs about a day's interest on the strike.
+    assert 0 < american - day_before.price(market).npv / 2 < 0.015
+    assert day_before.exercise_dates == [ex - timedelta(days=1), expiry]
+    assert (day_before.kind, day_before.strike, day_before.expiry) == ("call", 90.0, expiry)
+    assert "2 exercise dates" in repr(day_before)
+    assert day_before.implied_volatility(market, day_before.price(market).npv / 2) == (
+        pytest.approx(0.25, abs=1e-8))
+    with pytest.raises(oi.UnsupportedError):
+        oi.AmericanOption("ACME", "call", expiry=expiry, strike=90).price(market, precise=True)
+    with pytest.raises(oi.InvalidInputError):
+        paying(-1.0)
+    with pytest.raises(oi.InvalidInputError, match="at least one"):
+        oi.BermudanOption("ACME", "call", strike=90, exercise_dates=[])
+
+
+def test_local_volatility_with_cash_dividends():
+    dates = [date(2026, 6, 19), date(2027, 6, 18)]
+    smiles = {d: {80: 0.32, 100: 0.25, 125: 0.21} for d in dates}
+    market = options_market().with_underlying(
+        "ACME", 100, discount_curve="SOFR",
+        cash_dividends={date(2026, 5, 14): 2, date(2026, 11, 12): 2, date(2027, 5, 13): 2},
+    ).with_volatility("ACME", smiles, strikes="cubic")
+    grid = oi.FiniteDifferences(local_volatility=True)
+    for expiry in dates:
+        years = oi.year_fraction(market.as_of, expiry, "ACT/365F")
+        for strike, volatility in smiles[expiry].items():
+            quoted = oi.black_price("put", market.forward("ACME", expiry), strike, volatility,
+                                    years, market.discount("SOFR", expiry))
+            for engine in (None, grid):
+                put = oi.EuropeanOption("ACME", "put", strike=strike, expiry=expiry,
+                                        finite_differences=engine)
+                assert put.price(market).npv == pytest.approx(quoted, abs=2e-3)
+    payoff = oi.PayoffOption("ACME", lambda s: np.maximum(100 - s, 0), expiry=dates[1], bends=[100])
+    put = oi.EuropeanOption("ACME", "put", strike=100, expiry=dates[1])
+    assert payoff.price(market).npv == pytest.approx(put.price(market).npv, abs=3e-3)
+
+
+def test_payoffs_written_in_python():
+    market, expiry = options_market(), date(2026, 12, 18)
+    calls = []
+
+    def put(prices):
+        calls.append(prices.shape)
+        return np.maximum(105 - prices, 0)
+
+    grid = oi.FiniteDifferences()
+    terms = {"expiry": expiry, "finite_differences": grid}
+    twins = [
+        ("european", oi.EuropeanOption("ACME", "put", strike=105, **terms)),
+        ("american", oi.AmericanOption("ACME", "put", strike=105, **terms)),
+        ([date(2026, 6, 19), date(2026, 9, 18)], oi.BermudanOption(
+            "ACME", "put", strike=105, finite_differences=grid,
+            exercise_dates=[date(2026, 6, 19), date(2026, 9, 18), expiry])),
+    ]
+    for exercise, twin in twins:
+        own = oi.PayoffOption("ACME", put, exercise=exercise, bends=[105], **terms)
+        calls.clear()
+        value, other = own.price(market), twin.price(market)
+        assert 0 < len(calls) <= 8
+        assert value.npv == pytest.approx(other.npv, abs=2e-3)
+        assert value.vega == pytest.approx(other.vega, rel=1e-3)
+        assert own.bends == [105.0] and "ACME" in repr(own)
+        assert oi.price_many([own, twin], market)[0] == own.price(market).npv
+        assert own.quote_sensitivities(market, "SOFR").keys() == market.quotes("SOFR").keys()
+
+    def option(payoff, **more):
+        return oi.PayoffOption("ACME", payoff, expiry=expiry, **more)
+
+    with pytest.raises(oi.InvalidInputError, match="ZeroDivisionError"):
+        option(lambda prices: 1 / 0).price(market)
+    with pytest.raises(oi.InvalidInputError, match="shape"):
+        option(lambda prices: 1.0).price(market)
+    with pytest.raises(oi.InvalidInputError, match="finite"):
+        option(lambda prices: prices * np.nan).price(market)
+    with pytest.raises(oi.InvalidInputError, match="exercise"):
+        option(put, exercise="asian")
+    with pytest.raises(oi.InvalidInputError, match="after the expiry"):
+        option(put, exercise=[date(2027, 1, 4)])
+    with pytest.raises(oi.InvalidInputError, match="function"):
+        option(3.0)
 
 
 def test_options():
@@ -826,13 +989,26 @@ def test_volatility_by_strike():
     assert list(linear.volatility_quotes("ACME"))[0] == "2026-06-19 90"
     for surface in (linear, cubic):
         assert surface.volatility("ACME", far, 80) == 0.31
-        assert surface.volatility("ACME", far, 60) == 0.31
+        assert 0.32 < surface.volatility("ACME", far, 60) < 0.35
         assert surface.volatility_arbitrage("ACME") == []
     assert linear.volatility("ACME", far, 90) != cubic.volatility("ACME", far, 90)
     bad = linear.with_volatility_quote("ACME", "2026-06-19 100", 0.45)
     found = bad.volatility_arbitrage("ACME")
     assert (found[0].kind, found[0].expiry, found[0].strike) == ("butterfly", near, 100)
     assert repr(found[0]) == "Arbitrage(butterfly, 2026-06-19, strike=100)"
+
+    # Local volatility refuses such quotes, and the smallest repair moves the wrong one most.
+    call = oi.EuropeanOption("ACME", "call", strike=100, expiry=far,
+                             finite_differences=oi.FiniteDifferences(local_volatility=True))
+    with pytest.raises(oi.InvalidInputError, match="2026-06-19 at a strike of 100"):
+        call.price(bad)
+    repaired = bad.with_arbitrage_removed("ACME")
+    assert repaired.volatility_arbitrage("ACME") == [] and call.price(repaired).npv > 0
+    before, after = (x.volatility_quotes("ACME") for x in (bad, repaired))
+    changes = {label: abs(after[label] - before[label]) for label in before}
+    assert max(changes, key=changes.get) == "2026-06-19 100"
+    assert linear.with_arbitrage_removed("ACME").volatility_quotes("ACME") == (
+        linear.volatility_quotes("ACME"))
     with pytest.raises(oi.InvalidInputError, match="strikes"):
         market.with_volatility("ACME", smiles, strikes="quintic")
     with pytest.raises(oi.InvalidInputError, match="cubic"):
