@@ -174,14 +174,26 @@ and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
 | American options | [early_exercise.rs](../crates/oxi-ito/src/early_exercise.rs) | L. Andersen, M. Lake and D. Offengenden, ["High-performance American option pricing"](https://www.risk.net/journal-of-computational-finance/2464632/high-performance-american-option-pricing), Journal of Computational Finance 20 (2016), as implemented in QuantLib |
 | Barrier and touch options | [walk.rs](../crates/oxi-ito/src/walk.rs), [barrier.rs](../crates/oxi-ito/src/barrier.rs) | Derived from the [reflection principle](https://en.wikipedia.org/wiki/Reflection_principle_(Wiener_process)), and checked against QuantLib and an independent series |
 | Barriers watched daily | [barrier.rs](../crates/oxi-ito/src/barrier.rs) | M. Broadie, P. Glasserman and S. Kou, ["A continuity correction for discrete barrier options"](https://ideas.repec.org/a/bla/mathfi/v7y1997i4p325-349.html), Mathematical Finance 7 (1997) |
-
 | Local volatility | [grid.rs](../crates/oxi-ito/src/grid.rs) | B. Dupire, "Pricing with a smile", Risk 7 (1994), in terms of total implied variance as in J. Gatheral, "The Volatility Surface" (2006) and Theorem 5.1 of [this paper](https://arxiv.org/abs/2608.05198) |
 | Cash dividends with quoted volatilities | [rest.rs](../crates/oxi-ito/src/rest.rs) | H. Buehler, ["Volatility and Dividends II: Consistent Cash Dividends"](https://www.quantitative-research.de/dl/Volatility%20and%20Dividends%20II%20-%20Consistent%20Cash%20Dividends.pdf): the price is the value of future dividends plus a part without jumps |
 | Repair of quotes | [repair.rs](../crates/oxi-ito/src/repair.rs) | C. Hildreth, ["A quadratic programming procedure"](https://ideas.repec.org/a/wly/navlog/v4y1957i1p79-85.html), Naval Research Logistics Quarterly 4 (1957), with the conditions of P. Carr and D. Madan that `volatility_arbitrage` checks |
 | Early exercise on a grid | [grid.rs](../crates/oxi-ito/src/grid.rs) | C. Reisinger and J. H. Witte, ["On the use of policy iteration as an easy way of pricing American options"](https://arxiv.org/abs/1012.4976), SIAM Journal on Financial Mathematics 3 (2012) |
+| Options on arithmetic averages | [average.rs](../crates/oxi-ito/src/average.rs) | J. Choi, ["Sum of all Black-Scholes-Merton models"](https://arxiv.org/abs/1805.03172), Journal of Futures Markets 38 (2018); S. Turnbull and L. Wakeman, ["A quick algorithm for pricing European average options"](https://ideas.repec.org/a/cup/jfinqa/v26y1991i03p377-389_00.html), Journal of Financial and Quantitative Analysis 26 (1991) |
+| Lookback options | [lookback.rs](../crates/oxi-ito/src/lookback.rs) | Derived from the distribution of the highest price, as in B. Goldman, H. Sosin and M. Gatto, ["Path dependent options: buy at the low, sell at the high"](https://scilit.com/publications/792f35abbce59788c510654a18c8347b), Journal of Finance 34 (1979). Checked against QuantLib, published values and touch options |
+| Lookback prices watched daily | [lookback.rs](../crates/oxi-ito/src/lookback.rs) | M. Broadie, P. Glasserman and S. Kou, ["Connecting discrete and continuous path-dependent options"](https://ideas.repec.org/a/spr/finsto/v3y1999i1p55-82.html), Finance and Stochastics 3 (1999) |
+| Variance swaps | [variance_swap.rs](../crates/oxi-ito/src/variance_swap.rs) | K. Demeterfi, E. Derman, M. Kamal and J. Zou, ["A guide to volatility and variance swaps"](https://www.econbiz.de/Record/a-guide-to-volatility-and-variance-swaps/10007338975), Journal of Derivatives 6 (1999). The payoff and vega notional are as in [this overview](https://en.wikipedia.org/wiki/Variance_swap) |
 
 ### Please check by hand
 
+- [ ] The strike whose volatility is used for Asian and lookback options is a choice of
+  oxi-ito, in [asian.rs](../crates/oxi-ito/src/asian.rs) and
+  [lookback.rs](../crates/oxi-ito/src/lookback.rs). Of the papers on averages, lookbacks and
+  variance, only abstracts were read; the methods were derived again and tested against
+  independent calculations. For daily prices, moving the highest price by 0.5826 of a day's
+  standard deviation was tested against a grid and a simulation.
+- [ ] Variance swaps follow the usual terms: 252 days, no mean subtracted, and division by
+  the number of returns. Compare them with a term sheet of yours, also for what happens on
+  days when a market is closed unexpectedly, which oxi-ito leaves to your list of dates.
 - [ ] Three choices of oxi-ito have no source: the way smiles level off beyond their last
   quotes, in [spline.rs](../crates/oxi-ito-math/src/spline.rs); how far repaired quotes stay
   from arbitrage; and measuring repairs by the sum of squared changes in volatility, in
@@ -225,6 +237,7 @@ source file names its originals and their authors.
 | [fx_delta.rs](../crates/oxi-ito/tests/fx_delta.rs) | [blackdeltacalculator.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/blackdeltacalculator.cpp) |
 | [american.rs](../crates/oxi-ito/tests/american.rs) | [americanoption.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/americanoption.cpp) |
 | [barriers.rs](../crates/oxi-ito/tests/barriers.rs) | [barrieroption.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/barrieroption.cpp), [doublebarrieroption.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/doublebarrieroption.cpp), [digitaloption.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/digitaloption.cpp) |
+| [averages.rs](../crates/oxi-ito/tests/averages.rs) | [lookbackoptions.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/lookbackoptions.cpp) |
 | [bonds.rs](../crates/oxi-ito/tests/bonds.rs) | [bonds.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/bonds.cpp) |
 
 ## Yearly maintenance

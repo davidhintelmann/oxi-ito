@@ -16,9 +16,9 @@
 //!
 //! It prices overnight indexed swaps in EUR, USD, GBP, JPY, CHF and CAD,
 //! EURIBOR swaps, bonds, deposits, forward rate agreements and futures, on one or
-//! several curves, and European, American, Bermudan, digital, touch and barrier
-//! options on shares, indices and currencies, with volatility by expiry, strike or
-//! delta. A [`FiniteDifferenceEngine`] adds cash dividends, local volatility and
+//! several curves, and European, American, Bermudan, digital, touch, barrier,
+//! Asian and lookback options and variance swaps on shares, indices and currencies, with
+//! volatility by expiry, strike or delta. A [`FiniteDifferenceEngine`] adds cash dividends, local volatility and
 //! payoffs of your own.
 //!
 //! # Usage
@@ -59,6 +59,8 @@ pub mod guide {
 mod accrual;
 mod american;
 mod arbitrage;
+mod asian;
+mod average;
 mod barrier;
 mod batch;
 mod bermudan;
@@ -76,9 +78,11 @@ mod finite_difference;
 mod fx;
 mod grid;
 mod index;
+mod lookback;
 mod market;
 mod money_market;
 mod option;
+mod path;
 mod payoff;
 mod plan;
 mod repair;
@@ -88,12 +92,14 @@ mod spec;
 mod swap;
 mod term_swap;
 mod underlying;
+mod variance_swap;
 mod volatility;
 mod walk;
 
 pub use accrual::{Averaging, OvernightAccrual};
 pub use american::{AmericanEngine, AmericanOption};
 pub use arbitrage::{Arbitrage, ArbitrageKind};
+pub use asian::{AsianEngine, AsianOption};
 pub use barrier::{Barrier, BarrierEngine, BarrierOption, Knock, TouchOption};
 pub use batch::{Instrument, price_many, scenarios};
 pub use bermudan::BermudanOption;
@@ -107,6 +113,7 @@ pub use error::{Error, Result};
 pub use finite_difference::{CustomPayoff, FiniteDifferenceEngine};
 pub use fx::{DeltaConvention, FxPair};
 pub use index::{OvernightIndex, RateIndex, TermIndex};
+pub use lookback::{LookbackEngine, LookbackOption};
 pub use market::Market;
 pub use money_market::{Deposit, DepositValue, Fra, FraValue, FutureValue, RateFuture};
 pub use option::{BlackScholesEngine, EuropeanOption, OptionValue};
@@ -116,6 +123,7 @@ pub use spec::{CurveInput, CurveSpec, OisCurve, TermCurve};
 pub use swap::{OvernightSwap, Side};
 pub use term_swap::{TermSwap, TermSwapValue};
 pub use underlying::Underlying;
+pub use variance_swap::{VarianceSwap, VarianceSwapEngine};
 pub use volatility::{CustomVolatility, Volatility};
 
 pub use oxi_ito_math::{Interpolation, UnknownInterpolation};
@@ -149,6 +157,9 @@ const _: () = {
     shared::<TouchOption>();
     shared::<BermudanOption>();
     shared::<PayoffOption>();
+    shared::<AsianOption>();
+    shared::<LookbackOption>();
+    shared::<VarianceSwap>();
     shared::<FiniteDifferenceEngine>();
     shared::<OptionValue>();
     shared::<Underlying>();

@@ -21,10 +21,10 @@ pub enum Error {
         /// Quote label.
         quote: String,
     },
-    /// A past fixing is needed but was not supplied.
+    /// A past fixing or price is needed but was not supplied.
     #[error("missing {index} fixing for {date}")]
     MissingFixing {
-        /// Index name.
+        /// Name of the index or underlying.
         index: String,
         /// Fixing date.
         date: Date,

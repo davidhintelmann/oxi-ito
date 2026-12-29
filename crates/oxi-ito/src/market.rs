@@ -9,6 +9,7 @@ use oxi_ito_math::Real;
 use oxi_ito_time::{Date, DayCount};
 
 use crate::bootstrap::{Blocks, BuiltCurve, CurvePlan, quoted_clock};
+use crate::contract::check_level;
 use crate::engine::clock;
 use crate::error::finite;
 use crate::plan::Clock;
@@ -93,6 +94,7 @@ struct Data {
     as_of: Date,
     curves: BTreeMap<String, Source>,
     fixings: BTreeMap<RateIndex, Arc<Fixings>>,
+    prices: BTreeMap<String, Arc<Fixings>>,
     underlyings: BTreeMap<String, Underlying>,
     volatilities: BTreeMap<String, Surface>,
 }
@@ -207,6 +209,7 @@ impl Market {
             as_of,
             curves: BTreeMap::new(),
             fixings: BTreeMap::new(),
+            prices: BTreeMap::new(),
             underlyings: BTreeMap::new(),
             volatilities: BTreeMap::new(),
         }))
@@ -318,6 +321,43 @@ impl Market {
                 }
             }
         }))
+    }
+
+    /// Adds past prices of an underlying, replacing any for the same dates.
+    ///
+    /// [`AsianOption`](crate::AsianOption) and [`VarianceSwap`](crate::VarianceSwap)
+    /// look up the prices they have already seen. Today's price can be among them: it
+    /// then counts as final, while the spot price goes on moving.
+    pub fn with_past_prices(
+        &self,
+        underlying: impl Into<String>,
+        prices: &[(Date, f64)],
+    ) -> Result<Self> {
+        for &(date, price) in prices {
+            check_level("price", price)?;
+            if date > self.0.as_of {
+                return Err(Error::invalid(format!(
+                    "{date} is after the market date {}, so its price is not known",
+                    self.0.as_of
+                )));
+            }
+        }
+        Ok(self.change(|m| {
+            let stored = m.prices.entry(underlying.into()).or_default();
+            Arc::make_mut(stored).extend(prices.iter().copied());
+        }))
+    }
+
+    /// Price of an underlying on a date up to today. Today's may be missing.
+    pub(crate) fn past_price(&self, underlying: &str, date: Date) -> Result<Option<f64>> {
+        let known = self.0.prices.get(underlying).and_then(|p| p.get(&date));
+        if known.is_none() && date < self.0.as_of {
+            return Err(Error::MissingFixing {
+                index: underlying.to_owned(),
+                date,
+            });
+        }
+        Ok(known.copied())
     }
 
     /// Adds or replaces an underlying. Its curves can be added later.

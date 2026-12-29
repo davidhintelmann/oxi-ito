@@ -165,7 +165,9 @@ assert!(to_rates[0] > 0.0); // more interest on euros, lower forward
 
 [`AmericanOption`](crate::AmericanOption), [`DigitalOption`](crate::DigitalOption),
 [`BarrierOption`](crate::BarrierOption) and [`TouchOption`](crate::TouchOption) are
-priced the same way. [`BermudanOption`](crate::BermudanOption), and
+priced the same way, and so are options on averages ([`AsianOption`](crate::AsianOption))
+and extremes ([`LookbackOption`](crate::LookbackOption)), and
+[`VarianceSwap`](crate::VarianceSwap). [`BermudanOption`](crate::BermudanOption), and
 [`PayoffOption`](crate::PayoffOption) with a payoff of your own, use finite differences,
 as do all options on an underlying
 [with cash dividends](crate::Underlying::with_cash_dividends). The

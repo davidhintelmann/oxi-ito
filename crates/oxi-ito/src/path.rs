@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Original to oxi-ito.
+
+//! The step from a formula to a value with its sensitivities, for contracts that depend
+//! on several dates or strikes: averages and variance.
+
+use oxi_ito_math::{Dual, Real};
+use oxi_ito_time::Date;
+
+use crate::bootstrap::WIDTH;
+use crate::contract::Contract;
+use crate::curve::View;
+use crate::engine::gradient;
+use crate::finite_difference::no_quotes;
+use crate::underlying::Dividends;
+use crate::{Error, Market, OptionValue, Result, Underlying};
+
+/// The forward to a date and the total variance up to it at a strike, and how much an
+/// undiscounted value moves with them.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Point {
+    pub(crate) date: Date,
+    pub(crate) strike: f64,
+    /// Derivative with respect to the forward, times the forward.
+    pub(crate) carry: f64,
+    /// Derivative with respect to the total variance.
+    pub(crate) variance: f64,
+    /// Volatility at the strike.
+    pub(crate) volatility: f64,
+}
+
+/// An undiscounted value for one unit and its derivatives.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Outlook {
+    pub(crate) value: f64,
+    /// Derivative with respect to the spot price at constant forwards, times the spot
+    /// price.
+    pub(crate) spot: f64,
+    /// Second derivative with respect to the spot price, times its square.
+    pub(crate) curvature: f64,
+    pub(crate) points: Vec<Point>,
+}
+
+/// A contract that depends on several dates or strikes.
+pub(crate) trait Path {
+    fn contract(&self) -> &Contract;
+
+    /// Called with a market whose date is no later than expiry.
+    fn outlook(&self, market: &Market) -> Result<Outlook>;
+}
+
+/// Everything the functions below need, or nothing after expiry.
+struct Set<'a> {
+    outlook: Outlook,
+    underlying: &'a Underlying,
+    /// Day on which the contract is settled.
+    end: Date,
+    /// Quantity times the discount factor to that day.
+    scale: f64,
+}
+
+fn prepare<'a>(path: &impl Path, market: &'a Market) -> Result<Option<Set<'a>>> {
+    let contract = path.contract();
+    let underlying = market.underlying(&contract.underlying)?;
+    if contract.expiry < market.as_of() {
+        return Ok(None);
+    }
+    contract.refuse_cash(market, underlying)?;
+    let end = underlying.settlement(contract.expiry)?;
+    let discount = market.curve(contract.curve_name(underlying))?;
+    Ok(Some(Set {
+        outlook: path.outlook(market)?,
+        underlying,
+        end,
+        scale: contract.quantity * discount.discount(end)?,
+    }))
+}
+
+pub(crate) fn npv(path: &impl Path, market: &Market) -> Result<f64> {
+    let set = prepare(path, market)?;
+    Ok(set.map_or(0.0, |set| set.scale * set.outlook.value))
+}
+
+pub(crate) fn price(path: &impl Path, market: &Market) -> Result<OptionValue> {
+    let Some(set) = prepare(path, market)? else {
+        return Ok(OptionValue::default());
+    };
+    let (contract, underlying, scale) = (path.contract(), set.underlying, set.scale);
+    let (name, as_of) = (&contract.underlying, market.as_of());
+    let growth = underlying.discount_curve();
+    let start = underlying.spot_date(market)?;
+    let days = |from: Date, to: Date| f64::from(to.unix_days() - from.unix_days());
+    let Outlook {
+        value,
+        spot: direct,
+        curvature,
+        points,
+    } = set.outlook;
+    let (mut delta, mut vega, mut theta) = (direct, 0.0, 0.0);
+    let (mut rho, mut dividend_rho) = (0.0, 0.0);
+    // Points often share a date.
+    let mut last: Option<(Date, [f64; 4])> = None;
+    for p in &points {
+        delta += p.carry;
+        let years = market.volatility_years(name, p.date);
+        if years <= 0.0 {
+            continue;
+        }
+        let shared = match last {
+            Some((date, found)) if date == p.date => found,
+            _ => {
+                let settled = underlying.settlement(p.date)?;
+                let grown = underlying.discount_from_spot(market, growth, settled)?;
+                let carry = (underlying.dividend_discount(market, settled)? / grown).ln();
+                // Rates apply up to delivery and volatility up to the date.
+                let share = days(as_of, p.date) / days(start, settled).max(1.0);
+                [
+                    carry * share / years,
+                    underlying.years_from_spot(market, growth, settled)?,
+                    underlying.dividend_years(market, settled)?,
+                    years,
+                ]
+            }
+        };
+        last = Some((p.date, shared));
+        let [drift, growth_years, dividend_years, years] = shared;
+        let square = p.volatility * p.volatility;
+        theta -= p.carry * drift + p.variance * square;
+        vega += p.variance * 2.0 * p.volatility * years;
+        rho += p.carry * growth_years;
+        dividend_rho -= p.carry * dividend_years;
+    }
+    let curve = market.curve(contract.curve_name(underlying))?;
+    let years = market.volatility_years(name, contract.expiry);
+    if years > 0.0 {
+        let whole = curve.discount(set.end)? / curve.discount(start)?;
+        let share = days(as_of, contract.expiry) / days(start, set.end).max(1.0);
+        theta -= value * whole.ln() * share / years;
+    }
+    let spot = underlying.spot();
+    Ok(OptionValue {
+        npv: scale * value,
+        delta: scale * delta / spot,
+        gamma: scale * curvature / (spot * spot),
+        vega: scale * vega,
+        theta: scale * theta,
+        rho: scale * (rho - value * curve.time(set.end)),
+        dividend_rho: scale * dividend_rho,
+    })
+}
+
+pub(crate) fn quote_sensitivities(
+    path: &impl Path,
+    market: &Market,
+    curve: &str,
+) -> Result<Vec<f64>> {
+    let Some(set) = prepare(path, market)? else {
+        return Ok(vec![0.0; market.quote_count(curve)?]);
+    };
+    let (contract, underlying) = (path.contract(), set.underlying);
+    let name = &contract.underlying;
+    // Contracts whose outcome is certain need no volatility.
+    let surface = market.volatility_surface(name).ok();
+    let moving = surface.filter(|s| s.follows_forward());
+    let growth = underlying.discount_curve();
+    let dividends = match underlying.dividends() {
+        Dividends::Yield(_) => growth,
+        Dividends::Curve(name) => name,
+    };
+    let names = [growth, dividends, contract.curve_name(underlying)];
+    let time = |i: usize, date: Date| Ok::<_, Error>(market.curve(names[i])?.time(date));
+    let start = underlying.spot_date(market)?;
+    let groups = by_date(&set.outlook.points);
+    gradient(market, curve, names, |views| {
+        let from_spot = |i: usize, date: Date| -> Result<Dual<WIDTH>> {
+            let whole = View::discount(&views[i], time(i, date)?)?;
+            Ok(match underlying.pair() {
+                None => whole,
+                Some(_) => whole / View::discount(&views[i], time(i, start)?)?,
+            })
+        };
+        let kept = |expiry: Date| {
+            let date = underlying.settlement(expiry)?;
+            match underlying.dividends() {
+                Dividends::Yield(_) => underlying.dividend_discount(market, date).map(Dual::from),
+                Dividends::Curve(_) => from_spot(1, date),
+            }
+        };
+        // Only the slopes of the result count.
+        let discount = View::discount(&views[2], time(2, set.end)?)?;
+        let mut total = discount * (set.outlook.value / discount.value());
+        for group in &groups {
+            let date = group[0].date;
+            let ratio = kept(date)? / from_spot(0, underlying.settlement(date)?)?;
+            let carry: f64 = group.iter().map(|p| p.carry).sum();
+            total += ratio * (carry / ratio.value());
+            if let Some(surface) = moving
+                && date > market.as_of()
+            {
+                let quotes: Vec<_> = surface.values().iter().map(|&q| Dual::from(q)).collect();
+                let forward = || Ok(ratio * underlying.spot());
+                total += weighted(market, name, group, &quotes, &forward, &kept)?;
+            }
+        }
+        Ok(total * set.scale)
+    })
+}
+
+pub(crate) fn volatility_sensitivities(path: &impl Path, market: &Market) -> Result<Vec<f64>> {
+    let name = &path.contract().underlying;
+    let surface = market.volatility_surface(name)?;
+    if surface.is_custom() {
+        return Err(no_quotes(name));
+    }
+    let values = surface.values();
+    let mut result = Vec::with_capacity(values.len() + WIDTH);
+    if let Some(set) = prepare(path, market)? {
+        let groups = by_date(&set.outlook.points);
+        let kept = |expiry: Date| -> Result<Dual<WIDTH>> {
+            let date = set.underlying.settlement(expiry)?;
+            Ok(set.underlying.dividend_discount(market, date)?.into())
+        };
+        for first in (0..values.len()).step_by(WIDTH) {
+            let lift = |(i, &q): (usize, &f64)| match i.checked_sub(first) {
+                Some(k) if k < WIDTH => Dual::variable(q, k),
+                _ => Dual::from(q),
+            };
+            let quotes: Vec<_> = values.iter().enumerate().map(lift).collect();
+            let mut total = Dual::from(0.0);
+            for group in groups.iter().filter(|g| g[0].date > market.as_of()) {
+                let forward = || Ok(market.option_forward(name, group[0].date)?.into());
+                total += weighted(market, name, group, &quotes, &forward, &kept)?;
+            }
+            result.extend((total * set.scale).slopes());
+        }
+    }
+    result.resize(values.len(), 0.0);
+    Ok(result)
+}
+
+/// Neighbours that share a date.
+fn by_date(points: &[Point]) -> Vec<&[Point]> {
+    points.chunk_by(|a, b| a.date == b.date).collect()
+}
+
+/// Volatilities at points of one date, each times the derivative with respect to it.
+fn weighted<T: Real>(
+    market: &Market,
+    name: &str,
+    points: &[Point],
+    quotes: &[T],
+    forward: &dyn Fn() -> Result<T>,
+    kept: &dyn Fn(Date) -> Result<T>,
+) -> Result<T> {
+    let date = points[0].date;
+    let years = market.volatility_years(name, date);
+    let slice = market.volatility_slice(name, date, quotes, true, forward, kept)?;
+    let mut total = T::from(0.0);
+    for p in points.iter().filter(|p| p.variance != 0.0) {
+        total += slice.at(p.strike)? * (p.variance * 2.0 * p.volatility * years);
+    }
+    Ok(total)
+}
+
+/// The methods of a contract that is a [`Path`].
+macro_rules! path_methods {
+    ($name:ident, $engine:literal) => {
+        crate::contract::common_terms!($name);
+        crate::contract::values!(
+            $name,
+            |x: &$name, market: &Market| crate::path::price(x, market),
+            |x: &$name, market: &Market| crate::path::npv(x, market),
+            |x: &$name, market: &Market, curve: &str| {
+                crate::path::quote_sensitivities(x, market, curve)
+            },
+            |x: &$name, market: &Market| crate::path::volatility_sensitivities(x, market),
+            $engine
+        );
+    };
+}
+
+pub(crate) use path_methods;

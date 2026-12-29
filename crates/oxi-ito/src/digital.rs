@@ -134,7 +134,7 @@ impl Gridded for DigitalOption {
 }
 
 impl Formula for DigitalOption {
-    fn volatility_strike(&self) -> f64 {
+    fn volatility_strike(&self, _: f64) -> f64 {
         self.strike
     }
 

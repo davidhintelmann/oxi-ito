@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use numpy::{IntoPyArray, PyArrayDyn, PyArrayMethods, PyReadonlyArrayDyn};
-use oxi_ito::{Barrier, Date, Error, OptionKind, Payout, PricingEngine};
+use oxi_ito::{AsianEngine, Barrier, Date, Error, OptionKind, Payout, PricingEngine};
 use pyo3::prelude::*;
 use pyo3::types::{PyDate, PyDict, PyFloat, PyList, PyTuple};
 
@@ -15,12 +15,15 @@ use crate::{Market, invalid, label_slopes, labelled, raise, read_date, write_dat
 
 /// Sets the terms that every option has.
 macro_rules! with_terms {
-    ($option:expr, $quantity:expr, $discount_curve:expr, $finite_differences:expr) => {{
+    ($option:expr, $quantity:expr, $discount_curve:expr) => {{
         let option = $option.with_quantity($quantity).map_err(raise)?;
-        let option = match $discount_curve {
+        match $discount_curve {
             Some(name) => option.with_discount_curve(name),
             None => option,
-        };
+        }
+    }};
+    ($option:expr, $quantity:expr, $discount_curve:expr, $finite_differences:expr) => {{
+        let option = with_terms!($option, $quantity, $discount_curve);
         match $finite_differences {
             Some(engine) => option.with_finite_differences(engine.get().0),
             None => option,
@@ -343,21 +346,26 @@ fn read_barrier(lower: Option<f64>, upper: Option<f64>, watched: &str) -> PyResu
         (None, None) => return Err(invalid("give a lower or an upper barrier, or both".into())),
     };
     let barrier = barrier.map_err(raise)?;
+    Ok(if read_watched(watched)? {
+        barrier.watched_daily()
+    } else {
+        barrier
+    })
+}
+
+/// Reads whether prices are watched only once each weekday.
+fn read_watched(watched: &str) -> PyResult<bool> {
     match watched {
-        "continuously" => Ok(barrier),
-        "daily" => Ok(barrier.watched_daily()),
+        "continuously" => Ok(false),
+        "daily" => Ok(true),
         _ => Err(invalid(format!(
             "watched must be \"continuously\" or \"daily\", got {watched:?}"
         ))),
     }
 }
 
-fn write_watched(barrier: Barrier) -> &'static str {
-    if barrier.is_watched_daily() {
-        "daily"
-    } else {
-        "continuously"
-    }
+fn write_watched(daily: bool) -> &'static str {
+    if daily { "daily" } else { "continuously" }
 }
 
 /// Reads whether something is paid at expiry rather than on a touch.
@@ -636,7 +644,7 @@ BarrierOption {
     /// "continuously" or "daily".
     #[getter]
     fn watched(&self) -> &'static str {
-        write_watched(self.0.barrier())
+        write_watched(self.0.barrier().is_watched_daily())
     }
 
     /// Value the option in a market, in closed form unless it needs or has finite
@@ -752,7 +760,7 @@ TouchOption {
     /// "continuously" or "daily".
     #[getter]
     fn watched(&self) -> &'static str {
-        write_watched(self.0.barrier())
+        write_watched(self.0.barrier().is_watched_daily())
     }
 
     /// Value the option in a market, in closed form unless it needs or has finite
@@ -960,6 +968,289 @@ PayoffOption {
         format!(
             "PayoffOption({}, expiry={}, exercise={exercise}, quantity={})",
             o.underlying(), o.expiry(), o.quantity(),
+        )
+    }
+}
+}
+
+option_class! {
+/// An option on the average price over given dates, paid at expiry.
+///
+/// Prices on dates before the market date come from `Market.with_past_prices`. Today's
+/// price is the spot price, unless it is among them.
+///
+/// One volatility is used for each date, at the strike that the prices still to come
+/// must average for the option to be at the money. Cash dividends are not supported.
+AsianOption {
+    /// Create an option.
+    ///
+    /// `dates` are those whose prices are averaged, such as
+    /// `Calendar("NYSE").business_days(start, end)`. `average` is "arithmetic" or
+    /// "geometric".
+    ///
+    /// `method` applies to arithmetic averages. "choi" is accurate and takes up to
+    /// milliseconds. "turnbull-wakeman" takes microseconds and is off by about 0.05 for a
+    /// price of 100, a volatility of 25% and one year, and by more for higher ones.
+    #[new]
+    #[pyo3(signature = (
+        underlying, kind, *, strike, expiry, dates, average="arithmetic", method="choi",
+        quantity=1.0, discount_curve=None
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        underlying: &str,
+        kind: &str,
+        strike: f64,
+        expiry: &Bound<'_, PyDate>,
+        dates: Vec<Bound<'_, PyDate>>,
+        average: &str,
+        method: &str,
+        quantity: f64,
+        discount_curve: Option<String>,
+    ) -> PyResult<Self> {
+        let (kind, expiry, dates) = (read_kind(kind)?, read_date(expiry)?, read_dates(&dates)?);
+        let option = oxi_ito::AsianOption::new(underlying, kind, strike, expiry, &dates);
+        let option = option.map_err(raise)?;
+        let option = match average {
+            "arithmetic" => option,
+            "geometric" => option.with_geometric_average(),
+            _ => {
+                return Err(invalid(format!(
+                    "average must be \"arithmetic\" or \"geometric\", got {average:?}"
+                )));
+            }
+        };
+        let option = match method {
+            "choi" => option,
+            "turnbull-wakeman" => option.with_engine(AsianEngine::TurnbullWakeman),
+            _ => {
+                return Err(invalid(format!(
+                    "method must be \"choi\" or \"turnbull-wakeman\", got {method:?}"
+                )));
+            }
+        };
+        Ok(Self(with_terms!(option, quantity, discount_curve)))
+    }
+
+    /// "call" or "put".
+    #[getter]
+    fn kind(&self) -> String {
+        self.0.kind().to_string()
+    }
+
+    /// The strike.
+    #[getter]
+    fn strike(&self) -> f64 {
+        self.0.strike()
+    }
+
+    /// The dates whose prices are averaged, in order.
+    #[getter]
+    fn dates<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDate>>> {
+        self.0.dates().iter().map(|&d| write_date(py, d)).collect()
+    }
+
+    /// "arithmetic" or "geometric".
+    #[getter]
+    fn average(&self) -> &'static str {
+        if self.0.is_geometric() {
+            "geometric"
+        } else {
+            "arithmetic"
+        }
+    }
+
+    /// Value the option in a market.
+    fn price(&self, py: Python<'_>, market: &Market) -> PyResult<OptionValue> {
+        let value = py.detach(|| self.0.price(&market.0));
+        value.map(OptionValue).map_err(raise)
+    }
+
+    fn __repr__(&self) -> String {
+        let o = &self.0;
+        format!(
+            "AsianOption({} {}, strike={}, expiry={}, {} average of {} dates, quantity={})",
+            o.underlying(), o.kind(), o.strike(), o.expiry(), self.average(), o.dates().len(),
+            o.quantity(),
+        )
+    }
+}
+}
+
+option_class! {
+/// An option on the highest or lowest price up to expiry.
+///
+/// With a strike, a call pays what the highest price is above it, and a put what the
+/// lowest price is below it. Without one, a call buys at the lowest price and a put sells at
+/// the highest.
+///
+/// One volatility is used: that of the strike or, if better or without a strike, of the
+/// best price so far. With a pronounced smile, market prices differ. Cash dividends are not
+/// supported.
+LookbackOption {
+    /// Create an option.
+    ///
+    /// Leave out `strike` for one that floats. `extreme` is the best price so far, for an
+    /// option that is already running: the lowest for a floating call and a fixed put, and
+    /// the highest for a floating put and a fixed call. Without it, prices count from now
+    /// on.
+    ///
+    /// Prices are watched "continuously" or "daily". Daily means once each weekday, and
+    /// values are then approximate.
+    #[new]
+    #[pyo3(signature = (
+        underlying, kind, *, expiry, strike=None, extreme=None, watched="continuously",
+        quantity=1.0, discount_curve=None
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        underlying: &str,
+        kind: &str,
+        expiry: &Bound<'_, PyDate>,
+        strike: Option<f64>,
+        extreme: Option<f64>,
+        watched: &str,
+        quantity: f64,
+        discount_curve: Option<String>,
+    ) -> PyResult<Self> {
+        let (kind, expiry) = (read_kind(kind)?, read_date(expiry)?);
+        let mut option = match strike {
+            Some(strike) => oxi_ito::LookbackOption::fixed(underlying, kind, strike, expiry)
+                .map_err(raise)?,
+            None => oxi_ito::LookbackOption::floating(underlying, kind, expiry),
+        };
+        if let Some(price) = extreme {
+            option = option.with_extreme(price).map_err(raise)?;
+        }
+        if read_watched(watched)? {
+            option = option.watched_daily();
+        }
+        Ok(Self(with_terms!(option, quantity, discount_curve)))
+    }
+
+    /// "call" or "put".
+    #[getter]
+    fn kind(&self) -> String {
+        self.0.kind().to_string()
+    }
+
+    /// The strike, or `None` if it floats.
+    #[getter]
+    fn strike(&self) -> Option<f64> {
+        self.0.strike()
+    }
+
+    /// The best price so far, if it was given.
+    #[getter]
+    fn extreme(&self) -> Option<f64> {
+        self.0.extreme()
+    }
+
+    /// "continuously" or "daily".
+    #[getter]
+    fn watched(&self) -> &'static str {
+        write_watched(self.0.is_watched_daily())
+    }
+
+    /// Value the option in a market, in closed form.
+    fn price(&self, py: Python<'_>, market: &Market) -> PyResult<OptionValue> {
+        let value = py.detach(|| self.0.price(&market.0));
+        value.map(OptionValue).map_err(raise)
+    }
+
+    fn __repr__(&self) -> String {
+        let o = &self.0;
+        let number = |x: Option<f64>| x.map_or_else(|| "None".to_owned(), |x| x.to_string());
+        format!(
+            "LookbackOption({} {}, strike={}, extreme={}, expiry={}, quantity={})",
+            o.underlying(), o.kind(), number(o.strike()), number(o.extreme()), o.expiry(),
+            o.quantity(),
+        )
+    }
+}
+}
+
+option_class! {
+/// A swap of the variance that prices turn out to have against a fixed one.
+///
+/// At expiry, each unit pays `annual_days` times the average squared logarithmic return,
+/// less the square of the strike. Past prices come from `Market.with_past_prices`.
+///
+/// The variance still to come is worth options at all strikes of the volatility surface.
+/// Cash dividends are not supported.
+VarianceSwap {
+    /// Create a swap that receives realised variance.
+    ///
+    /// `strike` is a volatility. `dates` are those on which a price is taken: the first
+    /// starts the first return and the last is the expiry. Give the size as `quantity`,
+    /// for a payment on each 1.00 of variance, or as `vega_notional`, the approximate gain
+    /// for each percentage point of volatility above the strike. Either is negative for
+    /// variance sold.
+    #[new]
+    #[pyo3(signature = (
+        underlying, *, strike, dates, quantity=None, vega_notional=None, annual_days=252.0,
+        discount_curve=None
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        underlying: &str,
+        strike: f64,
+        dates: Vec<Bound<'_, PyDate>>,
+        quantity: Option<f64>,
+        vega_notional: Option<f64>,
+        annual_days: f64,
+        discount_curve: Option<String>,
+    ) -> PyResult<Self> {
+        let swap = oxi_ito::VarianceSwap::new(underlying, strike, &read_dates(&dates)?)
+            .and_then(|s| s.with_annual_days(annual_days))
+            .map_err(raise)?;
+        let (swap, quantity) = match (quantity, vega_notional) {
+            (Some(_), Some(_)) => {
+                return Err(invalid("give quantity or vega_notional, not both".to_owned()));
+            }
+            (None, Some(notional)) => {
+                let swap = swap.with_vega_notional(notional).map_err(raise)?;
+                let quantity = swap.quantity();
+                (swap, quantity)
+            }
+            (quantity, None) => (swap, quantity.unwrap_or(1.0)),
+        };
+        Ok(Self(with_terms!(swap, quantity, discount_curve)))
+    }
+
+    /// The strike, as a volatility.
+    #[getter]
+    fn strike(&self) -> f64 {
+        self.0.strike()
+    }
+
+    /// The dates on which prices are taken.
+    #[getter]
+    fn dates<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDate>>> {
+        self.0.dates().iter().map(|&d| write_date(py, d)).collect()
+    }
+
+    /// Value the swap in a market.
+    fn price(&self, py: Python<'_>, market: &Market) -> PyResult<OptionValue> {
+        let value = py.detach(|| self.0.price(&market.0));
+        value.map(OptionValue).map_err(raise)
+    }
+
+    /// The strike at which the swap is worth nothing, given the prices so far.
+    fn fair_strike(&self, py: Python<'_>, market: &Market) -> PyResult<f64> {
+        py.detach(|| self.0.fair_strike(&market.0)).map_err(raise)
+    }
+
+    /// Volatility of the returns between past prices, or `None` before there are any.
+    fn realised_volatility(&self, market: &Market) -> PyResult<Option<f64>> {
+        self.0.realised_volatility(&market.0).map_err(raise)
+    }
+
+    fn __repr__(&self) -> String {
+        let s = &self.0;
+        format!(
+            "VarianceSwap({}, strike={}, expiry={}, {} dates, quantity={})",
+            s.underlying(), s.strike(), s.expiry(), s.dates().len(), s.quantity(),
         )
     }
 }

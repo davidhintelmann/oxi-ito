@@ -78,6 +78,11 @@ oxi-ito uses its own names. Two ideas differ most:
 | `ql.BarrierOption(ql.Barrier.DownOut, h, rebate, payoff, exercise)` | `BarrierOption("ACME", "call", "out", strike=k, expiry=d, lower=h, rebate=rebate)` |
 | `ql.DoubleBarrierOption(ql.DoubleBarrier.KnockIn, l, u, 0.0, payoff, exercise)` | `BarrierOption("ACME", "call", "in", strike=k, expiry=d, lower=l, upper=u)` |
 | `ql.AnalyticDoubleBarrierBinaryEngine(process)` | `TouchOption(..., lower=l, upper=u)` |
+| `ql.DiscreteAveragingAsianOption(ql.Average.Arithmetic, sum, count, dates, payoff, exercise)` and `ql.ChoiAsianEngine(process)` | `AsianOption("ACME", "call", strike=k, expiry=d, dates=dates)`, with `market.with_past_prices("ACME", {d: price})` in place of `sum` and `count` |
+| `ql.TurnbullWakemanAsianEngine(process)`, `ql.AnalyticDiscreteGeometricAveragePriceAsianEngine(process)` | `method="turnbull-wakeman"`, `average="geometric"` |
+| `ql.ContinuousFixedLookbackOption(extreme, payoff, exercise)` | `LookbackOption("ACME", "call", strike=k, expiry=d, extreme=extreme)` |
+| `ql.ContinuousFloatingLookbackOption(extreme, ql.FloatingTypePayoff(ql.Option.Call), exercise)` | the same without `strike` |
+| `ql.VarianceSwap(ql.Position.Long, variance, notional, start, end)` and `ql.ReplicatingVarianceSwapEngine(...)` | `VarianceSwap("ACME", strike=volatility, dates=dates, quantity=notional)`; the strike is a volatility, and strikes for the replication are not needed |
 | the same with `ql.BermudanExercise(dates)` | `BermudanOption("ACME", "put", strike=k, exercise_dates=dates)` |
 | `ql.FdBlackScholesVanillaEngine(process, 200, 200)`, `ql.FdBlackScholesBarrierEngine(...)` | `finite_differences=FiniteDifferences(steps=200, prices=200)` when creating the option |
 | `ql.FdBlackScholesVanillaEngine(process, ql.DividendVector(dates, amounts))` | `market.with_underlying("ACME", 100.0, ..., cash_dividends={d: amount})` |
@@ -110,6 +115,9 @@ swap.price(market.with_quote("ESTR", "10Y", 0.0340)).npv
 ## Not available yet
 
 - Barriers on American options.
+- Asian options with an average strike, and on continuous averages.
+- Lookback options that watch only a part of their life.
+- Caps on variance swaps.
 - Local volatility from a function of your own together with cash dividends.
 - Caps and floors, on bonds or swaps, and spreads inside the compounding of overnight
   rates.

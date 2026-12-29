@@ -19,6 +19,7 @@
 //! ```
 
 mod curved;
+mod hermite;
 mod interpolation;
 mod linear;
 mod normal;
@@ -28,6 +29,7 @@ mod solver;
 mod spline;
 
 pub use curved::Curved;
+pub use hermite::gauss_hermite;
 pub use interpolation::{Interpolation, InterpolationError, Nodes, UnknownInterpolation};
 pub use linear::Factored;
 pub use normal::{inverse_normal_cdf, normal_cdf, normal_density};

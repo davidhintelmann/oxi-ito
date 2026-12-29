@@ -55,8 +55,8 @@ pub(crate) struct Terms<T> {
 
 /// A value for one unit, in any number type.
 pub(crate) trait Formula {
-    /// Strike of the volatility to use.
-    fn volatility_strike(&self) -> f64;
+    /// Strike of the volatility to use, given the spot price.
+    fn volatility_strike(&self, spot: f64) -> f64;
 
     /// Whether the value depends on the slope of the volatility in the strike.
     fn needs_skew(&self) -> bool {
@@ -158,7 +158,8 @@ impl Contract {
     pub(crate) fn refuse_cash(&self, market: &Market, underlying: &Underlying) -> Result<()> {
         if self.pays_cash(market, underlying) {
             return Err(Error::Unsupported(format!(
-                "{:?} pays cash dividends, for which only the FiniteDifferenceEngine works",
+                "{:?} pays cash dividends before expiry, for which there is no closed form; \
+                 options that have one can use the FiniteDifferenceEngine",
                 self.underlying
             )));
         }
@@ -199,7 +200,7 @@ impl Contract {
 
     fn setting<'a>(&self, formula: &impl Formula, market: &'a Market) -> Result<Setting<'a>> {
         let mut set = self.setting_without_volatility(market)?;
-        let strike = formula.volatility_strike();
+        let strike = formula.volatility_strike(set.underlying.spot());
         let at = |strike| market.volatility(&self.underlying, self.expiry, Some(strike));
         set.volatility = at(strike)?;
         if formula.needs_skew() {
@@ -313,7 +314,8 @@ impl Contract {
             return Ok(vec![0.0; market.quote_count(curve)?]);
         }
         let exposure = self.exposure(formula, market)?;
-        self.follow_curve(&exposure, formula.volatility_strike(), market, curve)
+        let strike = formula.volatility_strike(market.underlying(&self.underlying)?.spot());
+        self.follow_curve(&exposure, strike, market, curve)
     }
 
     pub(crate) fn volatility_sensitivities(
@@ -321,9 +323,8 @@ impl Contract {
         formula: &impl Formula,
         market: &Market,
     ) -> Result<Vec<f64>> {
-        self.follow_volatility(formula.volatility_strike(), market, || {
-            self.exposure(formula, market)
-        })
+        let strike = formula.volatility_strike(market.underlying(&self.underlying)?.spot());
+        self.follow_volatility(strike, market, || self.exposure(formula, market))
     }
 
     /// Volatility at the strike and its slope there, weighted by an exposure.
@@ -465,7 +466,7 @@ impl Setting<'_> {
 }
 
 /// The terms that every option has. `$name` holds a [`Contract`] in `contract`.
-macro_rules! contract_terms {
+macro_rules! common_terms {
     ($name:ident) => {
         impl $name {
             /// Sets the number of units, negative for options sold.
@@ -478,16 +479,6 @@ macro_rules! contract_terms {
             /// the curve on which the underlying grows.
             pub fn with_discount_curve(mut self, name: impl Into<String>) -> Self {
                 self.contract.discount_curve = Some(name.into());
-                self
-            }
-
-            /// Values the option by finite differences with these settings, which also
-            /// choose between one volatility and local volatility.
-            pub fn with_finite_differences(
-                mut self,
-                engine: crate::FiniteDifferenceEngine,
-            ) -> Self {
-                self.contract.engine = Some(engine);
                 self
             }
 
@@ -510,6 +501,27 @@ macro_rules! contract_terms {
             pub fn discount_curve(&self) -> Option<&str> {
                 self.contract.discount_curve.as_deref()
             }
+        }
+    };
+}
+
+pub(crate) use common_terms;
+
+/// The [`common_terms`] of an option that can be valued on a grid.
+macro_rules! contract_terms {
+    ($name:ident) => {
+        crate::contract::common_terms!($name);
+
+        impl $name {
+            /// Values the option by finite differences with these settings, which also
+            /// choose between one volatility and local volatility.
+            pub fn with_finite_differences(
+                mut self,
+                engine: crate::FiniteDifferenceEngine,
+            ) -> Self {
+                self.contract.engine = Some(engine);
+                self
+            }
 
             /// Settings for finite differences, if they were given.
             pub fn finite_differences(&self) -> Option<crate::FiniteDifferenceEngine> {
@@ -529,6 +541,50 @@ macro_rules! contract_terms {
 
 pub(crate) use contract_terms;
 
+/// The methods with which an option is valued, each given as a function.
+macro_rules! values {
+    ($name:ident, $price:expr, $npv:expr, $quotes:expr, $volatilities:expr, $engine:literal) => {
+        impl $name {
+            #[doc = concat!("Values it with the ", $engine, ".")]
+            pub fn price(&self, market: &Market) -> Result<OptionValue> {
+                $price(self, market)
+            }
+
+            /// Exact derivatives of the NPV with respect to each quote of a curve.
+            ///
+            /// Entries are per unit of quote, in quote order. The curve must have been
+            /// built from quotes. It is followed wherever the option uses it: for the
+            /// growth of the underlying, its dividends, discounting, or strikes that
+            /// belong to quoted deltas. Volatilities otherwise stay the same at each
+            /// strike.
+            pub fn quote_sensitivities(&self, market: &Market, curve: &str) -> Result<Vec<f64>> {
+                $quotes(self, market, curve)
+            }
+
+            /// Exact derivatives of the NPV with respect to each volatility quote of the
+            /// underlying, in the order of
+            /// [`Volatility::quotes`](crate::Volatility::quotes).
+            ///
+            /// Entries are per unit of quote; multiply by 0.01 for one percentage point.
+            pub fn volatility_sensitivities(&self, market: &Market) -> Result<Vec<f64>> {
+                $volatilities(self, market)
+            }
+        }
+
+        impl crate::Instrument for $name {
+            fn npv(&self, market: &Market) -> Result<f64> {
+                $npv(self, market)
+            }
+
+            fn quote_sensitivities(&self, market: &Market, curve: &str) -> Result<Vec<f64>> {
+                $name::quote_sensitivities(self, market, curve)
+            }
+        }
+    };
+}
+
+pub(crate) use values;
+
 /// How an option is valued. `$name` has its [`contract_terms`], and is
 /// [`Gridded`](crate::finite_difference::Gridded). `$grid` gives the grid to use in a
 /// market, if any, and the rest is used without one.
@@ -546,56 +602,30 @@ macro_rules! option_values {
     };
     ($name:ident, $grid:ident, $price:expr, $npv:expr, $quotes:expr, $volatilities:expr,
      $engine:literal) => {
-        impl $name {
-            #[doc = concat!("Values the option with the ", $engine, ".")]
-            pub fn price(&self, market: &Market) -> Result<OptionValue> {
-                match self.$grid(market)? {
-                    Some(e) => crate::finite_difference::price(self, &self.contract, e, market),
-                    None => $price(self, market),
+        crate::contract::values!(
+            $name,
+            |x: &$name, market: &Market| match x.$grid(market)? {
+                Some(e) => crate::finite_difference::price(x, &x.contract, e, market),
+                None => $price(x, market),
+            },
+            |x: &$name, market: &Market| match x.$grid(market)? {
+                Some(e) => crate::finite_difference::npv(x, &x.contract, e, market),
+                None => $npv(x, market),
+            },
+            |x: &$name, market: &Market, curve: &str| match x.$grid(market)? {
+                Some(e) => {
+                    crate::finite_difference::quote_sensitivities(x, &x.contract, e, market, curve)
                 }
-            }
-
-            /// Exact derivatives of the NPV with respect to each quote of a curve.
-            ///
-            /// Entries are per unit of quote, in quote order. The curve must have been
-            /// built from quotes. It is followed wherever the option uses it: for the
-            /// growth of the underlying, its dividends, discounting, or strikes that
-            /// belong to quoted deltas. Volatilities otherwise stay the same at each
-            /// strike.
-            pub fn quote_sensitivities(&self, market: &Market, curve: &str) -> Result<Vec<f64>> {
-                use crate::finite_difference::quote_sensitivities;
-                match self.$grid(market)? {
-                    Some(e) => quote_sensitivities(self, &self.contract, e, market, curve),
-                    None => $quotes(self, market, curve),
+                None => $quotes(x, market, curve),
+            },
+            |x: &$name, market: &Market| match x.$grid(market)? {
+                Some(e) => {
+                    crate::finite_difference::volatility_sensitivities(x, &x.contract, e, market)
                 }
-            }
-
-            /// Exact derivatives of the NPV with respect to each volatility quote of the
-            /// underlying, in the order of
-            /// [`Volatility::quotes`](crate::Volatility::quotes).
-            ///
-            /// Entries are per unit of quote; multiply by 0.01 for one percentage point.
-            pub fn volatility_sensitivities(&self, market: &Market) -> Result<Vec<f64>> {
-                use crate::finite_difference::volatility_sensitivities;
-                match self.$grid(market)? {
-                    Some(e) => volatility_sensitivities(self, &self.contract, e, market),
-                    None => $volatilities(self, market),
-                }
-            }
-        }
-
-        impl crate::Instrument for $name {
-            fn npv(&self, market: &Market) -> Result<f64> {
-                match self.$grid(market)? {
-                    Some(e) => crate::finite_difference::npv(self, &self.contract, e, market),
-                    None => $npv(self, market),
-                }
-            }
-
-            fn quote_sensitivities(&self, market: &Market, curve: &str) -> Result<Vec<f64>> {
-                $name::quote_sensitivities(self, market, curve)
-            }
-        }
+                None => $volatilities(x, market),
+            },
+            $engine
+        );
     };
 }
 
