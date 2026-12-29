@@ -5,7 +5,7 @@ Start with `Market`, which holds the evaluation date, curves and fixings. Swaps
 (`OvernightSwap`, `TermSwap`), bonds (`Bond`, `FloatingRateBond`), `Deposit`, `Fra`
 and `RateFuture` are priced against it, as are options (`EuropeanOption`,
 `AmericanOption`, `BermudanOption`, `DigitalOption`, `BarrierOption`, `TouchOption`,
-`PayoffOption`). Rates and volatilities are decimals: 0.03 is 3%.
+`AsianOption`, `LookbackOption`, `PayoffOption`) and `VarianceSwap`. Rates and volatilities are decimals: 0.03 is 3%.
 
 oxi-ito is a port of QuantLib and is not affiliated with it.
 """
@@ -21,6 +21,7 @@ from ._exceptions import (
 from ._native import (
     AmericanOption,
     Arbitrage,
+    AsianOption,
     BarrierOption,
     BermudanOption,
     Bond,
@@ -38,6 +39,7 @@ from ._native import (
     FutureValue,
     FxPair,
     Index,
+    LookbackOption,
     Market,
     OptionValue,
     OvernightSwap,
@@ -48,6 +50,7 @@ from ._native import (
     TermSwap,
     TermSwapValue,
     TouchOption,
+    VarianceSwap,
     __version__,
     black_price,
     black_volatility,
@@ -59,6 +62,7 @@ from ._native import (
 __all__ = [
     "AmericanOption",
     "Arbitrage",
+    "AsianOption",
     "BarrierOption",
     "BermudanOption",
     "Bond",
@@ -78,6 +82,7 @@ __all__ = [
     "FxPair",
     "Index",
     "InvalidInputError",
+    "LookbackOption",
     "Market",
     "MissingDataError",
     "OptionValue",
@@ -92,6 +97,7 @@ __all__ = [
     "TermSwapValue",
     "TouchOption",
     "UnsupportedError",
+    "VarianceSwap",
     "__version__",
     "black_price",
     "black_volatility",

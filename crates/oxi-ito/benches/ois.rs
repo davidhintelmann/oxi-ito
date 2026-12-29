@@ -8,10 +8,10 @@ use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use oxi_ito::{
-    AmericanOption, Barrier, BarrierOption, Bond, Date, DeltaConvention, DeltaSmile,
-    EuropeanOption, FiniteDifferenceEngine, Instrument, Knock, Market, OptionKind,
-    OvernightIndex::Estr, OvernightSwap, Schedule, TermIndex::Euribor6M, TermSwap, Underlying,
-    Volatility, black_price, black_volatility, price_many, scenarios,
+    AmericanOption, AsianEngine, AsianOption, Barrier, BarrierOption, Bond, Date, DeltaConvention,
+    DeltaSmile, EuropeanOption, FiniteDifferenceEngine, Instrument, Knock, LookbackOption, Market,
+    OptionKind, OvernightIndex::Estr, OvernightSwap, Schedule, TermIndex::Euribor6M, TermSwap,
+    Underlying, VarianceSwap, Volatility, black_price, black_volatility, price_many, scenarios,
 };
 
 const QUOTES: [(&str, f64); 13] = [
@@ -162,6 +162,36 @@ fn benches(c: &mut Criterion) {
     let by_strike = shares.with_volatility("ACME", surface).unwrap();
     c.bench_function("price an option on a surface by strike", |b| {
         b.iter(|| black_box(&option).price(&by_strike).unwrap())
+    });
+    let weekly = |n: i32| -> Vec<Date> {
+        (1..=n)
+            .map(|i| shares.as_of().add_days(7 * i).unwrap())
+            .collect()
+    };
+    let weeks = weekly(52);
+    let asian = AsianOption::new("ACME", OptionKind::Call, 100.0, weeks[51], &weeks).unwrap();
+    c.bench_function("price an average of 52 prices by Choi's method", |b| {
+        b.iter(|| black_box(&asian).price(&shares).unwrap())
+    });
+    let quick = asian.clone().with_engine(AsianEngine::TurnbullWakeman);
+    c.bench_function("price an average of 52 prices by Turnbull-Wakeman", |b| {
+        b.iter(|| black_box(&quick).price(&shares).unwrap())
+    });
+    let lookback = LookbackOption::floating("ACME", OptionKind::Call, weeks[51]);
+    c.bench_function("price a lookback option and its Greeks", |b| {
+        b.iter(|| black_box(&lookback).price(&shares).unwrap())
+    });
+    let swap = VarianceSwap::new("ACME", 0.2, &weeks).unwrap();
+    let on_grid = lookback.clone().with_finite_differences(grid);
+    c.bench_function("price a lookback option by finite differences", |b| {
+        b.iter(|| black_box(&on_grid).price(&shares).unwrap())
+    });
+    let on_grid = asian.clone().with_finite_differences(grid);
+    c.bench_function("price an average of 52 prices by finite differences", |b| {
+        b.iter(|| black_box(&on_grid).price(&shares).unwrap())
+    });
+    c.bench_function("price a variance swap on a surface by strike", |b| {
+        b.iter(|| black_box(&swap).price(&by_strike).unwrap())
     });
     let local = single.with_finite_differences(grid.with_local_volatility());
     c.bench_function("price a barrier option with local volatility", |b| {

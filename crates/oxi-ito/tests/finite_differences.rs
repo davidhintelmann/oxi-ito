@@ -1073,3 +1073,50 @@ fn contradictions_are_refused_and_can_be_repaired() {
         }
     }
 }
+
+/// A payment that ends with a jump is worth as much before a dividend as at a level higher
+/// by it.
+#[test]
+fn dividends_on_expiry_move_levels() {
+    let expiry = d("2026-12-18");
+    let paying = |volatility: f64| {
+        let share = Underlying::new(100.0, "r").unwrap();
+        let share = share.with_cash_dividends(&[(expiry, 3.0)]).unwrap();
+        market(100.0, 0.04, 0.0, volatility).with_underlying("S", share)
+    };
+    let (market, plain) = (paying(0.25), market(100.0, 0.04, 0.0, 0.25));
+    for (kind, strike) in [(Call, 100.0), (Put, 93.0)] {
+        let option = |k: f64| DigitalOption::new("S", kind, k, expiry, Payout::Cash(100.0));
+        let (ours, exact) = (
+            option(strike).unwrap().price(&market).unwrap(),
+            option(strike + 3.0).unwrap().price(&plain).unwrap(),
+        );
+        assert!((ours.npv - exact.npv).abs() < 1.5e-3, "{ours:?} {exact:?}");
+        assert!(
+            (ours.gamma - exact.gamma).abs() < 1e-3,
+            "{ours:?} {exact:?}"
+        );
+    }
+    let precise = FiniteDifferenceEngine::default()
+        .with_size(1600, 1600)
+        .unwrap();
+    for (barrier, limit) in [
+        (Barrier::below(90.0).unwrap(), 3e-3),
+        (Barrier::above(112.0).unwrap(), 3e-3),
+        (Barrier::outside(85.0, 125.0).unwrap(), 5e-3),
+        (Barrier::below(90.0).unwrap().watched_daily(), 0.02),
+    ] {
+        let cash = Payout::Cash(100.0);
+        for option in [
+            TouchOption::one_touch("S", barrier, expiry, cash).unwrap(),
+            TouchOption::one_touch("S", barrier, expiry, cash)
+                .unwrap()
+                .paid_at_expiry(),
+            TouchOption::no_touch("S", barrier, expiry, cash).unwrap(),
+        ] {
+            let ours = option.price(&market).unwrap().npv;
+            let exact = precise.price(&option, &market).unwrap().npv;
+            assert!((ours - exact).abs() < limit, "{option:?} {ours} {exact}");
+        }
+    }
+}

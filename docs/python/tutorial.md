@@ -360,8 +360,61 @@ stays_inside = oi.TouchOption(
 print(stays_inside.price(shares).npv)
 ```
 
+An Asian option pays on the average price over some dates. Tell the market about the prices
+on dates that have passed:
+
+```python
+expiry = date(2026, 12, 18)
+last_weeks = oi.Calendar("NYSE").business_days(date(2026, 11, 2), expiry)
+asian = oi.AsianOption("ACME", "call", strike=100, expiry=expiry, dates=last_weeks)
+print(asian.price(shares).npv)
+
+monthly = [date(2026, 2, 27), date(2026, 3, 31), date(2026, 4, 30)]
+running = oi.AsianOption("ACME", "call", strike=100, expiry=monthly[-1], dates=monthly)
+print(running.price(shares.with_past_prices("ACME", {date(2026, 2, 27): 97.2})).npv)
+```
+
+A lookback option pays on the highest or lowest price. Without a strike, a call buys at the
+lowest price and a put sells at the highest. `extreme` is the best price so far:
+
+```python
+new = oi.LookbackOption("ACME", "call", expiry=expiry)
+old = oi.LookbackOption("ACME", "call", expiry=expiry, extreme=91.5, watched="daily")
+print(new.price(shares).npv, old.price(shares).npv)
+```
+
+A variance swap pays the variance of daily returns less the square of its strike. Its fair
+strike follows from the options at all strikes:
+
+```python
+days = oi.Calendar("NYSE").business_days(shares.as_of, expiry)
+swap = oi.VarianceSwap("ACME", strike=0.28, dates=days, vega_notional=10_000)
+print(swap.fair_strike(smiles), swap.price(smiles).npv)
+```
+
+Later on, `with_past_prices` supplies the closes so far, and `realised_volatility` shows
+what they add up to.
+
+Options cannot tell you everything about variance. What a cap is worth depends on how much
+variance itself moves, and a crash realises more variance than options pay for. You can put
+in your own numbers for both, or replace the options by a level quoted in the market:
+
+```python
+capped = oi.VarianceSwap("ACME", strike=0.28, dates=days, cap=0.7, volatility_of_variance=1.0)
+crash = oi.VarianceSwap("ACME", strike=0.28, dates=days, jumps=(-0.2, 0.1))
+quoted = oi.VarianceSwap("ACME", strike=0.28, dates=days, quoted_volatility=0.29)
+print([s.fair_strike(smiles) for s in (swap, capped, crash, quoted)])
+```
+
+`jumps=(-0.2, 0.1)` means a fall by a fifth, once in ten years on average.
+
 Keep in mind:
 
+- Asian options use one strike of a smile for each date, and lookback options one in all.
+  Local volatility (below) uses the whole smile. For lookbacks that can matter a lot.
+- A variance swap uses the whole smile, and is sensitive to its far ends.
+- On a share with cash dividends, the fall on an ex-date does not count as variance. For an
+  index, where it usually does, pass `dividends="included"`.
 - Barrier and touch options use one volatility, that of the strike or the barrier. With a
   pronounced smile, market prices differ, and local volatility (below) is a better guide.
 - They do not know past prices. If a barrier was touched before today, a knock-in is now
@@ -390,6 +443,9 @@ paying = rates.with_underlying(
 )
 print(oi.AmericanOption("ACME", "call", strike=95, expiry=date(2026, 12, 18)).price(paying).npv)
 ```
+
+The exceptions are variance swaps, and Asian options with volatilities by strike, which
+still have a formula.
 
 For a payoff of your own, write a function of an array of prices. It is called a few
 times for each value, not once per price, so it costs little. Name the prices at which it

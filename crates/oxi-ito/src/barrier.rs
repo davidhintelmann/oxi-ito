@@ -16,7 +16,7 @@ use crate::walk::{Edge, Walk};
 use crate::{Error, Market, OptionKind, OptionValue, Payout, PricingEngine, Result};
 
 /// Minus the zeta function at one half, over the square root of two pi.
-const DAILY_SHIFT: f64 = 0.582_597_157_939_010_6;
+pub(crate) const DAILY_SHIFT: f64 = 0.582_597_157_939_010_6;
 
 /// One or two price levels that change an option when the price touches them.
 ///
@@ -381,7 +381,7 @@ impl Gridded for BarrierOption {
 }
 
 impl Formula for BarrierOption {
-    fn volatility_strike(&self) -> f64 {
+    fn volatility_strike(&self, _: f64) -> f64 {
         self.strike
     }
 
@@ -516,6 +516,18 @@ impl TouchOption {
 
 option_methods!(TouchOption);
 
+impl TouchOption {
+    /// The level whose volatility counts.
+    fn nearest(&self) -> f64 {
+        match (self.barrier.lower, self.barrier.upper) {
+            (Some(lower), Some(upper)) => (lower * upper).sqrt(),
+            (Some(level), None) | (None, Some(level)) => level,
+            // No constructor allows this.
+            (None, None) => f64::NAN,
+        }
+    }
+}
+
 impl Gridded for TouchOption {
     fn parts(&self) -> Vec<Part> {
         let (constant, slope) = self.payout.line();
@@ -532,18 +544,13 @@ impl Gridded for TouchOption {
     }
 
     fn single_strike(&self) -> Option<f64> {
-        Some(self.volatility_strike())
+        Some(self.nearest())
     }
 }
 
 impl Formula for TouchOption {
-    fn volatility_strike(&self) -> f64 {
-        match (self.barrier.lower, self.barrier.upper) {
-            (Some(lower), Some(upper)) => (lower * upper).sqrt(),
-            (Some(level), None) | (None, Some(level)) => level,
-            // No constructor allows this.
-            (None, None) => f64::NAN,
-        }
+    fn volatility_strike(&self, _: f64) -> f64 {
+        self.nearest()
     }
 
     fn value<T: Real>(&self, terms: &Terms<T>) -> Result<T> {

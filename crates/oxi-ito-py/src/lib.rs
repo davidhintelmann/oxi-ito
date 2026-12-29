@@ -151,8 +151,9 @@ mod _native {
     };
     #[pymodule_export]
     use super::options::{
-        AmericanOption, BarrierOption, BermudanOption, DigitalOption, EuropeanOption,
-        FiniteDifferences, OptionValue, PayoffOption, TouchOption, black_price, black_volatility,
+        AmericanOption, AsianOption, BarrierOption, BermudanOption, DigitalOption, EuropeanOption,
+        FiniteDifferences, LookbackOption, OptionValue, PayoffOption, TouchOption, VarianceSwap,
+        black_price, black_volatility,
     };
     #[pymodule_export]
     use super::volatility::{Arbitrage, FxPair};
@@ -608,6 +609,20 @@ impl Market {
         let index: RateIndex = index.parse().map_err(raise)?;
         let date = read_date(fixing_date)?;
         py.detach(|| self.0.rate(index, date)).map_err(raise)
+    }
+
+    /// Add past prices of an underlying, by date.
+    ///
+    /// `AsianOption` and `VarianceSwap` look up the prices they have already seen. Today's
+    /// price can be among them: it then counts as final, while the spot price goes on
+    /// moving.
+    fn with_past_prices(&self, underlying: &str, prices: &Bound<'_, PyDict>) -> PyResult<Self> {
+        let prices = prices
+            .iter()
+            .map(|(date, price)| Ok((read_date(date.cast::<PyDate>()?)?, price.extract()?)))
+            .collect::<PyResult<Vec<_>>>()?;
+        let market = self.0.with_past_prices(underlying, &prices);
+        market.map(Self).map_err(raise)
     }
 
     /// Add something that options are written on: a share, an index or a currency.
@@ -1364,6 +1379,9 @@ enum AnyInstrument<'py> {
     TouchOption(Bound<'py, options::TouchOption>),
     BermudanOption(Bound<'py, options::BermudanOption>),
     PayoffOption(Bound<'py, options::PayoffOption>),
+    AsianOption(Bound<'py, options::AsianOption>),
+    LookbackOption(Bound<'py, options::LookbackOption>),
+    VarianceSwap(Bound<'py, options::VarianceSwap>),
 }
 
 impl AnyInstrument<'_> {
@@ -1383,14 +1401,17 @@ impl AnyInstrument<'_> {
             Self::TouchOption(x) => &x.get().0,
             Self::BermudanOption(x) => &x.get().0,
             Self::PayoffOption(x) => &x.get().0,
+            Self::AsianOption(x) => &x.get().0,
+            Self::LookbackOption(x) => &x.get().0,
+            Self::VarianceSwap(x) => &x.get().0,
         }
     }
 }
 
 /// Value many instruments in one market, on all available threads.
 ///
-/// The list can mix swaps, bonds, deposits, forward rate agreements, futures and
-/// options.
+/// The list can mix swaps, bonds, deposits, forward rate agreements, futures, options
+/// and variance swaps.
 /// Returns their NPVs in order.
 #[pyfunction]
 fn price_many<'py>(

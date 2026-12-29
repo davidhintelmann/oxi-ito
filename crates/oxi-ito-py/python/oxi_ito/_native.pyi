@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import date
 from typing import Any, Final, SupportsFloat, SupportsIndex, final
 
-__all__ = ["__version__", "AmericanOption", "Arbitrage", "BarrierOption", "BermudanOption", "Bond", "BondRisk", "BondValue", "Calendar", "Deposit", "DepositValue", "DigitalOption", "EuropeanOption", "FiniteDifferences", "FloatingRateBond", "Fra", "FraValue", "FutureValue", "FxPair", "Index", "Market", "OptionValue", "OvernightSwap", "PayoffOption", "RateFuture", "Schedule", "SwapValue", "TermSwap", "TermSwapValue", "TouchOption", "black_price", "black_volatility", "price_many", "scenarios", "year_fraction"]
+__all__ = ["__version__", "AmericanOption", "Arbitrage", "AsianOption", "BarrierOption", "BermudanOption", "Bond", "BondRisk", "BondValue", "Calendar", "Deposit", "DepositValue", "DigitalOption", "EuropeanOption", "FiniteDifferences", "FloatingRateBond", "Fra", "FraValue", "FutureValue", "FxPair", "Index", "LookbackOption", "Market", "OptionValue", "OvernightSwap", "PayoffOption", "RateFuture", "Schedule", "SwapValue", "TermSwap", "TermSwapValue", "TouchOption", "VarianceSwap", "black_price", "black_volatility", "price_many", "scenarios", "year_fraction"]
 
 __version__: Final[str]
 
@@ -109,6 +109,89 @@ class Arbitrage:
     def strike(self, /) -> float:
         """
         The strike, or the middle one of three.
+        """
+
+@final
+class AsianOption:
+    """
+    An option on the average price over given dates, paid at expiry.
+
+    Prices on dates before the market date come from `Market.with_past_prices`. Today's
+    price is the spot price, unless it is among them.
+
+    One volatility is used for each date, at the strike that the prices still to come
+    must average for the option to be at the money. `finite_differences` with
+    `local_volatility=True` uses the whole smile instead.
+    """
+    def __new__(cls, /, underlying: str, kind: str, *, strike: SupportsFloat | SupportsIndex, expiry: date, dates: Sequence[date], average: str = "arithmetic", method: str = "choi", quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None, finite_differences: FiniteDifferences | None = None) -> AsianOption:
+        """
+        Create an option.
+
+        `dates` are those whose prices are averaged, such as
+        `Calendar("NYSE").business_days(start, end)`. `average` is "arithmetic" or
+        "geometric".
+
+        `method` applies to arithmetic averages. "choi" is accurate and takes up to
+        milliseconds. "turnbull-wakeman" takes microseconds and is off by about 0.05 for a
+        price of 100, a volatility of 25% and one year, and by more for higher ones.
+
+        `finite_differences` values the option on a grid, which takes a few tenths of a
+        second, or up to about a second for daily prices. That happens by itself with cash
+        dividends if the average is geometric or volatility is the same at all strikes.
+        """
+    def __repr__(self, /) -> str: ...
+    @property
+    def average(self, /) -> str:
+        """
+        "arithmetic" or "geometric".
+        """
+    @property
+    def dates(self, /) -> list[date]:
+        """
+        The dates whose prices are averaged, in order.
+        """
+    @property
+    def expiry(self, /) -> date:
+        """
+        The expiry date.
+        """
+    @property
+    def kind(self, /) -> str:
+        """
+        "call" or "put".
+        """
+    def price(self, /, market: Market) -> OptionValue:
+        """
+        Value the option in a market.
+        """
+    @property
+    def quantity(self, /) -> float:
+        """
+        Number of units.
+        """
+    def quote_sensitivities(self, /, market: Market, curve: str) -> dict[str, float]:
+        """
+        Exact derivative of the NPV with respect to each quote of a curve.
+
+        Values are per unit of quote; multiply by 1e-4 for one basis point of
+        rate.
+        """
+    @property
+    def strike(self, /) -> float:
+        """
+        The strike.
+        """
+    @property
+    def underlying(self, /) -> str:
+        """
+        Name of the underlying.
+        """
+    def volatility_sensitivities(self, /, market: Market) -> dict[str, float]:
+        """
+        Exact derivative of the NPV with respect to each volatility quote.
+
+        Values are per unit of quote; multiply by 0.01 for one percentage point.
+        Labels are those of `Market.volatility_quotes`.
         """
 
 @final
@@ -949,6 +1032,87 @@ class Index:
         """
 
 @final
+class LookbackOption:
+    """
+    An option on the highest or lowest price up to expiry.
+
+    With a strike, a call pays what the highest price is above it, and a put what the
+    lowest price is below it. Without one, a call buys at the lowest price and a put sells at
+    the highest.
+
+    In closed form, one volatility is used: that of the strike or, if better or without a
+    strike, of the best price so far. With a pronounced smile, market prices differ. Use
+    `finite_differences`, which takes the whole smile into account and about 10
+    milliseconds. With cash dividends, that happens by itself.
+    """
+    def __new__(cls, /, underlying: str, kind: str, *, expiry: date, strike: SupportsFloat | SupportsIndex | None = None, extreme: SupportsFloat | SupportsIndex | None = None, watched: str = "continuously", quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None, finite_differences: FiniteDifferences | None = None) -> LookbackOption:
+        """
+        Create an option.
+
+        Leave out `strike` for one that floats. `extreme` is the best price so far, for an
+        option that is already running: the lowest for a floating call and a fixed put, and
+        the highest for a floating put and a fixed call. Without it, prices count from now
+        on.
+
+        Prices are watched "continuously" or "daily". Daily means once each weekday. Values
+        in closed form are then approximate, and those by finite differences are not.
+        """
+    def __repr__(self, /) -> str: ...
+    @property
+    def expiry(self, /) -> date:
+        """
+        The expiry date.
+        """
+    @property
+    def extreme(self, /) -> float | None:
+        """
+        The best price so far, if it was given.
+        """
+    @property
+    def kind(self, /) -> str:
+        """
+        "call" or "put".
+        """
+    def price(self, /, market: Market) -> OptionValue:
+        """
+        Value the option in a market.
+        """
+    @property
+    def quantity(self, /) -> float:
+        """
+        Number of units.
+        """
+    def quote_sensitivities(self, /, market: Market, curve: str) -> dict[str, float]:
+        """
+        Exact derivative of the NPV with respect to each quote of a curve.
+
+        Values are per unit of quote; multiply by 1e-4 for one basis point of
+        rate.
+        """
+    @property
+    def strike(self, /) -> float | None:
+        """
+        The strike, or `None` if it floats.
+        """
+    @property
+    def underlying(self, /) -> str:
+        """
+        Name of the underlying.
+        """
+    def volatility_sensitivities(self, /, market: Market) -> dict[str, float]:
+        """
+        Exact derivative of the NPV with respect to each volatility quote.
+
+        Values are per unit of quote; multiply by 0.01 for one percentage point.
+        Labels are those of `Market.volatility_quotes`.
+        """
+    @property
+    def watched(self, /) -> str:
+        """
+        "continuously" or "daily".
+        """
+
+@final
 class Market:
     """
     An immutable snapshot of the evaluation date, curves, fixings, underlyings and
@@ -1100,6 +1264,14 @@ class Market:
         `interpolation` is "flat_forward", "linear_zero" or "monotone_cubic".
         `convexity` gives, by label, how far a future's rate lies above the forward
         rate; 0.0001 is one basis point.
+        """
+    def with_past_prices(self, /, underlying: str, prices: dict[date, float]) -> Market:
+        """
+        Add past prices of an underlying, by date.
+
+        `AsianOption` and `VarianceSwap` look up the prices they have already seen. Today's
+        price can be among them: it then counts as final, while the spot price goes on
+        moving.
         """
     def with_quote(self, /, curve: str, label: str, rate: SupportsFloat | SupportsIndex) -> Market:
         """
@@ -1640,6 +1812,99 @@ class TouchOption:
         "continuously" or "daily".
         """
 
+@final
+class VarianceSwap:
+    """
+    A swap of the variance that prices turn out to have against a fixed one.
+
+    At expiry, each unit pays `annual_days` times the average squared logarithmic return,
+    less the square of the strike. Past prices come from `Market.with_past_prices`.
+
+    The variance still to come is worth options at all strikes of the volatility surface.
+    That assumes no jumps: see `jumps`.
+    """
+    def __new__(cls, /, underlying: str, *, strike: SupportsFloat | SupportsIndex, dates: Sequence[date], quantity: SupportsFloat | SupportsIndex | None = None, vega_notional: SupportsFloat | SupportsIndex | None = None, annual_days: SupportsFloat | SupportsIndex = 252.0, dividends: str = "removed", cap: SupportsFloat | SupportsIndex | None = None, volatility_of_variance: SupportsFloat | SupportsIndex | None = None, jumps: tuple[SupportsFloat | SupportsIndex, SupportsFloat | SupportsIndex] | None = None, quoted_volatility: SupportsFloat | SupportsIndex | None = None, discount_curve: str | None = None) -> VarianceSwap:
+        """
+        Create a swap that receives realised variance.
+
+        `strike` is a volatility. `dates` are those on which a price is taken: the first
+        starts the first return and the last is the expiry. Give the size as `quantity`,
+        for a payment on each 1.00 of variance, or as `vega_notional`, the approximate gain
+        for each percentage point of volatility above the strike. Either is negative for
+        variance sold.
+
+        `dividends` is "removed" if the price before an ex-date is first lowered by the
+        cash dividend, as is usual for single shares, or "included" if the fall counts as a
+        return, as is usual for indices. `Market.with_underlying` must then also know the
+        dividends paid since the first date.
+
+        `cap` limits the realised variance to the square of a volatility. It needs
+        `volatility_of_variance`, the annual volatility of the variance expected at any
+        moment, which option prices do not say.
+
+        `jumps` is a pair of the return of a jump, such as -0.2, and the number of them to
+        expect in a year. It adds the variance that options do not pay for.
+        `quoted_volatility` is the market's own fair strike over the remaining dates, to
+        use in place of options.
+        """
+    def __repr__(self, /) -> str: ...
+    @property
+    def cap(self, /) -> float | None:
+        """
+        The highest variance that counts, as a volatility.
+        """
+    @property
+    def dates(self, /) -> list[date]:
+        """
+        The dates on which prices are taken.
+        """
+    @property
+    def expiry(self, /) -> date:
+        """
+        The expiry date.
+        """
+    def fair_strike(self, /, market: Market) -> float:
+        """
+        The strike at which the swap is worth nothing, given the prices so far and the cap.
+        """
+    def price(self, /, market: Market) -> OptionValue:
+        """
+        Value the swap in a market.
+        """
+    @property
+    def quantity(self, /) -> float:
+        """
+        Number of units.
+        """
+    def quote_sensitivities(self, /, market: Market, curve: str) -> dict[str, float]:
+        """
+        Exact derivative of the NPV with respect to each quote of a curve.
+
+        Values are per unit of quote; multiply by 1e-4 for one basis point of
+        rate.
+        """
+    def realised_volatility(self, /, market: Market) -> float | None:
+        """
+        Volatility of the returns between past prices, or `None` before there are any.
+        """
+    @property
+    def strike(self, /) -> float:
+        """
+        The strike, as a volatility.
+        """
+    @property
+    def underlying(self, /) -> str:
+        """
+        Name of the underlying.
+        """
+    def volatility_sensitivities(self, /, market: Market) -> dict[str, float]:
+        """
+        Exact derivative of the NPV with respect to each volatility quote.
+
+        Values are per unit of quote; multiply by 0.01 for one percentage point.
+        Labels are those of `Market.volatility_quotes`.
+        """
+
 def black_price(kind: npt.ArrayLike, forward: npt.ArrayLike, strike: npt.ArrayLike, volatility: npt.ArrayLike, years: npt.ArrayLike, discount: npt.ArrayLike | None = None) -> Any:
     """
     Price European options on a forward, by Black's formula.
@@ -1660,16 +1925,16 @@ def black_volatility(kind: npt.ArrayLike, price: npt.ArrayLike, forward: npt.Arr
     intrinsic value.
     """
 
-def price_many(instruments: Sequence[OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption], market: Market) -> npt.NDArray[np.float64]:
+def price_many(instruments: Sequence[OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption | AsianOption | LookbackOption | VarianceSwap], market: Market) -> npt.NDArray[np.float64]:
     """
     Value many instruments in one market, on all available threads.
 
-    The list can mix swaps, bonds, deposits, forward rate agreements, futures and
-    options.
+    The list can mix swaps, bonds, deposits, forward rate agreements, futures, options
+    and variance swaps.
     Returns their NPVs in order.
     """
 
-def scenarios(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption, market: Market, curve: str | Mapping[str, npt.ArrayLike], quotes: npt.ArrayLike | None = None) -> npt.NDArray[np.float64]:
+def scenarios(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption | AsianOption | LookbackOption | VarianceSwap, market: Market, curve: str | Mapping[str, npt.ArrayLike], quotes: npt.ArrayLike | None = None) -> npt.NDArray[np.float64]:
     """
     Value one instrument under many sets of quotes, on all available threads.
 

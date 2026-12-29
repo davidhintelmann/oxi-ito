@@ -30,7 +30,7 @@ pub(crate) enum Edge {
 }
 
 /// `exp(a) * N(b)`, for products that stay moderate even if `exp(a)` overflows.
-fn weighted_cdf<T: Real>(a: T, b: T) -> T {
+pub(crate) fn weighted_cdf<T: Real>(a: T, b: T) -> T {
     if a.value() < 300.0 || b.value() > -5.0 {
         return a.exp() * b.normal_cdf();
     }

@@ -198,7 +198,7 @@ impl Gridded for AmericanOption {
 }
 
 impl Formula for AmericanOption {
-    fn volatility_strike(&self) -> f64 {
+    fn volatility_strike(&self, _: f64) -> f64 {
         self.strike
     }
 
@@ -211,7 +211,7 @@ impl Formula for AmericanOption {
 struct Precise<'a>(&'a AmericanOption);
 
 impl Formula for Precise<'_> {
-    fn volatility_strike(&self) -> f64 {
+    fn volatility_strike(&self, _: f64) -> f64 {
         self.0.strike
     }
 

@@ -1082,6 +1082,106 @@ def finite_differences():
             "cases": cases}
 
 
+def averages_and_extremes():
+    """Asian and lookback options, and variance swaps."""
+    today = ql.Date(16, 3, 2026)
+    ql.Settings.instance().evaluationDate = today
+    a365, null = ql.Actual365Fixed(), ql.NullCalendar()
+
+    def process(spot, rate, dividend, vol):
+        surface = ql.BlackConstantVol(today, null, vol, a365) if isinstance(vol, float) else vol
+        return ql.BlackScholesMertonProcess(
+            ql.QuoteHandle(ql.SimpleQuote(spot)),
+            ql.YieldTermStructureHandle(ql.FlatForward(today, dividend, a365)),
+            ql.YieldTermStructureHandle(ql.FlatForward(today, rate, a365)),
+            ql.BlackVolTermStructureHandle(surface))
+
+    sides = (("call", ql.Option.Call), ("put", ql.Option.Put))
+    asians = []
+    plans = [("2026-12-18", [today + 30 * i for i in range(1, 10)], []),
+             ("2027-03-16", [today + 7 * i for i in range(40, 53)], []),
+             ("2026-12-18", [today + 45 * i for i in range(1, 6)], [97.0, 104.5, 101.25])]
+    for expiry, dates, past in plans:
+        for rate, dividend, vol in ((0.04, 0.0, 0.25), (0.01, 0.05, 0.6)):
+            model = process(100.0, rate, dividend, vol)
+            for strike in (85.0, 100.0, 120.0):
+                case = {"expiry": expiry, "dates": [d.ISO() for d in dates], "past": past,
+                        "rate": rate, "dividend_yield": dividend, "volatility": vol,
+                        "strike": strike}
+                for kind, side in sides:
+                    payoff = ql.PlainVanillaPayoff(side, strike)
+                    exercise = ql.EuropeanExercise(date_of(expiry))
+                    arithmetic = ql.DiscreteAveragingAsianOption(
+                        ql.Average.Arithmetic, sum(past), len(past), dates, payoff, exercise)
+                    arithmetic.setPricingEngine(ql.TurnbullWakemanAsianEngine(model))
+                    result = {"turnbull_wakeman": arithmetic.NPV(),
+                              "turnbull_wakeman_delta": arithmetic.delta(),
+                              "turnbull_wakeman_gamma": arithmetic.gamma()}
+                    arithmetic.setPricingEngine(ql.ChoiAsianEngine(model, 20, 2 << 14))
+                    result["choi"] = arithmetic.NPV()
+                    geometric = ql.DiscreteAveragingAsianOption(
+                        ql.Average.Geometric, math.prod(past), len(past), dates, payoff, exercise)
+                    geometric.setPricingEngine(
+                        ql.AnalyticDiscreteGeometricAveragePriceAsianEngine(model))
+                    result |= {"geometric": geometric.NPV(), "geometric_delta": geometric.delta(),
+                               "geometric_gamma": geometric.gamma()}
+                    case[kind] = result
+                asians.append(case)
+
+    lookbacks = []
+    for expiry in ("2026-06-19", "2028-03-16"):
+        for rate, dividend, vol in ((0.04, 0.0, 0.25), (0.01, 0.05, 0.6), (-0.01, 0.0, 0.1)):
+            model = process(100.0, rate, dividend, vol)
+            exercise = ql.EuropeanExercise(date_of(expiry))
+            for kind, side in sides:
+                extremes = (100.0, 88.0) if (kind == "call") else (100.0, 113.0)
+                for extreme in extremes:
+                    option = ql.ContinuousFloatingLookbackOption(
+                        extreme, ql.FloatingTypePayoff(side), exercise)
+                    option.setPricingEngine(ql.AnalyticContinuousFloatingLookbackEngine(model))
+                    lookbacks.append({"expiry": expiry, "rate": rate, "dividend_yield": dividend,
+                                      "volatility": vol, "kind": kind, "strike": None,
+                                      "extreme": extreme, "npv": option.NPV()})
+                for extreme in (100.0, 113.0 if kind == "call" else 88.0):
+                    for strike in (80.0, 100.0, 125.0):
+                        option = ql.ContinuousFixedLookbackOption(
+                            extreme, ql.PlainVanillaPayoff(side, strike), exercise)
+                        option.setPricingEngine(ql.AnalyticContinuousFixedLookbackEngine(model))
+                        lookbacks.append(
+                            {"expiry": expiry, "rate": rate, "dividend_yield": dividend,
+                             "volatility": vol, "kind": kind, "strike": strike,
+                             "extreme": extreme, "npv": option.NPV()})
+
+    swaps = []
+    for expiry in ("2026-06-19", "2027-03-16"):
+        for smile in ([(100.0, 0.2)], [(50.0, 0.3), (100.0, 0.2), (135.0, 0.13)],
+                      [(70.0, 0.34), (90.0, 0.27), (100.0, 0.25), (120.0, 0.24)]):
+            quoted = [k for k, _ in smile]
+            strikes = [20.0 + 0.25 * i for i in range(1521)]
+            values = [v for _, v in smile]
+
+            def variance(k):
+                if k <= quoted[0]:
+                    return values[0] ** 2
+                if k >= quoted[-1]:
+                    return values[-1] ** 2
+                i = next(i for i, q in enumerate(quoted) if q >= k)
+                share = (k - quoted[i - 1]) / (quoted[i] - quoted[i - 1])
+                return (1 - share) * values[i - 1] ** 2 + share * values[i] ** 2
+
+            matrix = ql.Matrix(len(strikes), 1)
+            for i, k in enumerate(strikes):
+                matrix[i][0] = math.sqrt(variance(k))
+            surface = ql.BlackVarianceSurface(today, null, [date_of(expiry)], strikes, matrix, a365)
+            swap = ql.VarianceSwap(ql.Position.Long, 0.04, 1.0, today, date_of(expiry))
+            swap.setPricingEngine(ql.ReplicatingVarianceSwapEngine(
+                process(100.0, 0.03, 0.0, surface), 0.25, [k for k in strikes if k >= 100.0],
+                [k for k in strikes if k <= 100.0]))
+            swaps.append({"expiry": expiry, "rate": 0.03, "smile": smile,
+                          "variance": swap.variance(), "npv": swap.NPV()})
+    return {"as_of": today.ISO(), "asian": asians, "lookback": lookbacks, "variance_swaps": swaps}
+
+
 def close(a, b):
     """Compare nested JSON values, allowing tiny numeric noise."""
     if isinstance(a, dict) and isinstance(b, dict):
@@ -1101,7 +1201,7 @@ def main():
     for build in (calendars, day_counts, advances, schedules, general_schedules, flat, bootstrap,
                   indexes, overnight, curves, money_market, bonds, european_options,
                   volatility_surfaces, digital_and_barrier_options, american_options,
-                  finite_differences):
+                  finite_differences, averages_and_extremes):
         path = OUT / f"{build.__name__}.json"
         data = {"quantlib_version": ql.__version__, "script": "tools/generate_fixtures.py",
                 "data": build()}

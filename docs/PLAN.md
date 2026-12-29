@@ -270,8 +270,9 @@ Work is organised as in milestone 2: branch `milestone-3`, one pull request for 
 **Pull request 5: averages, extremes and variance**
 
 15. Asian options on averages taken on given dates, with past prices as fixings: geometric in closed form, arithmetic by the Turnbull-Wakeman and Choi methods.
-16. Lookback options with fixed and floating strikes, watched continuously, in closed form.
+16. Lookback options with fixed and floating strikes, watched continuously or daily, in closed form.
 17. Variance swaps, valued from the options across a surface's strikes, with the variance realised so far.
+    Added on request: cash dividends for all three; local volatility for Asian and lookback options, by finite differences; caps, jumps and quoted levels for variance swaps.
 
 **Pull request 6: several underlyings**
 
@@ -301,7 +302,7 @@ Work is organised as in milestone 2: branch `milestone-3`, one pull request for 
 
 **Left for later**
 
-What needs Monte Carlo waits for milestone 4: lookbacks watched on given dates, American options on several underlyings, and path-dependent options under local volatility. Heston is also in milestone 4.
+What needs Monte Carlo waits for milestone 4: lookbacks watched on dates of your choice, and American options on several underlyings. Heston is also in milestone 4.
 
 **Risks**
 

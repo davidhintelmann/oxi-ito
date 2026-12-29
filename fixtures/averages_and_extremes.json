@@ -1,0 +1,1775 @@
+{
+ "quantlib_version": "1.44.1",
+ "script": "tools/generate_fixtures.py",
+ "data": {
+  "as_of": "2026-03-16",
+  "asian": [
+   {
+    "expiry": "2026-12-18",
+    "dates": [
+     "2026-04-15",
+     "2026-05-15",
+     "2026-06-14",
+     "2026-07-14",
+     "2026-08-13",
+     "2026-09-12",
+     "2026-10-12",
+     "2026-11-11",
+     "2026-12-11"
+    ],
+    "past": [],
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "strike": 85.0,
+    "call": {
+     "turnbull_wakeman": 16.687753290708173,
+     "turnbull_wakeman_delta": 0.9054755728470222,
+     "turnbull_wakeman_gamma": 0.01104467004240794,
+     "choi": 16.658241247692494,
+     "geometric": 16.331590197507328,
+     "geometric_delta": 0.8985937206504951,
+     "geometric_gamma": 0.011405035075287945
+    },
+    "put": {
+     "turnbull_wakeman": 0.5248367938070827,
+     "turnbull_wakeman_delta": -0.08073855553625583,
+     "turnbull_wakeman_gamma": 0.01104467004240794,
+     "choi": 0.4953250028475051,
+     "geometric": 0.5467720292827738,
+     "geometric_delta": -0.0838394244460178,
+     "geometric_gamma": 0.011405035075287945
+    }
+   },
+   {
+    "expiry": "2026-12-18",
+    "dates": [
+     "2026-04-15",
+     "2026-05-15",
+     "2026-06-14",
+     "2026-07-14",
+     "2026-08-13",
+     "2026-09-12",
+     "2026-10-12",
+     "2026-11-11",
+     "2026-12-11"
+    ],
+    "past": [],
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "strike": 100.0,
+    "call": {
+     "turnbull_wakeman": 6.112011024505688,
+     "turnbull_wakeman_delta": 0.5672205015410288,
+     "turnbull_wakeman_gamma": 0.0286081016717663,
+     "choi": 6.095344858730605,
+     "geometric": 5.871922898529844,
+     "geometric_delta": 0.5541193682154806,
+     "geometric_gamma": 0.028776441048160743
+    },
+    "put": {
+     "turnbull_wakeman": 4.50059388197402,
+     "turnbull_wakeman_delta": -0.4189936268422498,
+     "turnbull_wakeman_gamma": 0.0286081016717663,
+     "choi": 4.483927968259874,
+     "geometric": 4.638604084674706,
+     "geometric_delta": -0.42831377688103245,
+     "geometric_gamma": 0.028776441048160743
+    }
+   },
+   {
+    "expiry": "2026-12-18",
+    "dates": [
+     "2026-04-15",
+     "2026-05-15",
+     "2026-06-14",
+     "2026-07-14",
+     "2026-08-13",
+     "2026-09-12",
+     "2026-10-12",
+     "2026-11-11",
+     "2026-12-11"
+    ],
+    "past": [],
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "strike": 120.0,
+    "call": {
+     "turnbull_wakeman": 0.7656592152090425,
+     "turnbull_wakeman_delta": 0.12128426950510014,
+     "turnbull_wakeman_gamma": 0.014858765688908118,
+     "choi": 0.7920662245433089,
+     "geometric": 0.7079254168647353,
+     "geometric_delta": 0.11401469479062756,
+     "geometric_gamma": 0.014276228350431467
+    },
+    "put": {
+     "turnbull_wakeman": 18.556241211836607,
+     "turnbull_wakeman_delta": -0.8649298588781782,
+     "turnbull_wakeman_gamma": 0.014858765688908118,
+     "choi": 18.582648473238383,
+     "geometric": 18.876605742168817,
+     "geometric_delta": -0.8684184503058855,
+     "geometric_gamma": 0.014276228350431467
+    }
+   },
+   {
+    "expiry": "2026-12-18",
+    "dates": [
+     "2026-04-15",
+     "2026-05-15",
+     "2026-06-14",
+     "2026-07-14",
+     "2026-08-13",
+     "2026-09-12",
+     "2026-10-12",
+     "2026-11-11",
+     "2026-12-11"
+    ],
+    "past": [],
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "strike": 85.0,
+    "call": {
+     "turnbull_wakeman": 19.527304579014654,
+     "turnbull_wakeman_delta": 0.7125459236033258,
+     "turnbull_wakeman_gamma": 0.009944418329533912,
+     "choi": 19.296994748401687,
+     "geometric": 17.93689048609561,
+     "geometric_delta": 0.6757436103986434,
+     "geometric_gamma": 0.010172852146997414
+    },
+    "put": {
+     "turnbull_wakeman": 6.255263946690641,
+     "turnbull_wakeman_delta": -0.26374821324259284,
+     "turnbull_wakeman_gamma": 0.009944418329533912,
+     "choi": 6.024962423205152,
+     "geometric": 6.784834069274364,
+     "geometric_delta": -0.2793506842922474,
+     "geometric_gamma": 0.010172852146997414
+    }
+   },
+   {
+    "expiry": "2026-12-18",
+    "dates": [
+     "2026-04-15",
+     "2026-05-15",
+     "2026-06-14",
+     "2026-07-14",
+     "2026-08-13",
+     "2026-09-12",
+     "2026-10-12",
+     "2026-11-11",
+     "2026-12-11"
+    ],
+    "past": [],
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "strike": 100.0,
+    "call": {
+     "turnbull_wakeman": 11.904254525826616,
+     "turnbull_wakeman_delta": 0.5316151788297824,
+     "turnbull_wakeman_gamma": 0.011920328804218243,
+     "choi": 11.773088403659772,
+     "geometric": 10.700471701437966,
+     "geometric_delta": 0.49371892048362725,
+     "geometric_gamma": 0.011798303212380453
+    },
+    "put": {
+     "turnbull_wakeman": 13.51880913802045,
+     "turnbull_wakeman_delta": -0.4446789580161362,
+     "turnbull_wakeman_gamma": 0.011920328804218243,
+     "choi": 13.38765132298622,
+     "geometric": 14.435010529134573,
+     "geometric_delta": -0.46137537420726354,
+     "geometric_gamma": 0.011798303212380453
+    }
+   },
+   {
+    "expiry": "2026-12-18",
+    "dates": [
+     "2026-04-15",
+     "2026-05-15",
+     "2026-06-14",
+     "2026-07-14",
+     "2026-08-13",
+     "2026-09-12",
+     "2026-10-12",
+     "2026-11-11",
+     "2026-12-11"
+    ],
+    "past": [],
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "strike": 120.0,
+    "call": {
+     "turnbull_wakeman": 5.749884185172026,
+     "turnbull_wakeman_delta": 0.3187364526621044,
+     "turnbull_wakeman_gamma": 0.010841696293886371,
+     "choi": 5.776882715067246,
+     "geometric": 5.015237641372848,
+     "geometric_delta": 0.2871257428531001,
+     "geometric_gamma": 0.010301612197760258
+    },
+    "put": {
+     "turnbull_wakeman": 27.21323245672301,
+     "turnbull_wakeman_delta": -0.6575576841838142,
+     "turnbull_wakeman_gamma": 0.010841696293886371,
+     "choi": 27.240239293757604,
+     "geometric": 28.59857012842659,
+     "geometric_delta": -0.6679685518377907,
+     "geometric_gamma": 0.010301612197760258
+    }
+   },
+   {
+    "expiry": "2027-03-16",
+    "dates": [
+     "2026-12-21",
+     "2026-12-28",
+     "2027-01-04",
+     "2027-01-11",
+     "2027-01-18",
+     "2027-01-25",
+     "2027-02-01",
+     "2027-02-08",
+     "2027-02-15",
+     "2027-02-22",
+     "2027-03-01",
+     "2027-03-08",
+     "2027-03-15"
+    ],
+    "past": [],
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "strike": 85.0,
+    "call": {
+     "turnbull_wakeman": 20.076314399843433,
+     "turnbull_wakeman_delta": 0.8318755103923229,
+     "turnbull_wakeman_gamma": 0.010741258137244513,
+     "choi": 20.070484542458047,
+     "geometric": 19.96769196290361,
+     "geometric_delta": 0.8294402719281743,
+     "geometric_gamma": 0.010787121601012731
+    },
+    "put": {
+     "turnbull_wakeman": 2.213131045771866,
+     "turnbull_wakeman_delta": -0.16342734642786735,
+     "turnbull_wakeman_gamma": 0.010741258137244513,
+     "choi": 2.212457076104571,
+     "geometric": 2.2333121161401923,
+     "geometric_delta": -0.16457454981893463,
+     "geometric_gamma": 0.010787121601012731
+    }
+   },
+   {
+    "expiry": "2027-03-16",
+    "dates": [
+     "2026-12-21",
+     "2026-12-28",
+     "2027-01-04",
+     "2027-01-11",
+     "2027-01-18",
+     "2027-01-25",
+     "2027-02-01",
+     "2027-02-08",
+     "2027-02-15",
+     "2027-02-22",
+     "2027-03-01",
+     "2027-03-08",
+     "2027-03-15"
+    ],
+    "past": [],
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "strike": 100.0,
+    "call": {
+     "turnbull_wakeman": 10.757785868102829,
+     "turnbull_wakeman_delta": 0.603020899800711,
+     "turnbull_wakeman_gamma": 0.016703750656681407,
+     "choi": 10.753677612307381,
+     "geometric": 10.678248601879424,
+     "geometric_delta": 0.6000810447142786,
+     "geometric_gamma": 0.016710280618024913
+    },
+    "put": {
+     "turnbull_wakeman": 7.306444101316119,
+     "turnbull_wakeman_delta": -0.39228195701947927,
+     "turnbull_wakeman_gamma": 0.016703750656681407,
+     "choi": 7.307491733246133,
+     "geometric": 7.35571034240085,
+     "geometric_delta": -0.3939337770328303,
+     "geometric_gamma": 0.016710280618024913
+    }
+   },
+   {
+    "expiry": "2027-03-16",
+    "dates": [
+     "2026-12-21",
+     "2026-12-28",
+     "2027-01-04",
+     "2027-01-11",
+     "2027-01-18",
+     "2027-01-25",
+     "2027-02-01",
+     "2027-02-08",
+     "2027-02-15",
+     "2027-02-22",
+     "2027-03-01",
+     "2027-03-08",
+     "2027-03-15"
+    ],
+    "past": [],
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "strike": 120.0,
+    "call": {
+     "turnbull_wakeman": 3.858198831443061,
+     "turnbull_wakeman_delta": 0.2978346914312613,
+     "turnbull_wakeman_gamma": 0.015075174112697858,
+     "choi": 3.857172488061531,
+     "geometric": 3.818308824423258,
+     "geometric_delta": 0.2954536016750669,
+     "geometric_gamma": 0.015012383604502987
+    },
+    "put": {
+     "turnbull_wakeman": 19.622645847702813,
+     "turnbull_wakeman_delta": -0.697468165388929,
+     "turnbull_wakeman_gamma": 0.015075174112697858,
+     "choi": 19.62677539205655,
+     "geometric": 19.71155934799114,
+     "geometric_delta": -0.6985612200720419,
+     "geometric_gamma": 0.015012383604502987
+    }
+   },
+   {
+    "expiry": "2027-03-16",
+    "dates": [
+     "2026-12-21",
+     "2026-12-28",
+     "2027-01-04",
+     "2027-01-11",
+     "2027-01-18",
+     "2027-01-25",
+     "2027-02-01",
+     "2027-02-08",
+     "2027-02-15",
+     "2027-02-22",
+     "2027-03-01",
+     "2027-03-08",
+     "2027-03-15"
+    ],
+    "past": [],
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "strike": 85.0,
+    "call": {
+     "turnbull_wakeman": 25.697304669586313,
+     "turnbull_wakeman_delta": 0.6629867869464952,
+     "turnbull_wakeman_gamma": 0.006094518932936553,
+     "choi": 25.666998075173538,
+     "geometric": 25.20304799538427,
+     "geometric_delta": 0.6535525701148128,
+     "geometric_gamma": 0.0060918868853036285
+    },
+    "put": {
+     "turnbull_wakeman": 14.27889600134688,
+     "turnbull_wakeman_delta": -0.292739658422692,
+     "turnbull_wakeman_gamma": 0.006094518932936553,
+     "choi": 14.27712070109446,
+     "geometric": 14.492996155519558,
+     "geometric_delta": -0.2950903069706271,
+     "geometric_gamma": 0.0060918868853036285
+    }
+   },
+   {
+    "expiry": "2027-03-16",
+    "dates": [
+     "2026-12-21",
+     "2026-12-28",
+     "2027-01-04",
+     "2027-01-11",
+     "2027-01-18",
+     "2027-01-25",
+     "2027-02-01",
+     "2027-02-08",
+     "2027-02-15",
+     "2027-02-22",
+     "2027-03-01",
+     "2027-03-08",
+     "2027-03-15"
+    ],
+    "past": [],
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "strike": 100.0,
+    "call": {
+     "turnbull_wakeman": 19.419488049066327,
+     "turnbull_wakeman_delta": 0.557740519137624,
+     "turnbull_wakeman_gamma": 0.006775546014618183,
+     "choi": 19.39435366254237,
+     "geometric": 19.002933808078346,
+     "geometric_delta": 0.5485642196456767,
+     "geometric_gamma": 0.006745706764815933
+    },
+    "put": {
+     "turnbull_wakeman": 22.851826887064416,
+     "turnbull_wakeman_delta": -0.3979859262315633,
+     "turnbull_wakeman_gamma": 0.006775546014618183,
+     "choi": 22.85522379470841,
+     "geometric": 23.143629474451156,
+     "geometric_delta": -0.4000786574397634,
+     "geometric_gamma": 0.006745706764815933
+    }
+   },
+   {
+    "expiry": "2027-03-16",
+    "dates": [
+     "2026-12-21",
+     "2026-12-28",
+     "2027-01-04",
+     "2027-01-11",
+     "2027-01-18",
+     "2027-01-25",
+     "2027-02-01",
+     "2027-02-08",
+     "2027-02-15",
+     "2027-02-22",
+     "2027-03-01",
+     "2027-03-08",
+     "2027-03-15"
+    ],
+    "past": [],
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "strike": 120.0,
+    "call": {
+     "turnbull_wakeman": 13.36333463597262,
+     "turnbull_wakeman_delta": 0.43212918993655064,
+     "turnbull_wakeman_gamma": 0.006878243780067425,
+     "choi": 13.345491383834855,
+     "geometric": 13.039851927160997,
+     "geometric_delta": 0.4237883079011986,
+     "geometric_gamma": 0.0068170820645690145
+    },
+    "put": {
+     "turnbull_wakeman": 36.59667014895407,
+     "turnbull_wakeman_delta": -0.5235972554326366,
+     "turnbull_wakeman_gamma": 0.006878243780067425,
+     "choi": 36.60735819099442,
+     "geometric": 36.98154426851717,
+     "geometric_delta": -0.5248545691842414,
+     "geometric_gamma": 0.0068170820645690145
+    }
+   },
+   {
+    "expiry": "2026-12-18",
+    "dates": [
+     "2026-04-30",
+     "2026-06-14",
+     "2026-07-29",
+     "2026-09-12",
+     "2026-10-27"
+    ],
+    "past": [
+     97.0,
+     104.5,
+     101.25
+    ],
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "strike": 85.0,
+    "call": {
+     "turnbull_wakeman": 15.817832080466015,
+     "turnbull_wakeman_delta": 0.6093498873375854,
+     "turnbull_wakeman_gamma": 0.0012304909184081936,
+     "choi": 15.814313770998591,
+     "geometric": 15.434448227750943,
+     "geometric_delta": 0.601725880849077,
+     "geometric_gamma": -0.0003719286590079343
+    },
+    "put": {
+     "turnbull_wakeman": 0.02768584462312255,
+     "turnbull_wakeman_delta": -0.006014335973832369,
+     "turnbull_wakeman_gamma": 0.0012304909184081936,
+     "choi": 0.02416753515301229,
+     "geometric": 0.04690848417030345,
+     "geometric_delta": -0.009811844682219028,
+     "geometric_gamma": 0.001921337811734426
+    }
+   },
+   {
+    "expiry": "2026-12-18",
+    "dates": [
+     "2026-04-30",
+     "2026-06-14",
+     "2026-07-29",
+     "2026-09-12",
+     "2026-10-27"
+    ],
+    "past": [
+     97.0,
+     104.5,
+     101.25
+    ],
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "strike": 100.0,
+    "call": {
+     "turnbull_wakeman": 3.8304199725749495,
+     "turnbull_wakeman_delta": 0.3614893724750102,
+     "turnbull_wakeman_gamma": 0.018337397025893803,
+     "choi": 3.8223710358353506,
+     "geometric": 3.59760016948131,
+     "geometric_delta": 0.34129576765756137,
+     "geometric_gamma": 0.017259067416825296
+    },
+    "put": {
+     "turnbull_wakeman": 2.591773091101483,
+     "turnbull_wakeman_delta": -0.2538748508364074,
+     "turnbull_wakeman_gamma": 0.018337397025893803,
+     "choi": 2.583724154361667,
+     "geometric": 2.761559780270097,
+     "geometric_delta": -0.27024195787373473,
+     "geometric_gamma": 0.019552333887567656
+    }
+   },
+   {
+    "expiry": "2026-12-18",
+    "dates": [
+     "2026-04-30",
+     "2026-06-14",
+     "2026-07-29",
+     "2026-09-12",
+     "2026-10-27"
+    ],
+    "past": [
+     97.0,
+     104.5,
+     101.25
+    ],
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "strike": 120.0,
+    "call": {
+     "turnbull_wakeman": 0.08188739751376682,
+     "turnbull_wakeman_delta": 0.017100384229718435,
+     "turnbull_wakeman_gamma": 0.0030072518664088785,
+     "choi": 0.08849731380913707,
+     "geometric": 0.05093237690175229,
+     "geometric_delta": 0.011077093956854168,
+     "geometric_gamma": 0.002048865897594667
+    },
+    "put": {
+     "turnbull_wakeman": 18.245239655199534,
+     "turnbull_wakeman_delta": -0.5982638390816993,
+     "turnbull_wakeman_gamma": 0.0030072518664088785,
+     "choi": 18.251849571498006,
+     "geometric": 18.616891126849772,
+     "geometric_delta": -0.600460631574442,
+     "geometric_gamma": 0.004342132368337027
+    }
+   },
+   {
+    "expiry": "2026-12-18",
+    "dates": [
+     "2026-04-30",
+     "2026-06-14",
+     "2026-07-29",
+     "2026-09-12",
+     "2026-10-27"
+    ],
+    "past": [
+     97.0,
+     104.5,
+     101.25
+    ],
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "strike": 85.0,
+    "call": {
+     "turnbull_wakeman": 16.150184203542636,
+     "turnbull_wakeman_delta": 0.5152805683705336,
+     "turnbull_wakeman_gamma": 0.0046766856549924395,
+     "choi": 16.046159602177834,
+     "geometric": 14.664680548929708,
+     "geometric_delta": 0.4722434701670562,
+     "geometric_gamma": 0.003890394929860391
+    },
+    "put": {
+     "turnbull_wakeman": 1.8318634299625345,
+     "turnbull_wakeman_delta": -0.0958999773647975,
+     "turnbull_wakeman_gamma": 0.0046766856549924395,
+     "choi": 1.7278388285994102,
+     "geometric": 2.570237667670673,
+     "geometric_delta": -0.13058037941748674,
+     "geometric_gamma": 0.006150984365802427
+    }
+   },
+   {
+    "expiry": "2026-12-18",
+    "dates": [
+     "2026-04-30",
+     "2026-06-14",
+     "2026-07-29",
+     "2026-09-12",
+     "2026-10-27"
+    ],
+    "past": [
+     97.0,
+     104.5,
+     101.25
+    ],
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "strike": 100.0,
+    "call": {
+     "turnbull_wakeman": 7.377798457220904,
+     "turnbull_wakeman_delta": 0.3365906542904794,
+     "turnbull_wakeman_gamma": 0.0077039321918625945,
+     "choi": 7.317675904116932,
+     "geometric": 6.2963438973658565,
+     "geometric_delta": 0.2897594489105984,
+     "geometric_gamma": 0.006600596906822891
+    },
+    "put": {
+     "turnbull_wakeman": 7.946072928158657,
+     "turnbull_wakeman_delta": -0.2745898914448516,
+     "turnbull_wakeman_gamma": 0.0077039321918625945,
+     "choi": 7.8859503750588535,
+     "geometric": 9.088496260624678,
+     "geometric_delta": -0.3130644006739444,
+     "geometric_gamma": 0.008861186342764928
+    }
+   },
+   {
+    "expiry": "2026-12-18",
+    "dates": [
+     "2026-04-30",
+     "2026-06-14",
+     "2026-07-29",
+     "2026-09-12",
+     "2026-10-27"
+    ],
+    "past": [
+     97.0,
+     104.5,
+     101.25
+    ],
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "strike": 120.0,
+    "call": {
+     "turnbull_wakeman": 2.136465967753122,
+     "turnbull_wakeman_delta": 0.13646739359531257,
+     "turnbull_wakeman_gamma": 0.0058135159378211905,
+     "choi": 2.177361417638627,
+     "geometric": 1.4903654023777149,
+     "geometric_delta": 0.09828780586321098,
+     "geometric_gamma": 0.00438335449500006
+    },
+    "put": {
+     "turnbull_wakeman": 22.553534098048015,
+     "turnbull_wakeman_delta": -0.4747131521400185,
+     "turnbull_wakeman_gamma": 0.0058135159378211905,
+     "choi": 22.594429547941097,
+     "geometric": 24.13131142499368,
+     "geometric_delta": -0.5045360437213319,
+     "geometric_gamma": 0.006643943930942096
+    }
+   }
+  ],
+  "lookback": [
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "call",
+    "strike": null,
+    "extreme": 100.0,
+    "npv": 10.255040913631944
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "call",
+    "strike": null,
+    "extreme": 88.0,
+    "npv": 14.609095462304644
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "call",
+    "strike": 80.0,
+    "extreme": 100.0,
+    "npv": 30.85703877499699
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "call",
+    "strike": 100.0,
+    "extreme": 100.0,
+    "npv": 11.064177824068835
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "call",
+    "strike": 125.0,
+    "extreme": 100.0,
+    "npv": 0.5563453900918807
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "call",
+    "strike": 80.0,
+    "extreme": 113.0,
+    "npv": 35.45918729788248
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "call",
+    "strike": 100.0,
+    "extreme": 113.0,
+    "npv": 15.666326346954321
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "call",
+    "strike": 125.0,
+    "extreme": 113.0,
+    "npv": 0.5563453900918807
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "put",
+    "strike": null,
+    "extreme": 100.0,
+    "npv": 10.028482578709628
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "put",
+    "strike": null,
+    "extreme": 113.0,
+    "npv": 14.630631101595103
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "put",
+    "strike": 80.0,
+    "extreme": 100.0,
+    "npv": 0.30092936925918057
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "put",
+    "strike": 100.0,
+    "extreme": 100.0,
+    "npv": 9.219345668272737
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "put",
+    "strike": 125.0,
+    "extreme": 100.0,
+    "npv": 33.96042185693293
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "put",
+    "strike": 80.0,
+    "extreme": 88.0,
+    "npv": 0.30092936925918057
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "put",
+    "strike": 100.0,
+    "extreme": 88.0,
+    "npv": 13.573400216945405
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "put",
+    "strike": 125.0,
+    "extreme": 88.0,
+    "npv": 38.314476405605596
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "call",
+    "strike": null,
+    "extreme": 100.0,
+    "npv": 21.492047875035304
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "call",
+    "strike": null,
+    "extreme": 88.0,
+    "npv": 23.073355520818378
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "call",
+    "strike": 80.0,
+    "extreme": 100.0,
+    "npv": 46.088574737676325
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "call",
+    "strike": 100.0,
+    "extreme": 100.0,
+    "npv": 26.1405618483899
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "call",
+    "strike": 125.0,
+    "extreme": 100.0,
+    "npv": 9.519728135683136
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "call",
+    "strike": 80.0,
+    "extreme": 113.0,
+    "npv": 48.573035081015966
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "call",
+    "strike": 100.0,
+    "extreme": 113.0,
+    "npv": 28.625022191729546
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "call",
+    "strike": 125.0,
+    "extreme": 113.0,
+    "npv": 9.519728135683136
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "put",
+    "strike": null,
+    "extreme": 100.0,
+    "npv": 27.173564953579827
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "put",
+    "strike": null,
+    "extreme": 113.0,
+    "npv": 29.658025296919483
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "put",
+    "strike": 80.0,
+    "extreme": 100.0,
+    "npv": 7.118863227642598
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "put",
+    "strike": 100.0,
+    "extreme": 100.0,
+    "npv": 22.52505098022523
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "put",
+    "strike": 125.0,
+    "extreme": 100.0,
+    "npv": 47.46006709183325
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "put",
+    "strike": 80.0,
+    "extreme": 88.0,
+    "npv": 7.118863227642598
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "put",
+    "strike": 100.0,
+    "extreme": 88.0,
+    "npv": 24.10635862600831
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "put",
+    "strike": 125.0,
+    "extreme": 88.0,
+    "npv": 49.04137473761634
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "call",
+    "strike": null,
+    "extreme": 100.0,
+    "npv": 3.88262452147451
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "call",
+    "strike": null,
+    "extreme": 88.0,
+    "npv": 11.79224546418759
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "call",
+    "strike": 80.0,
+    "extreme": 100.0,
+    "npv": 24.065053607025433
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "call",
+    "strike": 100.0,
+    "extreme": 100.0,
+    "npv": 4.012931011153739
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "call",
+    "strike": 125.0,
+    "extreme": 100.0,
+    "npv": 1.1596751100432229e-05
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "call",
+    "strike": 80.0,
+    "extreme": 113.0,
+    "npv": 33.11226043816794
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "call",
+    "strike": 100.0,
+    "extreme": 113.0,
+    "npv": 13.060137842296244
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "call",
+    "strike": 125.0,
+    "extreme": 113.0,
+    "npv": 1.1596751100432229e-05
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "put",
+    "strike": null,
+    "extreme": 100.0,
+    "npv": 4.273543990512216
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "put",
+    "strike": null,
+    "extreme": 113.0,
+    "npv": 13.320750821654688
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "put",
+    "strike": 80.0,
+    "extreme": 100.0,
+    "npv": 1.4645846841370444e-05
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "put",
+    "strike": 100.0,
+    "extreme": 100.0,
+    "npv": 4.143237500832987
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "put",
+    "strike": 125.0,
+    "extreme": 100.0,
+    "npv": 29.208390745672602
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "put",
+    "strike": 80.0,
+    "extreme": 88.0,
+    "npv": 1.4645846841370444e-05
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "put",
+    "strike": 100.0,
+    "extreme": 88.0,
+    "npv": 12.052858443546048
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "put",
+    "strike": 125.0,
+    "extreme": 88.0,
+    "npv": 37.118011688385664
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "call",
+    "strike": null,
+    "extreme": 100.0,
+    "npv": 28.345794161091455
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "call",
+    "strike": null,
+    "extreme": 88.0,
+    "npv": 29.971612279329428
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "call",
+    "strike": 80.0,
+    "extreme": 100.0,
+    "npv": 52.82053632985358
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "call",
+    "strike": 100.0,
+    "extreme": 100.0,
+    "npv": 34.36023255996529
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "call",
+    "strike": 125.0,
+    "extreme": 100.0,
+    "npv": 16.8599086489696
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "call",
+    "strike": 80.0,
+    "extreme": 113.0,
+    "npv": 54.406541860692684
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "call",
+    "strike": 100.0,
+    "extreme": 113.0,
+    "npv": 35.946238090804385
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "call",
+    "strike": 125.0,
+    "extreme": 113.0,
+    "npv": 16.8599086489696
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "put",
+    "strike": null,
+    "extreme": 100.0,
+    "npv": 26.66175140940676
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "put",
+    "strike": null,
+    "extreme": 113.0,
+    "npv": 28.24775694024587
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "put",
+    "strike": 80.0,
+    "extreme": 100.0,
+    "npv": 6.711968627242287
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "put",
+    "strike": 100.0,
+    "extreme": 100.0,
+    "npv": 20.647313010532926
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "put",
+    "strike": 125.0,
+    "extreme": 100.0,
+    "npv": 43.7226927228933
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "put",
+    "strike": 80.0,
+    "extreme": 88.0,
+    "npv": 6.711968627242287
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "put",
+    "strike": 100.0,
+    "extreme": 88.0,
+    "npv": 22.273131128770885
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.04,
+    "dividend_yield": 0.0,
+    "volatility": 0.25,
+    "kind": "put",
+    "strike": 125.0,
+    "extreme": 88.0,
+    "npv": 45.34851084113125
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "call",
+    "strike": null,
+    "extreme": 100.0,
+    "npv": 45.06753607218308
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "call",
+    "strike": null,
+    "extreme": 88.0,
+    "npv": 45.41697317064836
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "call",
+    "strike": 80.0,
+    "extreme": 100.0,
+    "npv": 98.62722667557854
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "call",
+    "strike": 100.0,
+    "extreme": 100.0,
+    "npv": 79.02379029724949
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "call",
+    "strike": 125.0,
+    "extreme": 100.0,
+    "npv": 58.84460140551796
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "call",
+    "strike": 80.0,
+    "extreme": 113.0,
+    "npv": 99.89212044647772
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "call",
+    "strike": 100.0,
+    "extreme": 113.0,
+    "npv": 80.28868406814867
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "call",
+    "strike": 125.0,
+    "extreme": 113.0,
+    "npv": 58.84460140551796
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "put",
+    "strike": null,
+    "extreme": 100.0,
+    "npv": 86.56962456948646
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "put",
+    "strike": null,
+    "extreme": 113.0,
+    "npv": 87.83451834038564
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "put",
+    "strike": 80.0,
+    "extreme": 100.0,
+    "npv": 34.04276421398235
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "put",
+    "strike": 100.0,
+    "extreme": 100.0,
+    "npv": 52.61337034442006
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "put",
+    "strike": 125.0,
+    "extreme": 100.0,
+    "npv": 77.11766581733137
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "put",
+    "strike": 80.0,
+    "extreme": 88.0,
+    "npv": 34.04276421398235
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "put",
+    "strike": 100.0,
+    "extreme": 88.0,
+    "npv": 52.96280744288534
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": 0.01,
+    "dividend_yield": 0.05,
+    "volatility": 0.6,
+    "kind": "put",
+    "strike": 125.0,
+    "extreme": 88.0,
+    "npv": 77.46710291579666
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "call",
+    "strike": null,
+    "extreme": 100.0,
+    "npv": 9.935791327612982
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "call",
+    "strike": null,
+    "extreme": 88.0,
+    "npv": 13.35322912667733
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "call",
+    "strike": 80.0,
+    "extreme": 100.0,
+    "npv": 31.35184170680332
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "call",
+    "strike": 100.0,
+    "extreme": 100.0,
+    "npv": 10.94725588417751
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "call",
+    "strike": 125.0,
+    "extreme": 100.0,
+    "npv": 0.6071248404131362
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "call",
+    "strike": 80.0,
+    "extreme": 113.0,
+    "npv": 36.45000342835462
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "call",
+    "strike": 100.0,
+    "extreme": 113.0,
+    "npv": 16.045417605728808
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "call",
+    "strike": 125.0,
+    "extreme": 113.0,
+    "npv": 0.6071248404131362
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "put",
+    "strike": null,
+    "extreme": 100.0,
+    "npv": 12.97018499730657
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "put",
+    "strike": null,
+    "extreme": 113.0,
+    "npv": 18.06834671885786
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "put",
+    "strike": 80.0,
+    "extreme": 100.0,
+    "npv": 0.8009575487044106
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "put",
+    "strike": 100.0,
+    "extreme": 100.0,
+    "npv": 11.958720440742042
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "put",
+    "strike": 125.0,
+    "extreme": 100.0,
+    "npv": 37.46445271902431
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "put",
+    "strike": 80.0,
+    "extreme": 88.0,
+    "npv": 0.8009575487044106
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "put",
+    "strike": 100.0,
+    "extreme": 88.0,
+    "npv": 15.376158239806362
+   },
+   {
+    "expiry": "2028-03-16",
+    "rate": -0.01,
+    "dividend_yield": 0.0,
+    "volatility": 0.1,
+    "kind": "put",
+    "strike": 125.0,
+    "extreme": 88.0,
+    "npv": 40.881890518088625
+   }
+  ],
+  "variance_swaps": [
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.03,
+    "smile": [
+     [
+      100.0,
+      0.2
+     ]
+    ],
+    "variance": 0.04000406518892697,
+    "npv": 4.0335706427160425e-06
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.03,
+    "smile": [
+     [
+      50.0,
+      0.3
+     ],
+     [
+      100.0,
+      0.2
+     ],
+     [
+      135.0,
+      0.13
+     ]
+    ],
+    "variance": 0.04164347178814855,
+    "npv": 0.0016306891699006249
+   },
+   {
+    "expiry": "2026-06-19",
+    "rate": 0.03,
+    "smile": [
+     [
+      70.0,
+      0.34
+     ],
+     [
+      90.0,
+      0.27
+     ],
+     [
+      100.0,
+      0.25
+     ],
+     [
+      120.0,
+      0.24
+     ]
+    ],
+    "variance": 0.06908923239659924,
+    "npv": 0.028862981751147206
+   },
+   {
+    "expiry": "2027-03-16",
+    "rate": 0.03,
+    "smile": [
+     [
+      100.0,
+      0.2
+     ]
+    ],
+    "variance": 0.04000110608145431,
+    "npv": 1.0733918070752921e-06
+   },
+   {
+    "expiry": "2027-03-16",
+    "rate": 0.03,
+    "smile": [
+     [
+      50.0,
+      0.3
+     ],
+     [
+      100.0,
+      0.2
+     ],
+     [
+      135.0,
+      0.13
+     ]
+    ],
+    "variance": 0.04346491445440482,
+    "npv": 0.0033625107564048224
+   },
+   {
+    "expiry": "2027-03-16",
+    "rate": 0.03,
+    "smile": [
+     [
+      70.0,
+      0.34
+     ],
+     [
+      90.0,
+      0.27
+     ],
+     [
+      100.0,
+      0.25
+     ],
+     [
+      120.0,
+      0.24
+     ]
+    ],
+    "variance": 0.07609960721206017,
+    "npv": 0.03503270258179931
+   }
+  ]
+ }
+}

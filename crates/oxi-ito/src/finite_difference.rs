@@ -10,7 +10,8 @@ use oxi_ito_math::{Dual, Real, Spline, brent};
 use oxi_ito_time::{Date, DayCount};
 
 use crate::bootstrap::WIDTH;
-use crate::contract::Contract;
+use crate::contract::{Contract, is_weekday};
+use crate::course::{Course, Extreme, POINTS, slope_at, untouched};
 use crate::curve::View;
 use crate::engine::gradient;
 use crate::grid::{Claim, Event, Exercise, Knocked, Mesh, Moment, Spread, Step, Target, calibrate};
@@ -68,10 +69,25 @@ impl Profile {
         }
     }
 
+    /// The same by the price before it falls by a dividend.
+    fn before(&self, drop: f64) -> Self {
+        match self {
+            _ if drop == 0.0 => self.clone(),
+            Self::Lines(lines) => {
+                let one = |&(p, a, b): &(f64, f64, f64)| (p + drop, a - b * drop, b);
+                Self::Lines(lines.iter().map(one).collect())
+            }
+            Self::Custom(payoff) => Self::Custom(Arc::new(Before {
+                payoff: payoff.clone(),
+                drop,
+            })),
+        }
+    }
+
     /// Amounts at the nodes of a mesh, and averages around them.
     ///
     /// Averages keep the error small where the payoff jumps or bends between nodes.
-    fn on(&self, mesh: &Mesh) -> Result<(Vec<f64>, Vec<f64>)> {
+    pub(crate) fn on(&self, mesh: &Mesh) -> Result<(Vec<f64>, Vec<f64>)> {
         match self {
             Self::Lines(lines) => {
                 let line = |price: f64| {
@@ -162,6 +178,20 @@ fn custom(payoff: &dyn CustomPayoff, prices: &[f64]) -> Result<Vec<f64>> {
     }
 }
 
+/// A payoff by the price before a dividend. Prices do not fall below zero.
+#[derive(Debug)]
+struct Before {
+    payoff: Arc<dyn CustomPayoff>,
+    drop: f64,
+}
+
+impl CustomPayoff for Before {
+    fn values(&self, prices: &[f64]) -> Result<Vec<f64>> {
+        let after: Vec<f64> = prices.iter().map(|p| (p - self.drop).max(0.0)).collect();
+        self.payoff.values(&after)
+    }
+}
+
 /// Levels that end a claim when the price touches them.
 #[derive(Debug, Clone)]
 pub(crate) struct Levels {
@@ -177,15 +207,17 @@ impl Levels {
         self.lower.is_some_and(|l| price <= l) || self.upper.is_some_and(|u| price >= u)
     }
 
-    fn on(&self, mesh: &Mesh) -> Knocked {
+    /// Whether levels count at each node, by price before it falls by a dividend.
+    fn on(&self, mesh: &Mesh, drop: f64) -> Knocked {
         let share = |i: usize| {
             let price = mesh.prices[i];
-            if !self.daily {
+            if !self.daily && drop == 0.0 {
                 return f64::from(u8::from(self.is_outside(price)));
             }
             let (low, high) = mesh.cell(i);
-            let below = self.lower.map_or(0.0, |l| l.min(high) - low).max(0.0);
-            let above = self.upper.map_or(0.0, |u| high - u.max(low)).max(0.0);
+            let (lower, upper) = (self.lower.map(|l| l + drop), self.upper.map(|u| u + drop));
+            let below = lower.map_or(0.0, |l| l.min(high) - low).max(0.0);
+            let above = upper.map_or(0.0, |u| high - u.max(low)).max(0.0);
             ((below + above) / (high - low)).min(1.0)
         };
         Knocked {
@@ -193,7 +225,7 @@ impl Levels {
             value: mesh
                 .prices
                 .iter()
-                .map(|p| self.paid.0 + self.paid.1 * p)
+                .map(|p| self.paid.0 + self.paid.1 * (p - drop))
                 .collect(),
             always: !self.daily,
         }
@@ -246,6 +278,11 @@ pub(crate) enum Rights {
 pub(crate) trait Gridded {
     /// The option as a sum of parts.
     fn parts(&self) -> Vec<Part>;
+
+    /// What it remembers of past prices, whose value is added to the parts.
+    fn course(&self, _: &Market) -> Result<Option<Course>> {
+        Ok(None)
+    }
 
     fn rights(&self) -> Rights {
         Rights::AtExpiry
@@ -301,7 +338,10 @@ pub(crate) trait Gridded {
 ///   [`Market::with_arbitrage_removed`].
 /// - Greeks hold the volatility at the strike or, for local volatility, the function
 ///   $\sigma(S, t)$ as the spot price moves. Vega is for a shift of all volatilities.
-/// - Barriers watched daily are looked at at the end of every weekday after today.
+/// - [Asian](crate::AsianOption) and [lookback](crate::LookbackOption) options have no
+///   single strike, so they always use local volatility on surfaces that depend on the
+///   strike.
+/// - Barriers and extremes watched daily are looked at at the end of every weekday after today.
 ///   Holidays are not left out.
 ///
 /// # Method
@@ -316,6 +356,10 @@ pub(crate) trait Gridded {
 /// returns the values of European options with strikes on its nodes to rounding
 /// error, unless the surface allows arbitrage. Local volatilities are kept between a
 /// tenth of the implied volatility and five times that.
+///
+/// A lookback option is an integral over the chance to touch each price. An Asian option
+/// is solved for many averages that the prices still to come may need, which are joined at
+/// each date by cubic interpolation. All solutions share the equations of a step.
 ///
 /// Curve and volatility sensitivities are exact derivatives of these sums.
 ///
@@ -334,6 +378,8 @@ pub(crate) trait Gridded {
 ///
 /// For a price of 100 and expiries up to about a year, values are within 0.001 of
 /// closed forms, 0.003 for American options and 0.005 for a payout of 100 on a touch.
+/// If the touch is watched daily, that is 0.02.
+/// Asian and lookback options are within 0.002, or 0.01 if watched daily.
 /// Errors are up to five times larger after four years.
 /// [`precise`](Self::precise) is about ten times more accurate.
 /// European and American values with cash dividends match QuantLib 1.44.1 within 0.0005
@@ -446,6 +492,8 @@ struct Outcome<T> {
     gamma: f64,
     /// Whether the value is what exercise or a barrier pays now.
     settled: bool,
+    /// Delta and gamma if what the option remembers does not move with the spot price.
+    held: Option<(f64, f64)>,
 }
 
 /// What does not depend on the number type.
@@ -456,6 +504,7 @@ struct Job<'a> {
     surface: &'a Volatility,
     engine: FiniteDifferenceEngine,
     parts: Vec<Part>,
+    course: Option<Course>,
     bends: Vec<f64>,
     rights: Rights,
     strike: Option<f64>,
@@ -531,13 +580,18 @@ impl<'a> Job<'a> {
                 }
             }
         }
+        let (mut parts, course) = (option.parts(), option.course(market)?);
+        if let Some(Course::Extreme(e)) = &course {
+            parts.push(Part::new(Profile::everywhere(e.line.0, e.line.1)));
+        }
         Ok(Self {
             contract,
             market,
             underlying,
             surface,
             engine,
-            parts: option.parts(),
+            parts,
+            course,
             bends: option.bends().to_vec(),
             rights: option.rights(),
             strike,
@@ -786,6 +840,13 @@ impl<'a> Job<'a> {
         self.strike.is_none() && self.surface.has_smile()
     }
 
+    fn extreme(&self) -> Option<&Extreme> {
+        match &self.course {
+            Some(Course::Extreme(extreme)) => Some(extreme),
+            _ => None,
+        }
+    }
+
     fn events(&self) -> Result<BTreeMap<i32, Event>> {
         let mut events: BTreeMap<i32, Event> = BTreeMap::new();
         for &(day, amount) in &self.dividends {
@@ -800,14 +861,16 @@ impl<'a> Job<'a> {
                 }
             }
         }
-        if self
-            .parts
-            .iter()
-            .any(|p| p.levels.as_ref().is_some_and(|l| l.daily))
-        {
-            // 1970-01-01 was a Thursday.
-            let monday = self.market.as_of().unix_days() + 3;
-            for day in (1..self.days).filter(|d| (monday + d).rem_euclid(7) < 5) {
+        if let Some(Course::Average(average)) = &self.course {
+            for &day in average.days.iter().filter(|&&d| d > 0) {
+                events.entry(day).or_default().average = true;
+            }
+        }
+        let is_daily = |p: &Part| p.levels.as_ref().is_some_and(|l| l.daily);
+        let extreme = self.extreme().is_some_and(|e| e.daily);
+        if extreme || self.parts.iter().any(is_daily) {
+            let today = self.market.as_of().unix_days();
+            for day in (1..self.days).filter(|d| is_weekday(today + d)) {
                 events.entry(day).or_default().look = true;
             }
         }
@@ -838,18 +901,23 @@ impl<'a> Job<'a> {
         moments
     }
 
-    /// The mesh, which depends on market data only as plain numbers.
-    fn mesh(&self, events: &BTreeMap<i32, Event>) -> Result<Mesh> {
+    /// The mesh, which depends on market data only as plain numbers, and levels that the
+    /// highest or lowest price may pass, with their weights.
+    fn mesh(&self, events: &BTreeMap<i32, Event>) -> Result<(Mesh, Vec<(f64, f64)>)> {
         let source = self.plain();
         let spot = self.underlying.spot();
         let (mut low, mut high) = (spot, spot);
         let (mut price, mut last) = (spot, 1.0);
+        let mut soon = None;
         for (&day, event) in events {
             let growth = self.growth(&source, f64::from(day))?;
             price *= growth / last;
             last = growth;
             high = high.max(price);
             price = (price - event.drop).max(1e-3 * spot);
+            if event.drop > 0.0 && soon.is_none() {
+                soon = Some(price);
+            }
             low = low.min(price);
         }
         let mut centres = Vec::new();
@@ -870,6 +938,9 @@ impl<'a> Job<'a> {
             }
         }
         self.bends.iter().for_each(|&b| add(b));
+        if let Some(extreme) = self.extreme() {
+            add(extreme.level);
+        }
 
         let strikes = match self.strike {
             Some(strike) => vec![strike],
@@ -898,7 +969,8 @@ impl<'a> Job<'a> {
         let ends = |side: fn(&Levels) -> Option<f64>| {
             let one = |p: &Part| p.levels.as_ref().filter(|l| !l.daily).and_then(side);
             let first = self.parts.first().and_then(one);
-            first.filter(|_| !self.uses_local() && self.parts.iter().all(|p| one(p) == first))
+            let free = !self.uses_local() && self.course.is_none();
+            first.filter(|_| free && self.parts.iter().all(|p| one(p) == first))
         };
         if let Some(level) = ends(|l| l.lower) {
             low = level;
@@ -908,13 +980,23 @@ impl<'a> Job<'a> {
         }
         // Centres that the price does not reach would only waste nodes.
         centres.retain(|&c| c >= low && c <= high);
-        Ok(Mesh::new(
-            (low, high),
-            spot,
-            &centres,
-            deviation,
-            self.engine.prices / 2,
-        ))
+        let levels = self.extreme().map_or_else(Vec::new, |e| {
+            let end = if e.side > 0.0 { high } else { low };
+            let daily = deviation / (f64::from(self.days) * 5.0 / 7.0).max(1.0).sqrt();
+            let mut levels = e.levels(end, deviation, daily, soon.filter(|_| e.side < 0.0));
+            if e.trails && e.daily && !levels.is_empty() {
+                // These only show how values change with the level.
+                levels.extend([-NUDGE, NUDGE].map(|x| (e.level * (x * daily).exp(), 0.0)));
+            }
+            levels
+        });
+        let nodes: Vec<f64> = levels.iter().map(|l| l.0).collect();
+        let range = (low, high);
+        // Looking at many levels once a day is harder than all the time.
+        let is_daily = self.extreme().is_some_and(|e| e.daily);
+        let count = self.engine.prices / if is_daily { 1 } else { 2 };
+        let mesh = Mesh::new(range, spot, &centres, &nodes, deviation, count);
+        Ok((mesh, levels))
     }
 
     fn steps<T: Real>(
@@ -1025,7 +1107,7 @@ impl<'a> Job<'a> {
     fn solve<T: Real>(&self, source: &Source<T>) -> Result<Outcome<T>> {
         let spot = self.underlying.spot();
         let events = self.events()?;
-        let coarse = self.mesh(&events)?;
+        let (coarse, levels) = self.mesh(&events)?;
         // The coarse mesh has half the nodes and a quarter of the steps.
         let meshes = [(coarse.refined(), 4), (coarse, 1)];
         let mut solutions = Vec::new();
@@ -1037,13 +1119,19 @@ impl<'a> Job<'a> {
             value: T::from(0.0),
             delta: 0.0,
             gamma: 0.0,
-            settled: true,
+            settled: self.course.is_none(),
+            held: None,
         };
         let exercise = match self.rights {
             Rights::AtExpiry => Exercise::Never,
             Rights::On(_) => Exercise::Sometimes,
             Rights::Always => Exercise::Always,
         };
+        // Dividends on days on which levels are looked at or the option ends.
+        let last_drop = events.get(&self.days).map_or(0.0, |e| e.drop);
+        let looked = events.values().filter(|e| e.look && e.drop > 0.0);
+        let mut drops: Vec<f64> = looked.map(|e| e.drop).collect();
+        drops.extend(Some(last_drop).filter(|&d| d > 0.0));
         for part in &self.parts {
             let levels = part.levels.as_ref();
             if let Some(levels) = levels.filter(|l| !l.daily && l.is_outside(spot)) {
@@ -1053,14 +1141,18 @@ impl<'a> Job<'a> {
             }
             // With this mesh and these steps, the coarse solution has four times the
             // error of the fine one.
-            for (i, share) in [4.0 / 3.0, -1.0 / 3.0].into_iter().enumerate() {
+            for (i, share) in SHARES.into_iter().enumerate() {
                 let mesh = &meshes[i].0;
-                let (exercised, payoff) = part.payoff.on(mesh)?;
+                let (exercised, _) = part.payoff.on(mesh)?;
+                let (_, payoff) = part.payoff.before(last_drop).on(mesh)?;
                 let claim = Claim {
                     payoff,
                     exercise,
                     exercised,
-                    knocked: levels.map(|l| l.on(mesh)),
+                    knocked: levels.map(|l| l.on(mesh, 0.0)),
+                    dropped: levels.map_or_else(Vec::new, |l| {
+                        drops.iter().map(|&d| (d, l.on(mesh, d))).collect()
+                    }),
                 };
                 let (values, best) = claim.solve(mesh, &solutions[i]);
                 let plain: Vec<f64> = values.iter().map(|x| x.value()).collect();
@@ -1070,6 +1162,29 @@ impl<'a> Job<'a> {
                 outcome.delta += delta * share;
                 outcome.gamma += gamma * share;
                 outcome.settled &= best;
+            }
+        }
+        for (i, share) in SHARES.into_iter().enumerate() {
+            let (mesh, steps) = (&meshes[i].0, &solutions[i]);
+            match &self.course {
+                None => {}
+                Some(Course::Extreme(e)) => {
+                    add_extreme(&mut outcome, share, e, &levels, mesh, steps);
+                }
+                Some(Course::Average(average)) => {
+                    let found = average.solve(mesh, steps)?;
+                    let slopes = |values: &[T]| {
+                        let plain: Vec<f64> = values.iter().map(|x| x.value()).collect();
+                        mesh.slopes(&plain, (0, mesh.len() - 1))
+                    };
+                    let (whole, own) = (slopes(&found.whole), slopes(&found.held));
+                    outcome.value += found.whole[mesh.spot] * share;
+                    outcome.delta += whole.0 * share;
+                    outcome.gamma += whole.1 * share;
+                    let held = outcome.held.get_or_insert_default();
+                    held.0 += own.0 * share;
+                    held.1 += own.1 * share;
+                }
             }
         }
         if let Rights::On(dates) = &self.rights
@@ -1084,6 +1199,7 @@ impl<'a> Job<'a> {
                         delta: slope * part.sign,
                         gamma: 0.0,
                         settled: true,
+                        held: None,
                     };
                 }
             }
@@ -1212,8 +1328,9 @@ impl<'a> Job<'a> {
         } else {
             self.variances_on(&source, self.days, &[self.strike.unwrap_or(spot)])?[0] / years
         };
-        let rates = (carry * spot * outcome.delta - interest * outcome.value.value()) * share;
-        Ok(-(rates / years + 0.5 * variance * (spot - floor).powi(2) * outcome.gamma))
+        let (delta, gamma) = outcome.held.unwrap_or((outcome.delta, outcome.gamma));
+        let rates = (carry * spot * delta - interest * outcome.value.value()) * share;
+        Ok(-(rates / years + 0.5 * variance * (spot - floor).powi(2) * gamma))
     }
 
     fn quote_sensitivities(&self, curve: &str) -> Result<Vec<f64>> {
@@ -1252,6 +1369,74 @@ impl<'a> Job<'a> {
         }
         result.truncate(values.len());
         Ok(result)
+    }
+}
+
+/// Weights of the fine and the coarse solution.
+const SHARES: [f64; 2] = [4.0 / 3.0, -1.0 / 3.0];
+
+/// How far to move a level to see what that changes, in deviations of one day.
+const NUDGE: f64 = 0.35;
+
+/// Adds what the highest or lowest price gains beyond a level: the chance to touch each
+/// price beyond it.
+fn add_extreme<T: Real>(
+    outcome: &mut Outcome<T>,
+    share: f64,
+    extreme: &Extreme,
+    levels: &[(f64, f64)],
+    mesh: &Mesh,
+    steps: &[Step<T>],
+) {
+    let (spot, side) = (mesh.spot, extreme.side);
+    let mut discount = T::from(1.0);
+    for step in steps {
+        discount *= step.discount;
+    }
+    let mut nodes: Vec<usize> = levels.iter().map(|l| mesh.nearest(l.0)).collect();
+    // How much is lost if the level itself moves.
+    let moves = extreme.trails && extreme.daily;
+    if moves {
+        nodes.push(spot);
+    }
+    let all = untouched(mesh, steps, side, extreme.daily, &nodes);
+    let last = mesh.len() - 1;
+    let slopes = |k: usize| {
+        let plain: Vec<f64> = all[k].iter().map(|x| x.value()).collect();
+        // Beyond a level that always counts, values follow another line.
+        let range = match (extreme.daily, side > 0.0) {
+            (true, _) => (0, last),
+            (false, true) => (0, nodes[k]),
+            (false, false) => (nodes[k], last),
+        };
+        mesh.slopes(&plain, range)
+    };
+    let (mut value, mut delta, mut gamma) = (T::from(0.0), 0.0, 0.0);
+    for (k, &(_, weight)) in levels.iter().enumerate() {
+        let (first, second) = slopes(k);
+        value += (discount - all[k][spot]) * weight;
+        delta -= first * weight;
+        gamma -= second * weight;
+    }
+    outcome.value += value * share;
+    let held = outcome.held.unwrap_or((outcome.delta, outcome.gamma));
+    outcome.delta += delta * share;
+    outcome.gamma += gamma * share;
+    if extreme.trails && !levels.is_empty() {
+        // The parts are linear, so they add nothing to these.
+        outcome.held = Some((held.0 + delta * share, held.1 + gamma * share));
+        let point = |k: usize| (levels[k].0, all[k][spot].value());
+        if moves {
+            let k = levels.len();
+            outcome.delta += side * all[k][spot].value() * share;
+            let (low, high) = (point(k - 2), point(k - 1));
+            let along = 2.0 * slopes(k).0 + (high.1 - low.1) / (high.0 - low.0);
+            outcome.gamma += side * along * share;
+        } else {
+            // At the level itself, a move of both changes nothing.
+            let near: Vec<_> = (0..POINTS).map(point).collect();
+            outcome.gamma -= side * slope_at(extreme.level, 0.0, &near) * share;
+        }
     }
 }
 

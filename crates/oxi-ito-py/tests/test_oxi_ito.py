@@ -1072,3 +1072,115 @@ def test_black_on_arrays():
         oi.black_price(["call", "other"], 100.0, 100.0, 0.2, 1.0)
     with pytest.raises(ValueError, match="broadcast"):
         oi.black_price("call", [1.0, 2.0], [1.0, 2.0, 3.0], 0.2, 1.0)
+
+
+def test_asian_options():
+    market = options_market()
+    expiry = date(2026, 12, 18)
+    dates = oi.Calendar("NYSE").business_days(date(2026, 11, 2), expiry)
+    terms = {"strike": 100, "expiry": expiry, "dates": dates}
+    asian = oi.AsianOption("ACME", "call", **terms)
+    value = asian.price(market)
+    ordinary = oi.EuropeanOption("ACME", "call", strike=100, expiry=expiry).price(market)
+    assert 0.8 * ordinary.npv < value.npv < ordinary.npv
+    quick = oi.AsianOption("ACME", "call", method="turnbull-wakeman", **terms).price(market)
+    assert quick.npv == pytest.approx(value.npv, abs=0.01)
+    geometric = oi.AsianOption("ACME", "call", average="geometric", **terms)
+    assert geometric.price(market).npv < value.npv
+    assert (asian.kind, asian.strike, asian.dates, asian.average) == (
+        "call", 100, dates, "arithmetic")
+    assert repr(asian) == ("AsianOption(ACME call, strike=100, expiry=2026-12-18, "
+                           "arithmetic average of 34 dates, quantity=1)")
+    assert sum(asian.volatility_sensitivities(market).values()) == pytest.approx(value.vega)
+    assert set(asian.quote_sensitivities(market, "SOFR")) == {"1Y", "5Y"}
+    assert oi.price_many([asian], market)[0] == value.npv
+
+    later = oi.AsianOption("ACME", "call", strike=100, expiry=date(2026, 4, 17),
+                           dates=[date(2026, 3, 6), date(2026, 4, 17)])
+    with pytest.raises(oi.MissingDataError, match="ACME.*2026-03-06"):
+        later.price(market)
+    grid = oi.AsianOption("ACME", "call", finite_differences=oi.FiniteDifferences(), **terms)
+    assert grid.price(market).npv == pytest.approx(value.npv, abs=2e-3)
+    known = market.with_past_prices("ACME", {date(2026, 3, 6): 140.0})
+    assert later.price(known).npv > 15
+    with pytest.raises(oi.InvalidInputError, match="after the market date"):
+        market.with_past_prices("ACME", {date(2026, 3, 17): 100.0})
+    for bad in ({"average": "harmonic"}, {"method": "levy"}, {"dates": []}):
+        with pytest.raises(oi.InvalidInputError):
+            oi.AsianOption("ACME", "call", **(terms | bad))
+
+
+def test_lookback_options():
+    market, expiry = options_market(), date(2026, 12, 18)
+    new = oi.LookbackOption("ACME", "call", expiry=expiry)
+    old = oi.LookbackOption("ACME", "call", expiry=expiry, extreme=90)
+    daily = oi.LookbackOption("ACME", "call", expiry=expiry, watched="daily")
+    assert daily.price(market).npv < new.price(market).npv < old.price(market).npv
+    fixed = oi.LookbackOption("ACME", "put", strike=95, expiry=expiry, quantity=2)
+    put = oi.EuropeanOption("ACME", "put", strike=95, expiry=expiry, quantity=2)
+    assert fixed.price(market).npv > put.price(market).npv
+    assert (new.strike, old.extreme, daily.watched, fixed.kind) == (None, 90, "daily", "put")
+    assert repr(old) == ("LookbackOption(ACME call, strike=None, extreme=90, "
+                         "expiry=2026-12-18, quantity=1)")
+    grid = oi.LookbackOption("ACME", "call", expiry=expiry,
+                             finite_differences=oi.FiniteDifferences())
+    assert grid.price(market).npv == pytest.approx(new.price(market).npv, abs=1e-3)
+    with pytest.raises(oi.InvalidInputError, match="watched"):
+        oi.LookbackOption("ACME", "call", expiry=expiry, watched="weekly")
+
+
+def test_variance_swaps():
+    market, expiry = options_market(), date(2026, 6, 18)
+    dates = oi.Calendar("NYSE").business_days(date(2026, 3, 2), expiry)
+    swap = oi.VarianceSwap("ACME", strike=0.22, dates=dates, vega_notional=10_000)
+    assert swap.quantity == pytest.approx(10_000 * 50 / 0.22)
+    with pytest.raises(oi.MissingDataError):
+        swap.price(market)
+    past = {d: 100 * 1.01 ** (i % 2) for i, d in enumerate(dates) if d < market.as_of}
+    running = market.with_past_prices("ACME", past)
+    assert swap.realised_volatility(running) == pytest.approx(np.log(1.01) * 252 ** 0.5)
+    fair = swap.fair_strike(running)
+    value = swap.price(running)
+    discount = running.discount("SOFR", expiry)
+    assert value.npv == pytest.approx(swap.quantity * discount * (fair**2 - 0.22**2))
+    level = oi.VarianceSwap("ACME", strike=fair, dates=dates)
+    assert level.price(running).npv == pytest.approx(0, abs=1e-14)
+    ahead = oi.VarianceSwap("ACME", strike=0.2, dates=[market.as_of, expiry])
+    assert ahead.realised_volatility(market) is None
+    assert repr(ahead) == (
+        "VarianceSwap(ACME, strike=0.2, expiry=2026-06-18, 2 dates, quantity=1)")
+    with pytest.raises(oi.InvalidInputError, match="not both"):
+        oi.VarianceSwap("ACME", strike=0.2, dates=dates, quantity=1, vega_notional=1)
+
+    def fair_with(**terms):
+        swap = oi.VarianceSwap("ACME", strike=0.2, dates=[market.as_of, expiry], **terms)
+        return swap.fair_strike(market)
+
+    plain = fair_with()
+    assert fair_with(jumps=(-0.2, 0.5)) > plain
+    assert fair_with(cap=plain, volatility_of_variance=1.0) < plain
+    assert fair_with(quoted_volatility=0.3) == pytest.approx(0.3)
+    capped = oi.VarianceSwap("ACME", strike=0.2, dates=dates, cap=0.5, volatility_of_variance=1)
+    assert (capped.cap, ahead.cap) == (0.5, None)
+    for bad in ({"cap": 0.5}, {"dividends": "ignored"}, {"jumps": (-1, 1)}):
+        with pytest.raises(oi.InvalidInputError):
+            fair_with(**bad)
+
+
+def test_path_dependent_options_with_cash_dividends():
+    market, expiry = options_market(), date(2026, 12, 18)
+    paying = market.with_underlying(
+        "ACME", 100.0, discount_curve="SOFR", volatility=0.25,
+        cash_dividends={date(2026, 5, 14): 1.5, date(2026, 11, 12): 1.5},
+    )
+    free = market.with_underlying("ACME", 100.0, discount_curve="SOFR", volatility=0.25)
+    dates = [date(2026, 6, 18), date(2026, 9, 18), expiry]
+    for option in (
+        oi.AsianOption("ACME", "call", strike=100, expiry=expiry, dates=dates),
+        oi.LookbackOption("ACME", "call", strike=100, expiry=expiry),
+    ):
+        assert 0 < option.price(paying).npv < option.price(free).npv
+    swap = {"strike": 0.25, "dates": [market.as_of, expiry], "annual_days": 1.0}
+    removed = oi.VarianceSwap("ACME", **swap).fair_strike(paying)
+    included = oi.VarianceSwap("ACME", dividends="included", **swap).fair_strike(paying)
+    assert included**2 - removed**2 == pytest.approx(2 * 0.015**2, rel=0.2)

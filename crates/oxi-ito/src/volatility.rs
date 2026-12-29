@@ -550,6 +550,29 @@ impl<T: Real> Slice<'_, T> {
         }
     }
 
+    /// Strikes at which volatility is not smooth.
+    pub(crate) fn bends(&self) -> Vec<f64> {
+        let own = |row: &Row<'_, T>| match row {
+            Row::Same(_) => Vec::new(),
+            Row::Curve { strikes, .. } => strikes.to_vec(),
+        };
+        match self {
+            Self::Same(_) | Self::Custom(..) => Vec::new(),
+            Self::Smile(smile, forward) => {
+                let points = smile.points().iter();
+                points.map(|k| k.value() * forward.value()).collect()
+            }
+            Self::On(row) => own(row),
+            Self::Between([before, next], _) => {
+                let mut all = own(before);
+                all.extend(own(next));
+                all.sort_by(f64::total_cmp);
+                all.dedup();
+                all
+            }
+        }
+    }
+
     /// Volatility at a strike that may itself move, such as the forward.
     pub(crate) fn follow(&self, strike: T) -> Result<T> {
         match self {
