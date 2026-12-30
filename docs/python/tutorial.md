@@ -422,6 +422,66 @@ Keep in mind:
 - Barriers watched daily are approximate, most of all when the price is within a day's
   move of one. `finite_differences=oi.FiniteDifferences()` looks at the real days instead.
 
+## Combine several underlyings
+
+Options on several underlyings need the correlations between them, which belong to the
+market. Correlations that contradict each other are an error:
+
+```python
+three = shares
+for name, spot, volatility in [("BOLT", 80.0, 0.35), ("CORE", 120.0, 0.2)]:
+    three = three.with_underlying(name, spot, discount_curve="SOFR", volatility=volatility)
+three = three.with_correlations(
+    {("ACME", "BOLT"): 0.6, ("ACME", "CORE"): 0.5, ("BOLT", "CORE"): 0.3}
+)
+```
+
+A basket pays on a weighted sum of prices, a spread option on the difference between two, and
+a rainbow option on the best or the worst of two:
+
+```python
+year = date(2027, 3, 19)
+basket = oi.BasketOption(
+    {"ACME": 0.4, "BOLT": 0.25, "CORE": 0.35}, "call", strike=100, expiry=year
+)
+spread = oi.SpreadOption("CORE", "ACME", "call", strike=10, expiry=year)
+worst = oi.RainbowOption("ACME", "BOLT", "put", pick="worst", strike=75, expiry=year)
+
+value = basket.price(three)
+print(value.npv, value.delta["ACME"], value.correlation["ACME", "BOLT"])
+print(oi.price_many([basket, spread, worst], three))
+```
+
+An option can also be paid in another currency at a fixed rate, which is called a quanto. The
+market then needs the exchange rate, with its volatility and its correlation with the
+underlying:
+
+```python
+both = shares.with_ois_curve("ESTR", {"1Y": 0.0201, "5Y": 0.0229})
+both = both.with_fx("EURUSD", 1.17, base_curve="ESTR", quote_curve="SOFR", volatility=0.075)
+both = both.with_correlation("ACME", "EURUSD", -0.2)
+
+# One euro for each dollar that ACME is above 100.
+in_euros = oi.EuropeanOption(
+    "ACME", "call", strike=100, expiry=year, paid_in="EUR", fx="EURUSD"
+)
+print(in_euros.price(both).npv, in_euros.quanto_risk(both).fx_vega)
+```
+
+`AmericanOption` and `BarrierOption` take the same arguments. `fx_rate` is the fixed rate, in
+units of the currency paid for one of the underlying's.
+
+Keep in mind:
+
+- Baskets and spreads are approximations. For prices near 100 and standard deviations up to
+  60% at expiry, they are within 0.0005 of an independent method. `method="kirk"` and
+  `"bjerksund-stensland"` are much faster for spreads, and usually within a few hundredths.
+- Each underlying has one volatility: at its forward for baskets and spreads, and at the
+  strike for rainbows. `volatility_strikes` changes that. No such choice captures a whole
+  smile.
+- Underlyings with cash dividends need volatilities by strike here.
+- Correlations are hard to observe and change over time, so look at `value.correlation`.
+
 ## Use finite differences
 
 Some options have no formula and are valued on a grid of prices and dates. A Bermudan

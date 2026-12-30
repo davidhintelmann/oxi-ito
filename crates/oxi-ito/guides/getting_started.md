@@ -173,6 +173,13 @@ as do all options on an underlying
 [with cash dividends](crate::Underlying::with_cash_dividends). The
 [`FiniteDifferenceEngine`](crate::FiniteDifferenceEngine) also offers local volatility.
 
+Options on several underlyings are [`BasketOption`](crate::BasketOption),
+[`SpreadOption`](crate::SpreadOption) and [`RainbowOption`](crate::RainbowOption), for the
+best or worst of two. They need correlations from
+[`with_correlations`](crate::Market::with_correlations). So do European, American and
+barrier options that are [paid in another currency](crate::EuropeanOption::paid_in) at a
+fixed rate.
+
 Volatility can differ by expiry, by strike or, as currency options are quoted, by
 delta: see [`by_strike`](crate::Volatility::by_strike) and
 [`by_delta`](crate::Volatility::by_delta). `volatility_sensitivities` gives the exact

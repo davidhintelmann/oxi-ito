@@ -283,6 +283,8 @@ pub(crate) struct Step<T> {
     /// Discount factor of the step.
     pub(crate) discount: T,
     pub(crate) spread: Spread<T>,
+    /// Fall of the price over the step at each node, on top of `fall`. It can be empty.
+    pub(crate) pull: Vec<T>,
     /// What happens at the end of the step.
     pub(crate) event: Event,
 }
@@ -355,7 +357,7 @@ fn least_spread<T: Real>(mesh: &Mesh, drift: T, i: usize) -> T {
 impl<T: Real> Rows<T> {
     pub(crate) fn new(mesh: &Mesh, step: &Step<T>) -> Self {
         let count = mesh.len();
-        let drift = -step.fall + 1.0;
+        let common = -step.fall + 1.0;
         let mut rows = Self {
             below: Vec::with_capacity(count),
             own: Vec::with_capacity(count),
@@ -366,6 +368,10 @@ impl<T: Real> Rows<T> {
             let spread = match &step.spread {
                 Spread::Same(half) => *half * (price * price),
                 Spread::Nodes(halves) => halves[i],
+            };
+            let drift = match step.pull.get(i) {
+                Some(&pull) => common - pull / price,
+                None => common,
             };
             let least = least_spread(mesh, drift, i);
             let spread = if spread.value() < least.value() {

@@ -4,6 +4,7 @@
 //! Python bindings. Every class is frozen, and anything that may solve a curve
 //! or price an instrument releases the GIL.
 
+mod baskets;
 mod instruments;
 mod options;
 mod volatility;
@@ -12,6 +13,8 @@ use std::str::FromStr;
 
 use numpy::datetime::{Datetime, units::Days};
 use numpy::{IntoPyArray, PyArray1, PyArrayLike2, PyArrayMethods};
+use std::collections::HashMap;
+
 use oxi_ito::{
     Convention, CurveInput, Date, DateError, DayCount, DiscountCurve, Error, Interpolation,
     OisCurve, OvernightAccrual, OvernightIndex, RateIndex, Side, Tenor, TermCurve, TermIndex,
@@ -28,7 +31,8 @@ fn raise(error: Error) -> PyErr {
         | Error::MissingQuote { .. }
         | Error::MissingFixing { .. }
         | Error::MissingUnderlying(_)
-        | Error::MissingVolatility(_) => "MissingDataError",
+        | Error::MissingVolatility(_)
+        | Error::MissingCorrelation { .. } => "MissingDataError",
         Error::OutOfRange(_) => "OutOfRangeError",
         Error::NoConvergence(_) => "ConvergenceError",
         Error::Unsupported(_) => "UnsupportedError",
@@ -145,6 +149,8 @@ fn write_dates<'py>(
 #[pymodule]
 mod _native {
     #[pymodule_export]
+    use super::baskets::{BasketOption, BasketValue, RainbowOption, SpreadOption};
+    #[pymodule_export]
     use super::instruments::{
         Bond, BondRisk, BondValue, Deposit, DepositValue, FloatingRateBond, Fra, FraValue,
         FutureValue, RateFuture,
@@ -152,8 +158,8 @@ mod _native {
     #[pymodule_export]
     use super::options::{
         AmericanOption, AsianOption, BarrierOption, BermudanOption, DigitalOption, EuropeanOption,
-        FiniteDifferences, LookbackOption, OptionValue, PayoffOption, TouchOption, VarianceSwap,
-        black_price, black_volatility,
+        FiniteDifferences, LookbackOption, OptionValue, PayoffOption, QuantoRisk, TouchOption,
+        VarianceSwap, black_price, black_volatility,
     };
     #[pymodule_export]
     use super::volatility::{Arbitrage, FxPair};
@@ -781,6 +787,48 @@ impl Market {
         )
     }
 
+    /// Set the correlation of two underlyings, between -1 and 1.
+    ///
+    /// It is that of their daily returns, for prices as they are quoted: a share and
+    /// "EURUSD" are positively correlated if the share tends to rise with the euro.
+    fn with_correlation(&self, first: &str, second: &str, value: f64) -> PyResult<Self> {
+        let market = self.0.with_correlation(first, second, value);
+        market.map(Self).map_err(raise)
+    }
+
+    /// Set several correlations at once, by pairs of names: `{("ACME", "BOLT"): 0.6}`.
+    ///
+    /// Correlations that no real prices could have together are an error. Setting them
+    /// at once avoids such errors on the way.
+    fn with_correlations(&self, correlations: HashMap<(String, String), f64>) -> PyResult<Self> {
+        let mut all: Vec<_> = (correlations.iter())
+            .map(|((a, b), &value)| (&a[..], &b[..], value))
+            .collect();
+        all.sort_by_key(|x| (x.0, x.1));
+        for &(a, b, _) in &all {
+            if a < b && all.iter().any(|x| (x.0, x.1) == (b, a)) {
+                return Err(invalid(format!("{a:?} and {b:?} are given twice")));
+            }
+        }
+        let market = self.0.with_correlations(&all);
+        market.map(Self).map_err(raise)
+    }
+
+    /// The correlation of two underlyings.
+    fn correlation(&self, first: &str, second: &str) -> PyResult<f64> {
+        self.0.correlation(first, second).map_err(raise)
+    }
+
+    /// All correlations, by pairs of names in alphabetical order.
+    #[getter]
+    fn correlations<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let dict = PyDict::new(py);
+        for (first, second, value) in self.0.correlations() {
+            dict.set_item((first, second), value)?;
+        }
+        Ok(dict)
+    }
+
     /// Change one volatility quote. `volatility_quotes` lists the labels.
     fn with_volatility_quote(&self, underlying: &str, label: &str, value: f64) -> PyResult<Self> {
         let market = self.0.with_volatility_quote(underlying, label, value);
@@ -1382,6 +1430,9 @@ enum AnyInstrument<'py> {
     AsianOption(Bound<'py, options::AsianOption>),
     LookbackOption(Bound<'py, options::LookbackOption>),
     VarianceSwap(Bound<'py, options::VarianceSwap>),
+    RainbowOption(Bound<'py, baskets::RainbowOption>),
+    SpreadOption(Bound<'py, baskets::SpreadOption>),
+    BasketOption(Bound<'py, baskets::BasketOption>),
 }
 
 impl AnyInstrument<'_> {
@@ -1404,6 +1455,9 @@ impl AnyInstrument<'_> {
             Self::AsianOption(x) => &x.get().0,
             Self::LookbackOption(x) => &x.get().0,
             Self::VarianceSwap(x) => &x.get().0,
+            Self::RainbowOption(x) => &x.get().0,
+            Self::SpreadOption(x) => &x.get().0,
+            Self::BasketOption(x) => &x.get().0,
         }
     }
 }

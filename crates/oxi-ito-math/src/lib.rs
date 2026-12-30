@@ -18,6 +18,7 @@
 //! assert!((df.derivative(0) - -10.0 * df.value()).abs() < 1e-14);
 //! ```
 
+mod bivariate;
 mod curved;
 mod hermite;
 mod interpolation;
@@ -27,7 +28,9 @@ mod quadrature;
 mod real;
 mod solver;
 mod spline;
+mod symmetric;
 
+pub use bivariate::bivariate_normal_cdf;
 pub use curved::Curved;
 pub use hermite::gauss_hermite;
 pub use interpolation::{Interpolation, InterpolationError, Nodes, UnknownInterpolation};
@@ -37,3 +40,4 @@ pub use quadrature::gauss_legendre;
 pub use real::{Dual, Real};
 pub use solver::{SolverError, brent};
 pub use spline::{Reach, Spline};
+pub use symmetric::symmetric_eigen;

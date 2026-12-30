@@ -8,10 +8,11 @@ use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use oxi_ito::{
-    AmericanOption, AsianEngine, AsianOption, Barrier, BarrierOption, Bond, Date, DeltaConvention,
-    DeltaSmile, EuropeanOption, FiniteDifferenceEngine, Instrument, Knock, LookbackOption, Market,
-    OptionKind, OvernightIndex::Estr, OvernightSwap, Schedule, TermIndex::Euribor6M, TermSwap,
-    Underlying, VarianceSwap, Volatility, black_price, black_volatility, price_many, scenarios,
+    AmericanOption, AsianEngine, AsianOption, Barrier, BarrierOption, BasketOption, Bond, Date,
+    DeltaConvention, DeltaSmile, EuropeanOption, FiniteDifferenceEngine, Instrument, Knock,
+    LookbackOption, Market, OptionKind, OvernightIndex::Estr, OvernightSwap, RainbowOption,
+    Schedule, SpreadEngine, SpreadOption, TermIndex::Euribor6M, TermSwap, Underlying, VarianceSwap,
+    Volatility, black_price, black_volatility, price_many, scenarios,
 };
 
 const QUOTES: [(&str, f64); 13] = [
@@ -192,6 +193,36 @@ fn benches(c: &mut Criterion) {
     });
     c.bench_function("price a variance swap on a surface by strike", |b| {
         b.iter(|| black_box(&swap).price(&by_strike).unwrap())
+    });
+    let year = shares.as_of().add_days(365).unwrap();
+    let names = ["ACME", "B", "C", "D"];
+    let mut several = shares.clone();
+    for name in &names[1..] {
+        several = several
+            .with_underlying(*name, shares.underlying("ACME").unwrap().clone())
+            .with_volatility(*name, Volatility::flat(0.3).unwrap())
+            .unwrap();
+    }
+    let pairs = (0..4).flat_map(|i| (0..i).map(move |j| (names[i], names[j], 0.5)));
+    let several = several
+        .with_correlations(&pairs.collect::<Vec<_>>())
+        .unwrap();
+    let best = RainbowOption::best_of("ACME", "B", OptionKind::Call, 100.0, year).unwrap();
+    c.bench_function("price the best of two and its Greeks", |b| {
+        b.iter(|| black_box(&best).price(&several).unwrap())
+    });
+    let spread = SpreadOption::new("ACME", "B", OptionKind::Call, 5.0, year).unwrap();
+    c.bench_function("price a spread option by Choi's method", |b| {
+        b.iter(|| black_box(&spread).price(&several).unwrap())
+    });
+    let kirk = spread.clone().with_engine(SpreadEngine::Kirk);
+    c.bench_function("price a spread option by Kirk's formula", |b| {
+        b.iter(|| black_box(&kirk).price(&several).unwrap())
+    });
+    let weights = names.map(|name| (name, 0.25));
+    let basket = BasketOption::new(&weights, OptionKind::Call, 100.0, year).unwrap();
+    c.bench_function("price a basket of four and its Greeks", |b| {
+        b.iter(|| black_box(&basket).price(&several).unwrap())
     });
     let local = single.with_finite_differences(grid.with_local_volatility());
     c.bench_function("price a barrier option with local volatility", |b| {

@@ -7,6 +7,7 @@ use oxi_ito_time::Date;
 use crate::contract::{Contract, Formula, Terms, check_level, contract_terms, option_values};
 use crate::early_exercise::{Grid, Put, american_put};
 use crate::finite_difference::{Gridded, Part, Profile, Rights, implied_volatility};
+use crate::quanto::quanto_methods;
 use crate::{
     Error, FiniteDifferenceEngine, Market, OptionKind, OptionValue, PricingEngine, Result,
 };
@@ -74,6 +75,7 @@ impl AmericanOption {
     /// [`Error::ImpossiblePrice`].
     pub fn implied_volatility(&self, market: &Market, price: f64) -> Result<f64> {
         let option = &self.contract;
+        option.refuse_quanto("implied volatility")?;
         if let Some(engine) = self.grid(market)? {
             return implied_volatility(self, option, engine, market, price);
         }
@@ -151,6 +153,7 @@ impl AmericanOption {
 }
 
 contract_terms!(AmericanOption);
+quanto_methods!(AmericanOption);
 option_values!(
     AmericanOption,
     grid,
@@ -172,7 +175,10 @@ impl AmericanOption {
         if chosen.is_some() || self.contract.expiry <= market.as_of() {
             return Ok(chosen);
         }
-        let (terms, _) = self.contract.rates(market)?;
+        let terms = match &self.contract.quanto {
+            None => self.contract.rates(market)?.0,
+            Some(_) => self.contract.terms(self, market)?,
+        };
         let income = terms.interest - terms.carry;
         let (earned, given_up) = match self.kind {
             OptionKind::Put => (terms.interest, income),
