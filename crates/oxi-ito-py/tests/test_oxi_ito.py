@@ -1184,3 +1184,149 @@ def test_path_dependent_options_with_cash_dividends():
     removed = oi.VarianceSwap("ACME", **swap).fair_strike(paying)
     included = oi.VarianceSwap("ACME", dividends="included", **swap).fair_strike(paying)
     assert included**2 - removed**2 == pytest.approx(2 * 0.015**2, rel=0.2)
+
+
+def several_market():
+    """Three shares, correlated."""
+    today = date(2026, 3, 16)
+    market = oi.Market(today).with_flat_curve("USD", 0.04)
+    for name, spot, volatility in (("A", 100.0, 0.25), ("B", 95.0, 0.35), ("C", 50.0, 0.2)):
+        market = market.with_underlying(name, spot, discount_curve="USD", volatility=volatility)
+    return market.with_correlations({("A", "B"): 0.6, ("C", "A"): 0.5, ("B", "C"): 0.4})
+
+
+def test_correlations():
+    market = several_market()
+    assert market.correlation("A", "C") == market.correlation("C", "A") == 0.5
+    assert market.correlations == {("A", "B"): 0.6, ("A", "C"): 0.5, ("B", "C"): 0.4}
+    assert list(market.correlations) == sorted(market.correlations)
+    assert market.with_correlation("A", "B", 0.1).correlation("A", "B") == 0.1
+    assert market.correlation("A", "B") == 0.6
+    with pytest.raises(oi.InvalidInputError, match="no prices"):
+        market.with_correlations({("A", "B"): 0.95, ("A", "C"): 0.95, ("B", "C"): -0.5})
+    with pytest.raises(oi.InvalidInputError, match="twice"):
+        market.with_correlations({("A", "B"): 0.1, ("B", "A"): 0.2})
+    with pytest.raises(oi.MissingDataError, match="correlation"):
+        market.correlation("A", "D")
+
+
+def test_options_on_several_underlyings():
+    market, expiry = several_market(), date(2027, 3, 16)
+    best = oi.RainbowOption("A", "B", "call", pick="best", strike=100.0, expiry=expiry)
+    worst = oi.RainbowOption("A", "B", "call", pick="worst", strike=100.0, expiry=expiry)
+    single = [oi.EuropeanOption(n, "call", strike=100.0, expiry=expiry) for n in "AB"]
+    both = sum(o.price(market).npv for o in single)
+    assert best.price(market).npv + worst.price(market).npv == pytest.approx(both, abs=1e-12)
+    assert (best.pick, worst.pick, best.kind, best.strike) == ("best", "worst", "call", 100.0)
+
+    spread = oi.SpreadOption("A", "B", "put", strike=-2.0, expiry=expiry)
+    values = [oi.SpreadOption("A", "B", "put", strike=-2.0, expiry=expiry, method=m).price(market).npv
+              for m in ("choi", "bjerksund-stensland", "kirk")]
+    assert values[0] == spread.price(market).npv
+    assert values == pytest.approx([values[0]] * 3, abs=0.02)
+
+    weights = {"C": 0.5, "A": 0.3, "B": 0.4}
+    basket = oi.BasketOption(weights, "call", strike=90.0, expiry=expiry, quantity=10.0)
+    assert (basket.underlyings, basket.weights) == (["C", "A", "B"], weights)
+    value = basket.price(market)
+    assert list(value.delta) == list(value.gamma) == list(value.vega) == ["C", "A", "B"]
+    assert list(value.correlation) == list(value.cross_gamma) == [("C", "A"), ("C", "B"), ("A", "B")]
+    for name, spot in (("A", 100.0), ("C", 50.0)):
+        up, down = (basket.price(market.with_spot(name, spot + h)).npv for h in (0.01, -0.01))
+        assert value.delta[name] == pytest.approx((up - down) / 0.02, abs=1e-3)
+    up, down = (basket.price(market.with_correlation("A", "B", 0.6 + h)).npv for h in (1e-3, -1e-3))
+    assert value.correlation["A", "B"] == pytest.approx((up - down) / 2e-3, abs=1e-2)
+    slope = basket.volatility_sensitivities(market, "B")
+    assert sum(slope.values()) == pytest.approx(value.vega["B"])
+    assert value.theta < 0 < value.rho
+
+    book = [best, worst, spread, basket]
+    assert oi.price_many(book, market).tolist() == [o.price(market).npv for o in book]
+
+
+def test_volatility_strikes_of_a_basket():
+    expiry = date(2027, 3, 16)
+    market = several_market().with_volatility("A", {expiry: {80.0: 0.3, 120.0: 0.2}})
+    make = lambda k: oi.SpreadOption("A", "B", "call", strike=5.0, expiry=expiry,
+                                  volatility_strikes={"B": 95.0, "A": k}).price(market).npv
+    assert make(80.0) > make(120.0)
+    with pytest.raises(oi.InvalidInputError, match="none for"):
+        oi.SpreadOption("A", "B", "call", strike=5.0, expiry=expiry, volatility_strikes={"A": 80.0})
+    with pytest.raises(oi.InvalidInputError, match="does not depend"):
+        oi.BasketOption({"A": 1.0}, "call", strike=5.0, expiry=expiry, volatility_strikes={"X": 80.0})
+    with pytest.raises(oi.InvalidInputError, match="method"):
+        oi.SpreadOption("A", "B", "call", strike=5.0, expiry=expiry, method="margrabe")
+    with pytest.raises(oi.InvalidInputError, match="pick"):
+        oi.RainbowOption("A", "B", "call", pick="second", strike=5.0, expiry=expiry)
+
+
+def test_options_on_several_underlyings_match_quantlib():
+    data = fixture("several_underlyings")
+    today = date.fromisoformat(data["as_of"])
+
+    def market(rate, spots, yields, volatilities, correlations):
+        result = oi.Market(today).with_flat_curve("r", rate)
+        names = "ABCD"[:len(spots)]
+        for name, spot, dividend, vol in zip(names, spots, yields, volatilities):
+            result = result.with_underlying(
+                name, spot, discount_curve="r", dividend_yield=dividend, volatility=vol)
+        return result.with_correlations(correlations)
+
+    for case in data["pairs"]:
+        m = market(case["rate"], case["spots"], case["dividend_yields"], case["volatilities"],
+                   {("A", "B"): case["correlation"]})
+        terms = {"expiry": date.fromisoformat(case["expiry"])}
+        for name, make in (
+                ("best", lambda **k: oi.RainbowOption("A", "B", case["kind"], pick="best", **k)),
+                ("worst", lambda **k: oi.RainbowOption("A", "B", case["kind"], pick="worst", **k)),
+                ("kirk", lambda **k: oi.SpreadOption("A", "B", case["kind"], method="kirk", **k)),
+                ("bjerksund_stensland", lambda **k: oi.SpreadOption(
+                    "A", "B", case["kind"], method="bjerksund-stensland", **k))):
+            for strike, npv in case[name]:
+                found = make(strike=strike, **terms).price(m).npv
+                assert found == pytest.approx(npv, abs=1e-11, rel=1e-12)
+    basket = data["basket"]
+    rho = basket["correlations"]
+    m = market(basket["rate"], basket["spots"], basket["dividend_yields"], basket["volatilities"],
+               {("ABCD"[i], "ABCD"[j]): rho[i][j] for i in range(4) for j in range(i)})
+    for case in basket["cases"]:
+        option = oi.BasketOption(dict(zip("ABCD", case["weights"])), case["kind"],
+                              strike=case["strike"], expiry=date.fromisoformat(basket["expiry"]))
+        assert option.price(m).npv == pytest.approx(case["npv"], abs=1e-4)
+
+
+def test_quanto_options():
+    today, expiry = date(2026, 3, 16), date(2027, 3, 16)
+    market = (
+        oi.Market(today)
+        .with_flat_curve("USD", 0.036)
+        .with_flat_curve("EUR", 0.021)
+        .with_underlying("SPX", 6700.0, discount_curve="USD", dividend_yield=0.012, volatility=0.17)
+        .with_fx("EURUSD", 1.17, base_curve="EUR", quote_curve="USD", volatility=0.075)
+        .with_correlation("SPX", "EURUSD", 0.2)
+    )
+    paid = {"paid_in": "EUR", "fx": "EURUSD", "expiry": expiry, "strike": 6800.0}
+    call = oi.EuropeanOption("SPX", "call", **paid)
+    assert call.paid_in == ("EUR", "EURUSD", 1.0)
+    assert oi.EuropeanOption("SPX", "call", strike=1.0, expiry=expiry).paid_in is None
+    value, risk = call.price(market), call.quanto_risk(market)
+    double = oi.EuropeanOption("SPX", "call", fx_rate=2.0, **paid)
+    assert double.price(market).npv == pytest.approx(2 * value.npv)
+    # The dollar tends to fall against the euro when the index rises. A fixed rate spares the
+    # holder that loss.
+    up, down = (call.price(market.with_correlation("SPX", "EURUSD", 0.2 + h)).npv
+                for h in (1e-3, -1e-3))
+    assert risk.correlation == pytest.approx((up - down) / 2e-3, rel=1e-5)
+    assert risk.correlation > 0 and risk.fx_vega > 0
+    american = oi.AmericanOption("SPX", "call", **paid).price(market).npv
+    assert american >= value.npv
+    out = oi.BarrierOption("SPX", "call", "out", lower=5000.0, **paid)
+    inside = oi.BarrierOption("SPX", "call", "in", lower=5000.0, **paid)
+    both = out.price(market).npv + inside.price(market).npv
+    assert both == pytest.approx(value.npv, rel=1e-12)
+    grid = oi.EuropeanOption("SPX", "call", finite_differences=oi.FiniteDifferences(), **paid)
+    assert grid.price(market).npv == pytest.approx(value.npv, rel=1e-5)
+    with pytest.raises(oi.InvalidInputError, match="together"):
+        oi.EuropeanOption("SPX", "call", strike=1.0, expiry=expiry, paid_in="EUR")
+    with pytest.raises(oi.UnsupportedError):
+        call.implied_volatility(market, 100.0)

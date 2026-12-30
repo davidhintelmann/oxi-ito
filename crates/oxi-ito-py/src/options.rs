@@ -31,6 +31,20 @@ macro_rules! with_terms {
     }};
 }
 
+/// Sets the currency in which an option is paid.
+macro_rules! with_payout {
+    ($option:expr, $paid_in:expr, $fx:expr, $fx_rate:expr) => {
+        match ($paid_in, $fx) {
+            (None, None) => $option,
+            (Some(currency), Some(fx)) => {
+                let currency = currency.parse().map_err(raise)?;
+                $option.paid_in(currency, fx, $fx_rate).map_err(raise)?
+            }
+            _ => return Err(invalid("give paid_in and fx together".to_owned())),
+        }
+    };
+}
+
 pub(crate) fn read_kind(kind: &str) -> PyResult<OptionKind> {
     kind.parse().map_err(raise)
 }
@@ -114,9 +128,16 @@ impl EuropeanOption {
     /// negative for options sold. The option is discounted on the curve on which
     /// the underlying grows unless `discount_curve` names another, such as that of
     /// the collateral. `finite_differences` sets how to value it on a grid.
+    ///
+    /// `paid_in` is a currency other than the underlying's, such as "EUR", in which the
+    /// option is paid at the fixed `fx_rate`: units of that currency for one of the
+    /// underlying's. `fx` then names the exchange rate between the two, such as "EURUSD",
+    /// which must be in the market with its volatility and its correlation with the
+    /// underlying. The option is discounted in the currency in which it is paid.
     #[new]
     #[pyo3(signature = (underlying, kind, *, strike, expiry, quantity=1.0, discount_curve=None,
-        finite_differences=None))]
+        finite_differences=None, paid_in=None, fx=None, fx_rate=1.0))]
+    #[allow(clippy::too_many_arguments)]
     fn new(
         underlying: &str,
         kind: &str,
@@ -125,21 +146,38 @@ impl EuropeanOption {
         quantity: f64,
         discount_curve: Option<String>,
         finite_differences: Option<Bound<'_, FiniteDifferences>>,
+        paid_in: Option<&str>,
+        fx: Option<&str>,
+        fx_rate: f64,
     ) -> PyResult<Self> {
         let kind = read_kind(kind)?;
         let option = oxi_ito::EuropeanOption::new(underlying, kind, strike, read_date(expiry)?);
-        Ok(Self(with_terms!(
+        let option = with_terms!(
             option.map_err(raise)?,
             quantity,
             discount_curve,
             finite_differences
-        )))
+        );
+        Ok(Self(with_payout!(option, paid_in, fx, fx_rate)))
     }
 
     /// Name of the underlying.
     #[getter]
     fn underlying(&self) -> &str {
         self.0.underlying()
+    }
+
+    /// How the value depends on the exchange rate, for an option with `paid_in`.
+    fn quanto_risk(&self, py: Python<'_>, market: &Market) -> PyResult<QuantoRisk> {
+        let risk = py.detach(|| self.0.quanto_risk(&market.0));
+        risk.map(QuantoRisk).map_err(raise)
+    }
+
+    /// The currency in which it is paid, the exchange rate and the fixed rate, or `None`.
+    #[getter]
+    fn paid_in(&self) -> Option<(String, String, f64)> {
+        let (currency, fx, rate) = self.0.payout()?;
+        Some((currency.code().to_owned(), fx.to_owned(), rate))
     }
 
     /// "call" or "put".
@@ -300,7 +338,7 @@ macro_rules! option_class {
     };
 }
 
-fn label_volatility_slopes<'py>(
+pub(crate) fn label_volatility_slopes<'py>(
     py: Python<'py>,
     market: &Market,
     underlying: &str,
@@ -400,7 +438,8 @@ AmericanOption {
     /// Arguments are those of `EuropeanOption`.
     #[new]
     #[pyo3(signature = (underlying, kind, *, strike, expiry, quantity=1.0, discount_curve=None,
-        finite_differences=None))]
+        finite_differences=None, paid_in=None, fx=None, fx_rate=1.0))]
+    #[allow(clippy::too_many_arguments)]
     fn new(
         underlying: &str,
         kind: &str,
@@ -409,10 +448,27 @@ AmericanOption {
         quantity: f64,
         discount_curve: Option<String>,
         finite_differences: Option<Bound<'_, FiniteDifferences>>,
+        paid_in: Option<&str>,
+        fx: Option<&str>,
+        fx_rate: f64,
     ) -> PyResult<Self> {
         let (kind, expiry) = (read_kind(kind)?, read_date(expiry)?);
         let option = oxi_ito::AmericanOption::new(underlying, kind, strike, expiry);
-        Ok(Self(with_terms!(option.map_err(raise)?, quantity, discount_curve, finite_differences)))
+        let option = with_terms!(option.map_err(raise)?, quantity, discount_curve, finite_differences);
+        Ok(Self(with_payout!(option, paid_in, fx, fx_rate)))
+    }
+
+    /// How the value depends on the exchange rate, for an option with `paid_in`.
+    fn quanto_risk(&self, py: Python<'_>, market: &Market) -> PyResult<QuantoRisk> {
+        let risk = py.detach(|| self.0.quanto_risk(&market.0));
+        risk.map(QuantoRisk).map_err(raise)
+    }
+
+    /// The currency in which it is paid, the exchange rate and the fixed rate, or `None`.
+    #[getter]
+    fn paid_in(&self) -> Option<(String, String, f64)> {
+        let (currency, fx, rate) = self.0.payout()?;
+        Some((currency.code().to_owned(), fx.to_owned(), rate))
     }
 
     /// "call" or "put".
@@ -567,7 +623,7 @@ BarrierOption {
     #[pyo3(signature = (
         underlying, kind, knock, *, strike, expiry, lower=None, upper=None, rebate=0.0,
         rebate_paid="touch", watched="continuously", quantity=1.0, discount_curve=None,
-        finite_differences=None
+        finite_differences=None, paid_in=None, fx=None, fx_rate=1.0
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -584,6 +640,9 @@ BarrierOption {
         quantity: f64,
         discount_curve: Option<String>,
         finite_differences: Option<Bound<'_, FiniteDifferences>>,
+        paid_in: Option<&str>,
+        fx: Option<&str>,
+        fx_rate: f64,
     ) -> PyResult<Self> {
         let (kind, expiry) = (read_kind(kind)?, read_date(expiry)?);
         let knock = knock.parse().map_err(raise)?;
@@ -596,7 +655,21 @@ BarrierOption {
         } else {
             option
         };
-        Ok(Self(with_terms!(option, quantity, discount_curve, finite_differences)))
+        let option = with_terms!(option, quantity, discount_curve, finite_differences);
+        Ok(Self(with_payout!(option, paid_in, fx, fx_rate)))
+    }
+
+    /// How the value depends on the exchange rate, for an option with `paid_in`.
+    fn quanto_risk(&self, py: Python<'_>, market: &Market) -> PyResult<QuantoRisk> {
+        let risk = py.detach(|| self.0.quanto_risk(&market.0));
+        risk.map(QuantoRisk).map_err(raise)
+    }
+
+    /// The currency in which it is paid, the exchange rate and the fixed rate, or `None`.
+    #[getter]
+    fn paid_in(&self) -> Option<(String, String, f64)> {
+        let (currency, fx, rate) = self.0.payout()?;
+        Some((currency.code().to_owned(), fx.to_owned(), rate))
     }
 
     /// "call" or "put".
@@ -1372,6 +1445,35 @@ impl OptionValue {
         format!(
             "OptionValue(npv={}, delta={}, gamma={}, vega={}, theta={})",
             v.npv, v.delta, v.gamma, v.vega, v.theta
+        )
+    }
+}
+
+/// How the value of an option paid in another currency depends on the exchange rate, for
+/// the whole quantity.
+#[pyclass(frozen, module = "oxi_ito")]
+pub(crate) struct QuantoRisk(oxi_ito::QuantoRisk);
+
+#[pymethods]
+impl QuantoRisk {
+    /// Change in value per unit of volatility of the exchange rate.
+    #[getter]
+    fn fx_vega(&self) -> f64 {
+        self.0.fx_vega
+    }
+
+    /// Change in value per unit of correlation between the underlying and the exchange
+    /// rate, as the market has it.
+    #[getter]
+    fn correlation(&self) -> f64 {
+        self.0.correlation
+    }
+
+    fn __repr__(&self) -> String {
+        let r = &self.0;
+        format!(
+            "QuantoRisk(fx_vega={}, correlation={})",
+            r.fx_vega, r.correlation
         )
     }
 }

@@ -35,6 +35,14 @@ pub enum Error {
     /// The market has no volatility for this underlying.
     #[error("the market has no volatility for {0:?}")]
     MissingVolatility(String),
+    /// The market has no correlation between these two underlyings.
+    #[error("the market has no correlation between {first:?} and {second:?}")]
+    MissingCorrelation {
+        /// Name of one underlying.
+        first: String,
+        /// Name of the other.
+        second: String,
+    },
     /// No volatility gives this option price.
     #[error("{0}")]
     ImpossiblePrice(String),
@@ -66,6 +74,7 @@ impl Error {
             Self::MissingUnderlying(_) => 8,
             Self::MissingVolatility(_) => 9,
             Self::ImpossiblePrice(_) => 10,
+            Self::MissingCorrelation { .. } => 11,
         }
     }
 

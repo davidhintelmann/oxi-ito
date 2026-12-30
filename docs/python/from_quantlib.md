@@ -83,7 +83,13 @@ oxi-ito uses its own names. Two ideas differ most:
 | `ql.ContinuousFixedLookbackOption(extreme, payoff, exercise)` | `LookbackOption("ACME", "call", strike=k, expiry=d, extreme=extreme)` |
 | `ql.ContinuousFloatingLookbackOption(extreme, ql.FloatingTypePayoff(ql.Option.Call), exercise)` | the same without `strike` |
 | `ql.VarianceSwap(ql.Position.Long, variance, notional, start, end)` and `ql.ReplicatingVarianceSwapEngine(...)` | `VarianceSwap("ACME", strike=volatility, dates=dates, quantity=notional)`; the strike is a volatility, and strikes for the replication are not needed |
-| the same with `ql.BermudanExercise(dates)` | `BermudanOption("ACME", "put", strike=k, exercise_dates=dates)` |
+| `ql.BasketOption(ql.MaxBasketPayoff(payoff), exercise)` and `ql.StulzEngine(p1, p2, rho)` | `RainbowOption("ACME", "BOLT", "call", pick="best", strike=k, expiry=d)`, with `market.with_correlation("ACME", "BOLT", rho)`; `pick="worst"` for `MinBasketPayoff` |
+| `ql.SpreadBasketPayoff(payoff)` with `ql.KirkEngine(...)` or `ql.BjerksundStenslandSpreadEngine(...)` | `SpreadOption("ACME", "BOLT", "call", strike=k, expiry=d, method="kirk")` or `"bjerksund-stensland"`. Those engines take futures prices; here, spot prices and curves give the forwards |
+| `ql.AverageBasketPayoff(payoff, weights)` with `ql.ChoiBasketEngine(processes, rho)` | `BasketOption({"ACME": 0.6, "BOLT": 0.4}, "call", strike=k, expiry=d)` |
+| `ql.QuantoVanillaOption(...)` with `ql.QuantoEuropeanEngine(process, foreign, fx_vol, rho)` | `EuropeanOption(..., paid_in="EUR", fx="EURUSD")`, with the pair, its volatility and its correlation in the market. QuantLib's correlation is with the price of the underlying's currency, so its sign is the opposite if the option is paid in the pair's first currency |
+| `ql.QuantoBarrierOption(...)`, `ql.FdmQuantoHelper(...)` | the same arguments of `BarrierOption` and `AmericanOption` |
+| `option.qvega()`, `option.qlambda()` | `option.quanto_risk(market)`, then `.fx_vega`, `.correlation` |
+| `ql.VanillaOption(payoff, ql.BermudanExercise(dates))` | `BermudanOption("ACME", "put", strike=k, exercise_dates=dates)` |
 | `ql.FdBlackScholesVanillaEngine(process, 200, 200)`, `ql.FdBlackScholesBarrierEngine(...)` | `finite_differences=FiniteDifferences(steps=200, prices=200)` when creating the option |
 | `ql.FdBlackScholesVanillaEngine(process, ql.DividendVector(dates, amounts))` | `market.with_underlying("ACME", 100.0, ..., cash_dividends={d: amount})` |
 | `cashDividendModel=ql.FdBlackScholesVanillaEngine.Escrowed` | the same with volatilities by strike, which are read that way |
@@ -115,6 +121,8 @@ swap.price(market.with_quote("ESTR", "10Y", 0.0340)).npv
 ## Not available yet
 
 - Barriers on American options.
+- American options on several underlyings, and finite differences for them.
+- Quanto options other than European, American and barrier options.
 - Asian options with an average strike, and on continuous averages.
 - Lookback options that watch only a part of their life.
 - Local volatility from a function of your own together with cash dividends.

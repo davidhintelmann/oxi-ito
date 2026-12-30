@@ -12,6 +12,7 @@ use crate::curve::View;
 use crate::engine::gradient;
 use crate::error::finite;
 use crate::finite_difference::{FiniteDifferenceEngine, no_quotes};
+use crate::quanto::Quanto;
 use crate::underlying::Dividends;
 use crate::{Error, Market, OptionValue, Result, Underlying};
 
@@ -35,6 +36,8 @@ pub(crate) struct Contract {
     pub(crate) discount_curve: Option<String>,
     /// Set if the option is to be valued on a grid.
     pub(crate) engine: Option<FiniteDifferenceEngine>,
+    /// Set if the option is paid in another currency than its underlying's.
+    pub(crate) quanto: Option<Quanto>,
 }
 
 /// The market as a formula sees it, on the day the spot price is paid.
@@ -98,6 +101,9 @@ struct Setting<'a> {
     years: f64,
     /// Square root of the years from one weekday to the next.
     root_day: f64,
+    /// How much the carry falls for each unit of deviation, for payouts in another
+    /// currency.
+    pull: f64,
 }
 
 /// Whether a day, counted from 1970-01-01, is a weekday.
@@ -126,6 +132,7 @@ impl Contract {
             quantity: 1.0,
             discount_curve: None,
             engine: None,
+            quanto: None,
         }
     }
 
@@ -134,10 +141,17 @@ impl Contract {
         Ok(())
     }
 
-    pub(crate) fn curve_name<'a>(&'a self, underlying: &'a Underlying) -> &'a str {
-        self.discount_curve
-            .as_deref()
-            .unwrap_or(underlying.discount_curve())
+    /// Name of the curve on which the option is discounted.
+    pub(crate) fn curve_name<'a>(
+        &'a self,
+        market: &'a Market,
+        underlying: &'a Underlying,
+    ) -> Result<&'a str> {
+        match (&self.discount_curve, &self.quanto) {
+            (Some(name), _) => Ok(name),
+            (None, None) => Ok(underlying.discount_curve()),
+            (None, Some(quanto)) => quanto.curve_name(market),
+        }
     }
 
     /// The grid to use, if there is one or if only a grid will do.
@@ -183,7 +197,7 @@ impl Contract {
         let underlying = market.underlying(&self.underlying)?;
         self.refuse_cash(market, underlying)?;
         let end = underlying.settlement(self.expiry)?;
-        let discount = market.curve(self.curve_name(underlying))?;
+        let discount = market.curve(self.curve_name(market, underlying)?)?;
         let initial = match underlying.pair() {
             None => 1.0,
             Some(_) => discount.discount(underlying.spot_date(market)?)?,
@@ -201,6 +215,7 @@ impl Contract {
             skew: 0.0,
             years,
             root_day: (years / f64::from(days)).sqrt(),
+            pull: 0.0,
         })
     }
 
@@ -209,6 +224,9 @@ impl Contract {
         let strike = formula.volatility_strike(set.underlying.spot());
         let at = |strike| market.volatility(&self.underlying, self.expiry, Some(strike));
         set.volatility = at(strike)?;
+        if let Some(pull) = self.pull(market)? {
+            set.pull = pull.size();
+        }
         if formula.needs_skew() {
             let change = at(strike * (1.0 + APART))? - at(strike * (1.0 - APART))?;
             set.skew = change / (2.0 * APART * strike);
@@ -230,7 +248,19 @@ impl Contract {
         }
         let set = self.setting(formula, market)?;
         let value = formula.value(&set.terms(|x, _| x))?;
-        Ok(self.quantity * set.initial * value)
+        Ok(self.units() * set.initial * value)
+    }
+
+    /// Inputs of a formula.
+    pub(crate) fn terms(&self, formula: &impl Formula, market: &Market) -> Result<Terms<f64>> {
+        Ok(self.setting(formula, market)?.terms(|x, _| x))
+    }
+
+    /// Derivative of the value with respect to [`Setting::pull`].
+    pub(crate) fn pull_slope(&self, formula: &impl Formula, market: &Market) -> Result<f64> {
+        let set = self.setting(formula, market)?;
+        let [_, carry, ..] = self.curved(formula, &set)?.slopes();
+        Ok(-self.units() * set.initial * carry * set.volatility * set.years.sqrt())
     }
 
     fn curved(&self, formula: &impl Formula, set: &Setting) -> Result<Curved<DIRECTIONS>> {
@@ -245,7 +275,7 @@ impl Contract {
         let set = self.setting(formula, market)?;
         let value = self.curved(formula, &set)?;
         let [delta, carry, interest, deviation, other] = value.slopes();
-        let scale = self.quantity * set.initial;
+        let scale = self.units() * set.initial;
         let root = set.years.sqrt();
         let start = set.underlying.spot_date(market)?;
 
@@ -261,7 +291,9 @@ impl Contract {
             } else {
                 0.0
             };
-            -(rates + 0.5 * (spread + skew)) / set.years
+            // The deviation moves the carry too, which falls evenly over time.
+            let pulled = -carry * set.pull * set.volatility * root;
+            -(rates + 0.5 * (spread + skew + pulled)) / set.years
         } else {
             0.0
         };
@@ -273,7 +305,7 @@ impl Contract {
         let growth = set.underlying.discount_curve();
         let growth_years = set.underlying.years_from_spot(market, growth, set.end)?;
         let dividend_years = set.underlying.dividend_years(market, set.end)?;
-        let curve = market.curve(self.curve_name(set.underlying))?;
+        let curve = market.curve(self.curve_name(market, set.underlying)?)?;
         let (to_spot, to_end) = match set.underlying.pair() {
             None => (0.0, curve.time(set.end)),
             Some(_) => (curve.time(start), curve.time(set.end)),
@@ -294,7 +326,7 @@ impl Contract {
         let set = self.setting(formula, market)?;
         let value = self.curved(formula, &set)?;
         let [_, carry, interest, deviation, other] = value.slopes();
-        let scale = self.quantity * set.initial;
+        let scale = self.units() * set.initial;
         let root = set.years.sqrt();
         let (daily, skew) = if formula.needs_skew() {
             (0.0, other * root)
@@ -321,7 +353,11 @@ impl Contract {
         }
         let exposure = self.exposure(formula, market)?;
         let strike = formula.volatility_strike(market.underlying(&self.underlying)?.spot());
-        self.follow_curve(&exposure, strike, market, curve)
+        let mut slopes = self.follow_curve(&exposure, strike, market, curve)?;
+        self.follow_fx(&mut slopes, market, curve, || {
+            self.quanto_risk(formula, market)
+        })?;
+        Ok(slopes)
     }
 
     pub(crate) fn volatility_sensitivities(
@@ -364,7 +400,7 @@ impl Contract {
             Dividends::Yield(_) => growth,
             Dividends::Curve(name) => name,
         };
-        let names = [growth, dividends, self.curve_name(underlying)];
+        let names = [growth, dividends, self.curve_name(market, underlying)?];
         let own = |i: usize, date: Date| Ok::<_, Error>(market.curve(names[i])?.time(date));
         let (start, end) = (
             underlying.spot_date(market)?,
@@ -460,11 +496,16 @@ impl Setting<'_> {
     /// the skew and the daily deviation share one because no formula uses both.
     fn terms<T: Real>(&self, lift: impl Fn(f64, usize) -> T) -> Terms<T> {
         let root = self.years.sqrt();
+        let deviation = lift(self.volatility * root, 3);
+        let mut carry = lift(self.carry, 1);
+        if self.pull != 0.0 {
+            carry = carry - deviation * self.pull;
+        }
         Terms {
             spot: lift(self.underlying.spot(), 0),
-            carry: lift(self.carry, 1),
+            carry,
             interest: lift(self.interest, 2),
-            deviation: lift(self.volatility * root, 3),
+            deviation,
             daily: lift(self.volatility * self.root_day, 4),
             skew: lift(self.skew * root, 4),
         }

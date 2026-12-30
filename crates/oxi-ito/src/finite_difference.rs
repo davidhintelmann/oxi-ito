@@ -15,6 +15,7 @@ use crate::course::{Course, Extreme, POINTS, slope_at, untouched};
 use crate::curve::View;
 use crate::engine::gradient;
 use crate::grid::{Claim, Event, Exercise, Knocked, Mesh, Moment, Spread, Step, Target, calibrate};
+use crate::quanto::{Pull, QuantoRisk};
 use crate::rest::{rest_variance, too_much};
 use crate::underlying::Dividends;
 use crate::{Error, Market, OptionKind, OptionValue, Result, Underlying, Volatility};
@@ -483,6 +484,8 @@ struct Source<'a, T> {
     shift: T,
     /// Whether quotes or curves carry derivatives that volatility has to follow.
     lift: bool,
+    /// [`Pull::size`], for payouts in another currency.
+    pull: T,
 }
 
 /// A grid solution.
@@ -516,6 +519,7 @@ struct Job<'a> {
     /// Dividends whose value is taken out of the price before volatility applies. There
     /// are none unless volatility was quoted by strike.
     known: Vec<(i32, f64)>,
+    pull: Option<Pull>,
 }
 
 /// Market data on dividends that are known, in the number type of a calculation.
@@ -601,11 +605,12 @@ impl<'a> Job<'a> {
                     Dividends::Yield(_) => growth,
                     Dividends::Curve(name) => name,
                 },
-                contract.curve_name(underlying),
+                contract.curve_name(market, underlying)?,
             ],
             days: days(contract.expiry),
             dividends,
             known,
+            pull: contract.pull(market)?,
         })
     }
 
@@ -957,6 +962,10 @@ impl<'a> Job<'a> {
         let reach = 5.5 * deviation + 0.5 * deviation * deviation;
         low = (low.ln() - reach).exp();
         high = (high.ln() + reach).exp();
+        // Payouts in another currency make the price drift to one side.
+        let moved = (-source.pull * deviation).exp();
+        low *= moved.min(1.0);
+        high *= moved.max(1.0);
         for &centre in &centres {
             // A strike far away still counts, but only if the price can get there.
             let far = 2.0 * reach;
@@ -1036,10 +1045,28 @@ impl<'a> Job<'a> {
         let (mut start, mut growth, mut discount) = (0.0, one, one);
         let mut variance = T::from(0.0);
         let (mut steps, mut targets) = (Vec::new(), Vec::new());
+        // Without local volatility, the variance of the exchange rate runs along with that
+        // of the price.
+        let pulls = self.pull.is_some();
+        let along = if pulls && !local {
+            let all = match total {
+                Some(total) => total,
+                None => self.variances(source, whole, &strikes, seen)?[0],
+            };
+            if all.value() > 0.0 {
+                source.pull / all.sqrt()
+            } else {
+                T::from(0.0)
+            }
+        } else {
+            T::from(0.0)
+        };
         for &(day, event) in moments {
             let next_growth = self.growth(source, day)?;
             let next_discount = self.discount(source, 2, day)?;
             let mut spread = Spread::Same(0.0.into());
+            let mut fall = growth / next_growth;
+            let mut pull = Vec::new();
             let close = self.split(&known, next_growth, day, false);
             let after = self.split(&known, next_growth, day, true);
             if local {
@@ -1072,6 +1099,13 @@ impl<'a> Job<'a> {
                 };
                 let half = (next - variance) * 0.5;
                 variance = next;
+                if pulls && self.known.is_empty() {
+                    fall *= (along * half * 2.0).exp();
+                } else if pulls {
+                    let share = fall * ((along * half * 2.0).exp() - 1.0);
+                    let floor = (open.1 + close.1) * 0.5;
+                    pull = pulled(mesh, floor, |_, rest| share * rest);
+                }
                 spread = if self.known.is_empty() {
                     Spread::Same(half)
                 } else {
@@ -1090,15 +1124,31 @@ impl<'a> Job<'a> {
             }
             open = after;
             steps.push(Step {
-                fall: growth / next_growth,
+                fall,
                 discount: next_discount / discount,
                 spread,
+                pull,
                 event,
             });
             (start, growth, discount) = (day, next_growth, next_discount);
         }
         if local {
             calibrate(mesh, &mut steps, &first, &targets);
+            // Local volatility agrees with options paid in the underlying's own currency, so
+            // the pull comes on top of it.
+            for (step, target) in steps.iter_mut().zip(&targets).filter(|_| pulls) {
+                let Spread::Nodes(halves) = &step.spread else {
+                    continue;
+                };
+                step.pull = pulled(mesh, target.end.floor, |i, rest| {
+                    if halves[i].value() <= 0.0 {
+                        return 0.0.into();
+                    }
+                    let deviation = (halves[i] * 2.0).sqrt() / rest;
+                    let fall = source.pull * deviation * target.length.sqrt();
+                    step.fall * (fall.exp() - 1.0) * rest
+                });
+            }
         }
         Ok(steps)
     }
@@ -1222,8 +1272,8 @@ impl<'a> Job<'a> {
                 Some((constant, slope)) => (constant + slope * spot, slope),
                 None => part.payoff.at(spot)?,
             };
-            result.npv += self.contract.quantity * initial * part.sign * value;
-            result.delta += self.contract.quantity * initial * part.sign * slope;
+            result.npv += self.contract.units() * initial * part.sign * value;
+            result.delta += self.contract.units() * initial * part.sign * slope;
         }
         Ok(result)
     }
@@ -1242,7 +1292,7 @@ impl<'a> Job<'a> {
             return Ok(self.last()?.npv.into());
         }
         let outcome = self.solve(source)?;
-        Ok(outcome.value * self.initial(source)? * self.contract.quantity)
+        Ok(outcome.value * self.initial(source)? * self.contract.units())
     }
 
     fn plain(&self) -> Source<'_, f64> {
@@ -1253,6 +1303,7 @@ impl<'a> Job<'a> {
             quotes: self.surface.values().to_vec(),
             shift: 0.0,
             lift: false,
+            pull: self.pull_size(),
         }
     }
 
@@ -1274,6 +1325,7 @@ impl<'a> Job<'a> {
             quotes: self.surface.values().iter().map(|&q| q.into()).collect(),
             shift: Dual::variable(0.0, 2),
             lift: false,
+            pull: self.pull_size().into(),
         }
     }
 
@@ -1283,7 +1335,7 @@ impl<'a> Job<'a> {
         }
         let source = self.shifted();
         let outcome = self.solve(&source)?;
-        let quantity = self.contract.quantity;
+        let quantity = self.contract.units();
         let total = outcome.value * self.initial(&source)? * quantity;
         let scale = quantity * self.initial(&self.plain())?;
         let [rho, dividend_rho, vega] = total.slopes();
@@ -1330,7 +1382,31 @@ impl<'a> Job<'a> {
         };
         let (delta, gamma) = outcome.held.unwrap_or((outcome.delta, outcome.gamma));
         let rates = (carry * spot * delta - interest * outcome.value.value()) * share;
-        Ok(-(rates / years + 0.5 * variance * (spot - floor).powi(2) * gamma))
+        let pull = source.pull * (variance / years).sqrt() * (spot - floor) * delta;
+        Ok(pull - (rates / years + 0.5 * variance * (spot - floor).powi(2) * gamma))
+    }
+
+    fn pull_size(&self) -> f64 {
+        self.pull.map_or(0.0, |p| p.size())
+    }
+
+    fn quanto_risk(&self) -> Result<QuantoRisk> {
+        let Some(pull) = self.pull.filter(|_| self.days > 0) else {
+            return Ok(QuantoRisk::default());
+        };
+        let rate = self.underlying.dividend_yield().unwrap_or(0.0);
+        let total = self.total::<Dual<1>>(&Source {
+            discount: Box::new(|i, time| {
+                let curve = self.market.curve(self.curves[i])?;
+                curve.discount_at(time).map(Dual::from)
+            }),
+            kept: Box::new(move |years| (-rate * years).exp().into()),
+            quotes: self.surface.values().iter().map(|&q| q.into()).collect(),
+            shift: 0.0.into(),
+            lift: false,
+            pull: Dual::variable(pull.size(), 0),
+        })?;
+        Ok(QuantoRisk::new(&pull, total.derivative(0)))
     }
 
     fn quote_sensitivities(&self, curve: &str) -> Result<Vec<f64>> {
@@ -1342,6 +1418,7 @@ impl<'a> Job<'a> {
                 quotes: self.surface.values().iter().map(|&q| q.into()).collect(),
                 shift: 0.0.into(),
                 lift: true,
+                pull: self.pull_size().into(),
             })
         })
     }
@@ -1364,12 +1441,27 @@ impl<'a> Job<'a> {
                 quotes: values.iter().enumerate().map(lift).collect(),
                 shift: 0.0.into(),
                 lift: true,
+                pull: self.pull_size().into(),
             })?;
             result.extend(total.slopes());
         }
         result.truncate(values.len());
         Ok(result)
     }
+}
+
+/// An amount at each node by which the price falls, given the part of the price above a
+/// floor that does not vary.
+fn pulled<T: Real>(mesh: &Mesh, floor: T, one: impl Fn(usize, T) -> T) -> Vec<T> {
+    let at = |(i, &price): (usize, &f64)| {
+        let rest = -floor + price;
+        if rest.value() > 0.0 {
+            one(i, rest)
+        } else {
+            0.0.into()
+        }
+    };
+    mesh.prices.iter().enumerate().map(at).collect()
 }
 
 /// Weights of the fine and the coarse solution.
@@ -1477,7 +1569,22 @@ pub(crate) fn quote_sensitivities(
     if contract.expiry < market.as_of() {
         return Ok(vec![0.0; market.quote_count(curve)?]);
     }
-    Job::new(option, contract, engine, market)?.quote_sensitivities(curve)
+    let job = Job::new(option, contract, engine, market)?;
+    let mut slopes = job.quote_sensitivities(curve)?;
+    contract.follow_fx(&mut slopes, market, curve, || job.quanto_risk())?;
+    Ok(slopes)
+}
+
+pub(crate) fn quanto_risk(
+    option: &impl Gridded,
+    contract: &Contract,
+    engine: FiniteDifferenceEngine,
+    market: &Market,
+) -> Result<QuantoRisk> {
+    if contract.expiry < market.as_of() {
+        return Ok(QuantoRisk::default());
+    }
+    Job::new(option, contract, engine, market)?.quanto_risk()
 }
 
 pub(crate) fn volatility_sensitivities(

@@ -18,8 +18,9 @@
 //! EURIBOR swaps, bonds, deposits, forward rate agreements and futures, on one or
 //! several curves, and European, American, Bermudan, digital, touch, barrier,
 //! Asian and lookback options and variance swaps on shares, indices and currencies, with
-//! volatility by expiry, strike or delta. A [`FiniteDifferenceEngine`] adds cash dividends, local volatility and
-//! payoffs of your own.
+//! volatility by expiry, strike or delta. Options can also depend on several underlyings,
+//! or be paid in another currency at a fixed rate. A [`FiniteDifferenceEngine`] adds cash
+//! dividends, local volatility and payoffs of your own.
 //!
 //! # Usage
 //!
@@ -62,12 +63,14 @@ mod arbitrage;
 mod asian;
 mod average;
 mod barrier;
+mod basket;
 mod batch;
 mod bermudan;
 mod black;
 mod bond;
 mod bootstrap;
 mod contract;
+mod correlation;
 mod course;
 mod currency;
 mod curve;
@@ -76,9 +79,11 @@ mod early_exercise;
 mod engine;
 mod error;
 mod finite_difference;
+mod follow;
 mod fx;
 mod grid;
 mod index;
+mod joint;
 mod lookback;
 mod market;
 mod money_market;
@@ -86,6 +91,7 @@ mod option;
 mod path;
 mod payoff;
 mod plan;
+mod quanto;
 mod repair;
 mod rest;
 mod smile;
@@ -102,6 +108,9 @@ pub use american::{AmericanEngine, AmericanOption};
 pub use arbitrage::{Arbitrage, ArbitrageKind};
 pub use asian::{AsianEngine, AsianOption};
 pub use barrier::{Barrier, BarrierEngine, BarrierOption, Knock, TouchOption};
+pub use basket::{
+    BasketOption, BasketValue, PairRisk, RainbowOption, SpreadEngine, SpreadOption, UnderlyingRisk,
+};
 pub use batch::{Instrument, price_many, scenarios};
 pub use bermudan::BermudanOption;
 pub use black::{OptionKind, black_price, black_volatility};
@@ -119,6 +128,7 @@ pub use market::Market;
 pub use money_market::{Deposit, DepositValue, Fra, FraValue, FutureValue, RateFuture};
 pub use option::{BlackScholesEngine, EuropeanOption, OptionValue};
 pub use payoff::PayoffOption;
+pub use quanto::QuantoRisk;
 pub use smile::{Butterfly, DeltaSmile};
 pub use spec::{CurveInput, CurveSpec, OisCurve, TermCurve};
 pub use swap::{OvernightSwap, Side};
@@ -163,6 +173,11 @@ const _: () = {
     shared::<VarianceSwap>();
     shared::<FiniteDifferenceEngine>();
     shared::<OptionValue>();
+    shared::<QuantoRisk>();
+    shared::<RainbowOption>();
+    shared::<SpreadOption>();
+    shared::<BasketOption>();
+    shared::<BasketValue>();
     shared::<Underlying>();
     shared::<Volatility>();
     shared::<FxPair>();

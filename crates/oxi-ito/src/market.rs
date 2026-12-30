@@ -10,6 +10,7 @@ use oxi_ito_time::{Date, DayCount};
 
 use crate::bootstrap::{Blocks, BuiltCurve, CurvePlan, quoted_clock};
 use crate::contract::check_level;
+use crate::correlation::Correlations;
 use crate::engine::clock;
 use crate::error::finite;
 use crate::plan::Clock;
@@ -97,6 +98,7 @@ struct Data {
     prices: BTreeMap<String, Arc<Fixings>>,
     underlyings: BTreeMap<String, Underlying>,
     volatilities: BTreeMap<String, Surface>,
+    correlations: Arc<Correlations>,
 }
 
 impl Data {
@@ -212,6 +214,7 @@ impl Market {
             prices: BTreeMap::new(),
             underlyings: BTreeMap::new(),
             volatilities: BTreeMap::new(),
+            correlations: Arc::default(),
         }))
     }
 
@@ -420,6 +423,51 @@ impl Market {
     pub fn with_volatility_quotes(&self, underlying: &str, quotes: &[f64]) -> Result<Self> {
         let old = self.volatility_surface(underlying)?;
         self.with_volatility(underlying, old.clone().with_quotes(quotes)?)
+    }
+
+    /// Sets the correlation between two underlyings, such as shares, indices or
+    /// exchange rates.
+    ///
+    /// It is that of the logarithms of their prices, for the price of a currency in the
+    /// order in which the market quotes the [pair](crate::FxPair). See
+    /// [`with_correlations`](Self::with_correlations) for what is checked.
+    pub fn with_correlation(&self, first: &str, second: &str, value: f64) -> Result<Self> {
+        self.with_correlations(&[(first, second, value)])
+    }
+
+    /// Sets several correlations at once.
+    ///
+    /// Correlations that no prices could have are an error: if two prices each move
+    /// closely with a third, they must also move with each other. This is checked for
+    /// every group of names of which all correlations are known, once all of these are
+    /// set. To move from one set to another, change them in one call.
+    ///
+    /// ```
+    /// use oxi_ito::{Date, Market};
+    ///
+    /// let market = Market::new(Date::new(2026, 3, 16)?);
+    /// let market = market.with_correlations(&[("DAX", "SX5E", 0.95), ("DAX", "SPX", 0.7)])?;
+    /// assert_eq!(market.correlation("SX5E", "DAX")?, 0.95);
+    /// assert!(market.with_correlation("SX5E", "SPX", 0.2).is_err());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn with_correlations(&self, correlations: &[(&str, &str, f64)]) -> Result<Self> {
+        let all = Arc::new(self.0.correlations.with(correlations)?);
+        Ok(self.change(|m| m.correlations = all))
+    }
+
+    /// The correlation between two underlyings, in either order.
+    pub fn correlation(&self, first: &str, second: &str) -> Result<f64> {
+        let found = self.0.correlations.get(first, second);
+        found.ok_or_else(|| Error::MissingCorrelation {
+            first: first.to_owned(),
+            second: second.to_owned(),
+        })
+    }
+
+    /// All correlations that were set, each once, in alphabetical order.
+    pub fn correlations(&self) -> impl Iterator<Item = (&str, &str, f64)> {
+        self.0.correlations.pairs()
     }
 
     /// The evaluation date.

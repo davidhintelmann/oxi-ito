@@ -1182,6 +1182,121 @@ def averages_and_extremes():
     return {"as_of": today.ISO(), "asian": asians, "lookback": lookbacks, "variance_swaps": swaps}
 
 
+def several_underlyings():
+    """Best and worst of two, spreads, weighted baskets and quanto options."""
+    today = ql.Date(16, 3, 2026)
+    ql.Settings.instance().evaluationDate = today
+    a365, null = ql.Actual365Fixed(), ql.NullCalendar()
+
+    def curve(rate):
+        return ql.YieldTermStructureHandle(ql.FlatForward(today, rate, a365))
+
+    def surface(vol):
+        return ql.BlackVolTermStructureHandle(ql.BlackConstantVol(today, null, vol, a365))
+
+    def process(spot, rate, dividend, vol):
+        return ql.BlackScholesMertonProcess(ql.QuoteHandle(ql.SimpleQuote(spot)), curve(dividend),
+                                            curve(rate), surface(vol))
+
+    sides = (("call", ql.Option.Call), ("put", ql.Option.Put))
+    pairs = []
+    for expiry in ("2026-06-19", "2028-03-16"):
+        for spots, dividends, vols in (((100.0, 105.0), (0.0, 0.02), (0.25, 0.3)),
+                                       ((110.0, 90.0), (0.03, 0.02), (0.3, 0.2)),
+                                       ((60.0, 95.0), (0.01, 0.0), (0.6, 0.12))):
+            models = [process(s, 0.04, q, v) for s, q, v in zip(spots, dividends, vols)]
+            for rho in (-0.95, -0.3, 0.0, 0.5, 0.9, 0.99):
+                engines = {"stulz": ql.StulzEngine(*models, rho),
+                           "kirk": ql.KirkEngine(*models, rho),
+                           "bjerksund_stensland": ql.BjerksundStenslandSpreadEngine(*models, rho)}
+                for kind, side in sides:
+                    case = {"expiry": expiry, "rate": 0.04, "spots": spots,
+                            "dividend_yields": dividends, "volatilities": vols,
+                            "correlation": rho, "kind": kind}
+
+                    def value(payoff, strike, engine):
+                        plain = ql.PlainVanillaPayoff(side, strike)
+                        option = ql.BasketOption(payoff(plain),
+                                                 ql.EuropeanExercise(date_of(expiry)))
+                        option.setPricingEngine(engines[engine])
+                        return option.NPV()
+
+                    case["best"] = [[k, value(ql.MaxBasketPayoff, k, "stulz")]
+                                    for k in (75.0, 100.0, 130.0)]
+                    case["worst"] = [[k, value(ql.MinBasketPayoff, k, "stulz")]
+                                     for k in (60.0, 90.0, 110.0)]
+                    for engine in ("kirk", "bjerksund_stensland"):
+                        case[engine] = [[k, value(ql.SpreadBasketPayoff, k, engine)]
+                                        for k in (0.0, 5.0, 25.0)]
+                    pairs.append(case)
+
+    # Correlations of a book of four, from QuantLib's test-suite/basketoption.cpp.
+    rho = [[1.0, 0.5, 0.35, 0.35], [0.5, 1.0, 0.5, 0.6], [0.35, 0.5, 1.0, -0.1],
+           [0.35, 0.6, -0.1, 1.0]]
+    spots, vols, dividends = [80.0, 120.0, 100.0, 100.0], [0.3, 0.4, 0.2, 0.35], \
+        [0.01, 0.03, 0.07, 0.04]
+    baskets = []
+    for weights, strikes in (([0.25, 0.25, 0.25, 0.25], (70.0, 100.0, 140.0)),
+                             ([2.0, 1.0, -1.0, -1.5], (-20.0, 0.0, 30.0)),
+                             ([1.0, -1.0], (-45.0, -40.0, 5.0))):
+        n = len(weights)
+        models = [process(*x) for x in zip(spots[:n], [0.03] * n, dividends, vols)]
+        matrix = ql.Matrix(n, n)
+        for i in range(n):
+            for j in range(n):
+                matrix[i][j] = rho[i][j]
+        engine = ql.ChoiBasketEngine(models, matrix, 30.0, 200000, True, True)
+        for strike in strikes:
+            for kind, side in sides:
+                option = ql.BasketOption(
+                    ql.AverageBasketPayoff(ql.PlainVanillaPayoff(side, strike), ql.Array(weights)),
+                    ql.EuropeanExercise(date_of("2027-09-16")))
+                option.setPricingEngine(engine)
+                baskets.append({"weights": weights, "strike": strike, "kind": kind,
+                                "npv": option.NPV()})
+
+    scheme = ql.QdFpTanhSinhIterationScheme(25, 30, 1e-10)
+    quantos = []
+    for expiry in ("2026-06-19", "2028-03-16"):
+        date = date_of(expiry)
+        for paid, own, dividend, vol, fx_vol, corr in (
+                (0.02, 0.045, 0.01, 0.2, 0.1, 0.3), (0.05, 0.01, 0.0, 0.45, 0.15, -0.7),
+                (0.03, 0.03, 0.04, 0.3, 0.08, 1.0)):
+            model = process(100.0, paid, dividend, vol)
+            rates = (curve(own), surface(fx_vol), ql.QuoteHandle(ql.SimpleQuote(corr)))
+            # The same growth from a dividend yield, as QuantLib's precise engine for American
+            # options has no quanto version.
+            same = process(100.0, paid, dividend + paid - own + corr * vol * fx_vol, vol)
+            for kind, side in sides:
+                for strike in (85.0, 100.0, 120.0):
+                    payoff = ql.PlainVanillaPayoff(side, strike)
+                    case = {"expiry": expiry, "payout_rate": paid, "rate": own,
+                            "dividend_yield": dividend, "volatility": vol,
+                            "fx_volatility": fx_vol, "correlation": corr, "kind": kind,
+                            "strike": strike}
+                    option = ql.QuantoVanillaOption(payoff, ql.EuropeanExercise(date))
+                    option.setPricingEngine(ql.QuantoEuropeanEngine(model, *rates))
+                    case["european"] = {
+                        "npv": option.NPV(), "delta": option.delta(), "gamma": option.gamma(),
+                        "vega": option.vega(), "fx_vega": option.qvega(),
+                        "correlation": option.qlambda(), "rho": option.rho() + option.qrho(),
+                        "dividend_rho": option.dividendRho()}
+                    option = ql.VanillaOption(payoff, ql.AmericanExercise(today, date))
+                    option.setPricingEngine(ql.QdFpAmericanEngine(same, scheme))
+                    case["american"] = option.NPV()
+                    for name, barrier, level in (("above_80", ql.Barrier.DownOut, 80.0),
+                                                 ("below_130", ql.Barrier.UpOut, 130.0)):
+                        option = ql.QuantoBarrierOption(barrier, level, 1.5, payoff,
+                                                        ql.EuropeanExercise(date))
+                        option.setPricingEngine(ql.QuantoBarrierEngine(model, *rates))
+                        case[name] = option.NPV()
+                    quantos.append(case)
+    return {"as_of": today.ISO(), "pairs": pairs,
+            "basket": {"expiry": "2027-09-16", "rate": 0.03, "spots": spots, "volatilities": vols,
+                       "dividend_yields": dividends, "correlations": rho, "cases": baskets},
+            "quantos": quantos}
+
+
 def close(a, b):
     """Compare nested JSON values, allowing tiny numeric noise."""
     if isinstance(a, dict) and isinstance(b, dict):
@@ -1201,7 +1316,7 @@ def main():
     for build in (calendars, day_counts, advances, schedules, general_schedules, flat, bootstrap,
                   indexes, overnight, curves, money_market, bonds, european_options,
                   volatility_surfaces, digital_and_barrier_options, american_options,
-                  finite_differences, averages_and_extremes):
+                  finite_differences, averages_and_extremes, several_underlyings):
         path = OUT / f"{build.__name__}.json"
         data = {"quantlib_version": ql.__version__, "script": "tools/generate_fixtures.py",
                 "data": build()}

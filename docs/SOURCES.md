@@ -185,9 +185,23 @@ and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
 | Dividends in variance swaps | [variance_swap.rs](../crates/oxi-ito/src/variance_swap.rs) | S. White, ["Equity Variance Swaps with Dividends"](https://quant.opengamma.io/Equity-Variance-Swaps-with-Dividends-OpenGamma.pdf), OpenGamma. That the close before the ex-date is lowered by the dividend, if the parties agree so: [GlobalCapital](https://www.globalcapital.com/article/k65fp0vccs2x/streamlining-variance-swaps-trading-standardizing-documentation-in-the-interdealer-market) |
 | Caps and jumps in variance swaps | [variance_swap.rs](../crates/oxi-ito/src/variance_swap.rs) | Original to oxi-ito: Black's formula on the variance, and the squared less the hedged part of a jump. Checked against integrals and a model with known jumps |
 | Averages and extremes on a grid | [course.rs](../crates/oxi-ito/src/course.rs) | Original to oxi-ito. Checked against closed forms, integrals and a simulation |
+| Best or worst of two prices | [joint.rs](../crates/oxi-ito/src/joint.rs) | R. Stulz, ["Options on the minimum or the maximum of two risky assets"](https://econpapers.repec.org/RePEc:eee:jfinec:v:10:y:1982:i:2:p:161-185), Journal of Financial Economics 10 (1982) |
+| Spreads | [joint.rs](../crates/oxi-ito/src/joint.rs) | P. Bjerksund and G. Stensland, ["Closed form spread option valuation"](https://ideas.repec.org/a/taf/quantf/v14y2014i10p1785-1794.html), Quantitative Finance 14 (2014); E. Kirk, "Correlation in the energy markets", in "Managing Energy Price Risk" (1995), as implemented in QuantLib |
+| Weighted baskets | [joint.rs](../crates/oxi-ito/src/joint.rs) | J. Choi, as for averages. The choice of the first factor and of the number of points is original to oxi-ito |
+| Two normal variables | [bivariate.rs](../crates/oxi-ito-math/src/bivariate.rs) | D. Owen, "Tables for computing bivariate normal probabilities", Annals of Mathematical Statistics 27 (1956), as described [here](https://en.wikipedia.org/wiki/Owen%27s_T_function) |
+| Payment in another currency | [quanto.rs](../crates/oxi-ito/src/quanto.rs) | The growth of the price falls by the correlation times both volatilities, as described [here](https://en.wikipedia.org/wiki/Quanto). Checked against QuantLib and two values published by E. Haug |
 
 ### Please check by hand
 
+- [ ] Options on several underlyings read one volatility for each: at the forward for baskets
+  and spreads, and at the strike for the best and worst of two. That is a choice of oxi-ito,
+  in [basket.rs](../crates/oxi-ito/src/basket.rs), and has no source. Compare it with what
+  your desk does. The papers of Stulz, Kirk, Bjerksund and Stensland, and Owen were not read
+  in full, and no page was found that confirms the title of Kirk's chapter.
+- [ ] For options paid in another currency, the volatility of the exchange rate is taken at
+  its forward, and a correlation holds for the whole time up to expiry. Smiles of the exchange
+  rate change real prices further. Check with a dealer's quote that the sign of the
+  correlation is what you expect.
 - [ ] The strike whose volatility is used for Asian and lookback options is a choice of
   oxi-ito, in [asian.rs](../crates/oxi-ito/src/asian.rs) and
   [lookback.rs](../crates/oxi-ito/src/lookback.rs). Of the papers on averages, lookbacks and

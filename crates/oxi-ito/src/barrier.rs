@@ -12,6 +12,7 @@ use crate::black::black;
 use crate::contract::{Contract, Formula, Terms, check_level, option_methods};
 use crate::error::finite;
 use crate::finite_difference::{Gridded, Levels, Part, Profile};
+use crate::quanto::quanto_methods;
 use crate::walk::{Edge, Walk};
 use crate::{Error, Market, OptionKind, OptionValue, Payout, PricingEngine, Result};
 
@@ -355,6 +356,7 @@ impl BarrierOption {
 }
 
 option_methods!(BarrierOption);
+quanto_methods!(BarrierOption);
 
 impl Gridded for BarrierOption {
     fn parts(&self) -> Vec<Part> {

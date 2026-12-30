@@ -3,12 +3,16 @@
 // options and corporate liabilities" (1973), and R. C. Merton, "Theory of
 // rational option pricing" (1973).
 
+use oxi_ito_math::Real;
 use oxi_ito_time::Date;
 
-use crate::black::slopes;
-use crate::contract::{Contract, Exposure, check_level, contract_terms, option_values};
+use crate::black::{black, slopes};
+use crate::contract::{
+    Contract, Exposure, Formula, Terms, check_level, contract_terms, option_values,
+};
 use crate::engine::PricingEngine;
 use crate::finite_difference::{Gridded, Part, Profile, implied_volatility};
+use crate::quanto::quanto_methods;
 use crate::{
     DeltaConvention, Error, FiniteDifferenceEngine, Market, OptionKind, Result, black_volatility,
 };
@@ -76,6 +80,7 @@ impl EuropeanOption {
     /// Time to expiry is measured as the market's volatility for the underlying
     /// measures it, or in ACT/365F if it has none.
     pub fn implied_volatility(&self, market: &Market, price: f64) -> Result<f64> {
+        self.contract.refuse_quanto("implied volatility")?;
         if let Some(engine) = self.contract.grid(market)? {
             return implied_volatility(self, &self.contract, engine, market, price);
         }
@@ -88,7 +93,7 @@ impl EuropeanOption {
         let underlying = market.underlying(&self.contract.underlying)?;
         let settlement = underlying.settlement(self.contract.expiry)?;
         let forward = market.forward(&self.contract.underlying, settlement)?;
-        let discount = market.curve(self.contract.curve_name(underlying))?;
+        let discount = market.curve(self.contract.curve_name(market, underlying)?)?;
         let discount = discount.discount(settlement)?;
         let years = market.volatility_years(&self.contract.underlying, self.contract.expiry);
         black_volatility(self.kind, price, forward, self.strike, years, discount)
@@ -99,7 +104,7 @@ impl EuropeanOption {
         let underlying = market.underlying(&self.contract.underlying)?;
         self.contract.refuse_cash(market, underlying)?;
         let forward = market.option_forward(&self.contract.underlying, self.contract.expiry)?;
-        let curve = market.curve(self.contract.curve_name(underlying))?;
+        let curve = market.curve(self.contract.curve_name(market, underlying)?)?;
         let discount = curve.discount(underlying.settlement(self.contract.expiry)?)?;
         let years = market.volatility_years(&self.contract.underlying, self.contract.expiry);
         let deviation = self.volatility(market)? * years.sqrt();
@@ -118,6 +123,7 @@ impl EuropeanOption {
     ///
     /// It uses the volatility at the option's strike.
     pub fn quoted_delta(&self, market: &Market, convention: DeltaConvention) -> Result<f64> {
+        self.contract.refuse_quanto("a quoted delta")?;
         let underlying = market.underlying(&self.contract.underlying)?;
         self.contract.refuse_cash(market, underlying)?;
         let years = market.volatility_years(&self.contract.underlying, self.contract.expiry);
@@ -145,6 +151,7 @@ impl EuropeanOption {
 }
 
 contract_terms!(EuropeanOption);
+quanto_methods!(EuropeanOption);
 option_values!(
     EuropeanOption,
     grid,
@@ -154,9 +161,15 @@ option_values!(
         if x.contract.expiry < market.as_of() {
             return Ok(vec![0.0; market.quote_count(curve)?]);
         }
+        if x.contract.quanto.is_some() {
+            return x.contract.quote_sensitivities(x, market, curve);
+        }
         (x.contract).follow_curve(&x.exposure(market)?, x.strike, market, curve)
     },
     |x: &EuropeanOption, market: &Market| {
+        if x.contract.quanto.is_some() {
+            return x.contract.volatility_sensitivities(x, market);
+        }
         (x.contract).follow_volatility(x.strike, market, || x.exposure(market))
     },
     "[`BlackScholesEngine`], or with the \
@@ -167,6 +180,25 @@ option_values!(
 impl EuropeanOption {
     fn grid(&self, market: &Market) -> Result<Option<FiniteDifferenceEngine>> {
         self.contract.grid(market)
+    }
+}
+
+/// Used if the option is paid in another currency.
+impl Formula for EuropeanOption {
+    fn volatility_strike(&self, _: f64) -> f64 {
+        self.strike
+    }
+
+    fn value<T: Real>(&self, terms: &Terms<T>) -> Result<T> {
+        let forward = terms.spot * terms.carry.exp();
+        let discount = (-terms.interest).exp();
+        Ok(black(
+            self.kind,
+            forward,
+            self.strike,
+            terms.deviation,
+            discount,
+        ))
     }
 }
 
@@ -263,6 +295,9 @@ impl PricingEngine<EuropeanOption> for BlackScholesEngine {
         if expiry < market.as_of() {
             return Ok(OptionValue::default());
         }
+        if option.contract.quanto.is_some() {
+            return option.contract.price(option, market);
+        }
         let underlying = market.underlying(&option.contract.underlying)?;
         option.contract.refuse_cash(market, underlying)?;
         let spot = underlying.spot();
@@ -273,7 +308,7 @@ impl PricingEngine<EuropeanOption> for BlackScholesEngine {
         );
         let kept = underlying.dividend_discount(market, end)?;
         let forward = spot * kept / underlying.discount_from_spot(market, growth, end)?;
-        let curve = market.curve(option.contract.curve_name(underlying))?;
+        let curve = market.curve(option.contract.curve_name(market, underlying)?)?;
         let discount = curve.discount(end)?;
         let years = market.volatility_years(&option.contract.underlying, expiry);
         let deviation = option.volatility(market)? * years.sqrt();
