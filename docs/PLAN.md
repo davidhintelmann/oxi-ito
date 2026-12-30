@@ -128,7 +128,7 @@ oi.scenarios(swap, market, "ESTR", quote_matrix)   # one row per scenario
 - `quotes`, `currencies`, `indexes`: `oxi-ito`, M1 for €STR; M2 for the main currencies and indexes.
 - `cashflows`, `termstructures/yield`, swaps and bonds: `oxi-ito`, M1 and M2.
 - `termstructures/volatility`, `processes`, `methods`, equity `pricingengines`: `oxi-ito`, M3 and M4.
-- `models`: Heston in M4; Hull-White and SABR in M5. Market models are excluded: large and specialised.
+- `models`: Heston, Bates and Heston with local volatility in M4; Hull-White and SABR in M5. Market models are excluded: large and specialised.
 - Credit and inflation: M6, limited to credit default swaps and zero-coupon inflation swaps.
 - `experimental`, `legacy`, deprecated features: excluded. Any exception needs its own proposal.
 
@@ -145,7 +145,7 @@ Every milestone ships its Python surface, guide pages, fixtures and notices. "Su
   - Risk: generic code proves too awkward. Response: narrow `Real` to curves and closed forms.
 - **M2, rates core (0.2).** Term-rate swaps, deposits, forward rate agreements, futures, multi-curve, fixed and floating bonds, major calendars, more interpolations. Exit: suite passes on the ported swap, bond and piecewise-curve cases; calendars match fixtures for every day from 2000 to 2050. Risk: convention details; response is fixtures first.
 - **M3, equity and FX options (0.3).** Volatility surfaces, Black-Scholes, European, American, barrier, finite differences, implied and local volatility, Asian, lookback, basket and quanto options, variance swaps, Python-defined payoffs. Exit: suite passes; array pricing equals scalar pricing exactly; a Python payoff matches its built-in twin. Risk: callback overhead.
-- **M4, simulation and Heston (0.4).** Random numbers, Sobol, parallel Monte Carlo (including for the Asian, lookback and basket options of M3), Heston pricing and calibration. Exit: suite passes; results are identical on 1 and 8 threads; calibration recovers known parameters. Risk: optimizer licensing and quality.
+- **M4, simulation and Heston (0.4).** Random numbers, Sobol, parallel Monte Carlo (including for the Asian, lookback and basket options of M3), Heston pricing and calibration, with jumps and with local volatility. Exit: suite passes; results are identical on 1 and 8 threads; calibration recovers known parameters. Risk: optimizer licensing and quality.
 - **M5, rates volatility (0.5).** Caps, floors, swaptions, SABR, Hull-White, Bermudan swaptions. Exit: suite passes on the ported cases. Risk: tree and calibration differences.
 - **M6, credit, inflation and 1.0.** Section 7's limited credit and inflation, then API freeze. Exit: suite passes; `cargo-semver-checks` passes against the release candidate; no public item lacks docs.
 
@@ -313,7 +313,7 @@ What needs Monte Carlo waits for milestone 4: lookbacks watched on dates of your
 
 ### Milestone 4 task list (0.4)
 
-Goal: price by simulation what has no formula, with an error estimate and the same result on any number of threads, and price and calibrate the Heston model.
+Goal: price by simulation what has no formula, with an error estimate and the same result on any number of threads, and price and calibrate the Heston model, with jumps and with local volatility on top.
 
 Work is organised as in milestones 2 and 3: branch `milestone-4`, one pull request for each group, fixtures before code.
 
@@ -341,21 +341,27 @@ Work is organised as in milestones 2 and 3: branch `milestone-4`, one pull reque
 
 12. The Heston model as a volatility in `Market`. European options by Fourier integration, stable for long and short expiries, with exact sensitivities.
 13. Digital options and variance swaps under Heston.
+14. Jumps in the price (Bates model), for the options of tasks 12 and 13.
 
 **Pull request 5: calibration**
 
-14. A least-squares solver (Levenberg-Marquardt), written from the original papers. MINPACK and Numerical Recipes code is not used.
-15. Calibration of Heston to a surface or to FX smiles, with weights, limits on parameters, exact derivatives and a report of the fit.
+15. A least-squares solver (Levenberg-Marquardt), written from the original papers. MINPACK and Numerical Recipes code is not used.
+16. Calibration of Heston, with or without jumps, to a surface or to FX smiles, with weights, limits on parameters, exact derivatives and a report of the fit.
 
 **Pull request 6: Heston for other options**
 
-16. Simulation by Andersen's quadratic-exponential scheme, for every option of groups 2 and 3.
-17. Finite differences in price and variance, for American and barrier options. *(See decision 1.)*
+17. Simulation by Andersen's quadratic-exponential scheme, for every option of groups 2 and 3.
+18. Finite differences in price and variance, for American and barrier options.
 
-**Pull request 7: scale and release**
+**Pull request 7: Heston with local volatility**
 
-18. `scenarios` and `ladder` with simulation, using the same random numbers in every scenario.
-19. Tutorials for simulation and Heston, the QuantLib lookup page, benchmarks, then release 0.4.0 after your approval.
+19. A leverage function that makes Heston reprice a whole volatility surface, found by finite differences for the joint density of price and variance, and checked by simulation. A mixing factor sets how much of the movement in volatility comes from Heston.
+20. European, American, barrier and touch options on it, by finite differences and by simulation.
+
+**Pull request 8: scale and release**
+
+21. `scenarios` and `ladder` with simulation, using the same random numbers in every scenario.
+22. Tutorials for simulation and Heston, the QuantLib lookup page, benchmarks, then release 0.4.0 after your approval.
 
 **Done when**
 
@@ -364,19 +370,22 @@ Work is organised as in milestones 2 and 3: branch `milestone-4`, one pull reque
 - Ported QuantLib tests for low-discrepancy sequences, Asian, lookback, basket and American simulation, and Heston pricing and calibration pass at QuantLib's own tolerances. Cases outside this milestone are listed as skipped, with the reason.
 - Heston values match published reference values and QuantLib within 1e-10 for a price of 100.
 - Calibration recovers the parameters that made its quotes.
+- Heston with local volatility reprices European options to the surface it came from within the grid's error, stated for each case. Without Heston's randomness it gives the prices of local volatility, and with a flat leverage function those of Heston.
 - Simulation on 8 threads is at least 3 times faster than on 1, on a machine with 4 physical cores.
 - Milestone 1 to 3 benchmarks are no more than 10% slower than in 0.3.0.
 
-**Decisions to make**
+**Decisions** (2026-12-30)
 
-1. **Finite differences for Heston (task 17)?** Recommended: yes. Simulated American and barrier options are slow and have a statistical error, and an independent method checks them. It is the largest single task here, and can move to a later release.
-2. **Jumps (Bates model)?** Recommended: yes for European options and calibration, in groups 4 and 5. Heston alone fits short expiries poorly, and jumps add little code there.
-3. **Heston with local volatility on top (stochastic local volatility)?** Recommended: not in 0.4. It is the usual choice for FX barriers, but needs tasks 16 and 17 first.
+1. **Finite differences for Heston (task 18)?** Decided: yes.
+2. **Jumps (Bates model)?** Decided: yes, for European options and calibration.
+3. **Heston with local volatility on top (stochastic local volatility)?** Decided: yes, in 0.4, as pull request 7. It does not include jumps.
 
 **Risks**
 
 - Identical results on every platform need the same arithmetic everywhere. System functions such as `exp` can differ in the last digit, so where needed `libm` replaces them, at some cost in speed.
 - Heston parameters are often hard to tell apart from quotes. The report shows this instead of hiding it.
+- The density of the variance grows without limit near zero when Feller's condition fails, which is usual for currencies. Task 19 needs a grid made for that, and simulation is the control.
+- The scope grew from seven pull requests to eight. If 0.4 is needed sooner, it can be released after pull request 6, with 7 following in 0.5.
 - Regression can miss the best exercise rule on many underlyings. The upper bound of task 11 is the control.
 
 **Checked at the start** (2026-12-30): QuantLib 1.44.1 is still the latest release. libitofin has had no push since 23 November.
