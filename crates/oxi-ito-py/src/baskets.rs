@@ -121,10 +121,10 @@ macro_rules! basket_class {
 }
 
 basket_class! {
-/// An option on the best or the worst of two prices, also called a rainbow option.
+/// An option on the best or the worst of several prices, also called a rainbow option.
 ///
 /// The value is Stulz's closed form. It needs the correlation of the two, from
-/// `Market.with_correlation`.
+/// `Market.with_correlation`. `of_many` takes more underlyings, for `MonteCarlo`.
 RainbowOption {
     /// Create an option.
     ///
@@ -149,16 +149,44 @@ RainbowOption {
         discount_curve: Option<String>,
         volatility_strikes: Option<HashMap<String, f64>>,
     ) -> PyResult<Self> {
-        let (kind, expiry) = (read_kind(kind)?, read_date(expiry)?);
-        let option = match pick {
-            "best" => oxi_ito::RainbowOption::best_of(first, second, kind, strike, expiry),
-            "worst" => oxi_ito::RainbowOption::worst_of(first, second, kind, strike, expiry),
+        let names = vec![first.to_owned(), second.to_owned()];
+        Self::of_many(
+            names, kind, pick, strike, expiry, quantity, discount_curve, volatility_strikes,
+        )
+    }
+
+    /// Create an option on two or more underlyings.
+    ///
+    /// There is no closed form for more than two: use `MonteCarlo`. Other arguments are
+    /// those for two.
+    #[staticmethod]
+    #[pyo3(signature = (
+        underlyings, kind, *, pick, strike, expiry, quantity=1.0, discount_curve=None,
+        volatility_strikes=None
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn of_many(
+        underlyings: Vec<String>,
+        kind: &str,
+        pick: &str,
+        strike: f64,
+        expiry: &Bound<'_, PyDate>,
+        quantity: f64,
+        discount_curve: Option<String>,
+        volatility_strikes: Option<HashMap<String, f64>>,
+    ) -> PyResult<Self> {
+        let is_best = match pick {
+            "best" => true,
+            "worst" => false,
             _ => {
                 return Err(invalid(format!(
                     "pick must be \"best\" or \"worst\", got {pick:?}"
                 )));
             }
         };
+        let (kind, expiry) = (read_kind(kind)?, read_date(expiry)?);
+        let names: Vec<&str> = underlyings.iter().map(String::as_str).collect();
+        let option = oxi_ito::RainbowOption::of_many(&names, kind, is_best, strike, expiry);
         let option = option.map_err(raise)?;
         Ok(Self(with_terms!(option, quantity, discount_curve, volatility_strikes)))
     }

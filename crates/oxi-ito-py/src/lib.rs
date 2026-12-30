@@ -163,7 +163,7 @@ mod _native {
         VarianceSwap, black_price, black_volatility,
     };
     #[pymodule_export]
-    use super::simulation::{MonteCarlo, SimulatedValue};
+    use super::simulation::{MonteCarlo, PathOption, SimulatedGreeks, SimulatedValue};
     #[pymodule_export]
     use super::volatility::{Arbitrage, FxPair};
     #[pymodule_export]

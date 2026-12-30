@@ -41,7 +41,8 @@ use oxi_ito_math::{Dual, Real};
 pub struct AsianOption {
     contract: Contract,
     kind: OptionKind,
-    strike: f64,
+    /// None if the average is the strike.
+    strike: Option<f64>,
     dates: Vec<Date>,
     geometric: bool,
     engine: AsianEngine,
@@ -55,6 +56,30 @@ impl AsianOption {
         underlying: impl Into<String>,
         kind: OptionKind,
         strike: f64,
+        expiry: Date,
+        dates: &[Date],
+    ) -> Result<Self> {
+        let strike = Some(check_level("strike", strike)?);
+        Self::checked(underlying, kind, strike, expiry, dates)
+    }
+
+    /// One option bought, whose strike is the arithmetic average. A call pays what the price
+    /// at expiry is above it, and a put what it is below it.
+    ///
+    /// There is no formula: use the [`MonteCarloEngine`](crate::MonteCarloEngine).
+    pub fn floating(
+        underlying: impl Into<String>,
+        kind: OptionKind,
+        expiry: Date,
+        dates: &[Date],
+    ) -> Result<Self> {
+        Self::checked(underlying, kind, None, expiry, dates)
+    }
+
+    fn checked(
+        underlying: impl Into<String>,
+        kind: OptionKind,
+        strike: Option<f64>,
         expiry: Date,
         dates: &[Date],
     ) -> Result<Self> {
@@ -77,7 +102,7 @@ impl AsianOption {
         Ok(Self {
             contract: Contract::new(underlying, expiry),
             kind,
-            strike: check_level("strike", strike)?,
+            strike,
             dates,
             geometric: false,
             engine: AsianEngine::default(),
@@ -101,9 +126,18 @@ impl AsianOption {
         self.kind
     }
 
-    /// The strike.
-    pub fn strike(&self) -> f64 {
+    /// The strike, unless it is the average.
+    pub fn strike(&self) -> Option<f64> {
         self.strike
+    }
+
+    /// The strike, for methods that need one.
+    fn fixed(&self) -> Result<f64> {
+        self.strike.ok_or_else(|| {
+            Error::Unsupported(
+                "an option whose strike is the average needs the MonteCarloEngine".to_owned(),
+            )
+        })
     }
 
     /// The dates whose prices are averaged, in order.
@@ -150,7 +184,7 @@ impl AsianOption {
         Ok((!closed).then(FiniteDifferenceEngine::default))
     }
 
-    fn known<'a>(&'a self, market: &'a Market) -> Result<Vec<f64>> {
+    pub(crate) fn known<'a>(&'a self, market: &'a Market) -> Result<Vec<f64>> {
         let past = self.dates.iter().take_while(|&&d| d <= market.as_of());
         let name = &self.contract.underlying;
         let mut known = Vec::new();
@@ -180,7 +214,7 @@ impl Gridded for AsianOption {
         let rest = self.dates[known.len()..].iter();
         Ok(Some(Course::Average(Average {
             kind: self.kind,
-            strike: self.strike,
+            strike: self.fixed()?,
             geometric: self.geometric,
             count: self.dates.len() as f64,
             known: if self.geometric {
@@ -209,6 +243,7 @@ impl Path for AsianOption {
         if self.sees_cash(market)? {
             return self.outlook_with_cash(market);
         }
+        let fixed = self.fixed()?;
         let known = self.known(market)?;
         let rest = &self.dates[known.len()..];
         let count = self.dates.len() as f64;
@@ -225,9 +260,9 @@ impl Path for AsianOption {
         let left = count - seen.clone().count() as f64;
         let strike = if self.geometric {
             let logs: f64 = seen.map(|p| ln(*p)).sum();
-            exp((count * ln(self.strike) - logs) / left)
+            exp((count * ln(fixed) - logs) / left)
         } else {
-            (count * self.strike - seen.sum::<f64>()) / left
+            (count * fixed - seen.sum::<f64>()) / left
         };
         let strike = if strike.is_finite() { strike } else { 0.0 };
 
@@ -259,9 +294,9 @@ impl Path for AsianOption {
             curvature,
         } = if self.geometric {
             let logs = known.iter().map(|p| ln(*p)).sum();
-            geometric(sign, &forwards, &variances, logs, self.strike, count)
+            geometric(sign, &forwards, &variances, logs, fixed, count)
         } else {
-            let left = self.strike - known.iter().sum::<f64>() / count;
+            let left = fixed - known.iter().sum::<f64>() / count;
             match self.engine {
                 AsianEngine::Choi => choi(sign, &forwards, &variances, left, count),
                 AsianEngine::TurnbullWakeman => {
@@ -312,6 +347,7 @@ impl AsianOption {
     /// rest of the price is lognormal, with the variance at which it gives options the
     /// values quoted for the whole price.
     fn outlook_with_cash(&self, market: &Market) -> Result<Outlook> {
+        let fixed = self.fixed()?;
         let name = &self.contract.underlying;
         let (underlying, as_of) = (market.underlying(name)?, market.as_of());
         if self.geometric || !market.volatility_surface(name)?.has_smile() {
@@ -335,7 +371,7 @@ impl AsianOption {
         let today = rest.first() == Some(&as_of);
         let seen = known.iter().sum::<f64>() + if today { spot } else { 0.0 };
         let left = (rest.len() - usize::from(today)) as f64;
-        let place = (count * self.strike - seen) / left;
+        let place = (count * fixed - seen) / left;
         let mut parts = Vec::with_capacity(rest.len());
         for &date in rest {
             let years = market.volatility_years(name, date);
@@ -354,10 +390,7 @@ impl AsianOption {
             });
         }
 
-        let (sign, strike) = (
-            self.kind.sign(),
-            self.strike - known.iter().sum::<f64>() / count,
-        );
+        let (sign, strike) = (self.kind.sign(), fixed - known.iter().sum::<f64>() / count);
         // Value and derivatives: for each date, with respect to the logarithm of the growth
         // up to it, the rest of the price, its known part and the quoted variance.
         let solve = |spot: f64| -> Result<(f64, Vec<[f64; 3]>)> {

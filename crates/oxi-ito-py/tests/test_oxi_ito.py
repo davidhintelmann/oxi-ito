@@ -1514,3 +1514,155 @@ def test_simulated_values_are_the_same_everywhere():
         for more in ({}, {"method": "random"}, {"local_volatility": True})
     ]
     assert found == ["0x1.25e87d9e2c610p+3", "0x1.1acf19f362710p+3", "0x1.26583d8f4393bp+3"]
+
+
+DATES = [date(2026, 5, 15), date(2026, 8, 14), date(2026, 11, 16), date(2027, 3, 19)]
+
+
+def test_simulated_averages():
+    market = simulated_market()
+    terms = {"expiry": date(2027, 3, 19), "dates": DATES}
+    fixed = oi.AsianOption("ACME", "call", strike=100, **terms)
+    grid = oi.AsianOption("ACME", "call", strike=100, **terms,
+                          finite_differences=oi.FiniteDifferences(local_volatility=True))
+    value = oi.MonteCarlo(local_volatility=True).price(fixed, market)
+    assert abs(value.npv - grid.price(market).npv) < 4 * value.standard_error + 0.01
+
+    floating = oi.AsianOption("ACME", "put", **terms)
+    assert (fixed.strike, floating.strike) == (100, None)
+    assert "strike=None" in repr(floating)
+    assert oi.MonteCarlo().price(floating, market).npv > 0
+    with pytest.raises(oi.UnsupportedError):
+        floating.price(market)
+
+
+def test_watched_dates():
+    market = simulated_market()
+    terms = {"expiry": date(2027, 3, 19), "watched": DATES[::-1]}
+    options = [
+        oi.BarrierOption("ACME", "call", "out", strike=100, lower=90, **terms),
+        oi.TouchOption("ACME", "one_touch", upper=115, payout=10, **terms),
+        oi.LookbackOption("ACME", "call", strike=100, **terms),
+    ]
+    grid = {"finite_differences": oi.FiniteDifferences(local_volatility=True)}
+    exact = [
+        oi.BarrierOption("ACME", "call", "out", strike=100, lower=90, **terms, **grid),
+        oi.TouchOption("ACME", "one_touch", upper=115, payout=10, **terms, **grid),
+        oi.LookbackOption("ACME", "call", strike=100, **terms, **grid),
+    ]
+    engine = oi.MonteCarlo(local_volatility=True)
+    for option, other in zip(options, exact):
+        assert option.watched == DATES
+        value = engine.price(option, market)
+        assert abs(value.npv - other.price(market).npv) < 4 * value.standard_error + 0.03
+    daily = oi.TouchOption("ACME", "one_touch", expiry=DATES[-1], upper=115, watched="daily")
+    always = oi.TouchOption("ACME", "one_touch", expiry=DATES[-1], upper=115)
+    assert (daily.watched, always.watched) == ("daily", "continuously")
+    assert 0 < oi.MonteCarlo(paths=4096).price(daily, market).npv < 1
+    with pytest.raises(oi.UnsupportedError):
+        oi.MonteCarlo().price(always, market)
+    for wrong in ("weekly", [], [DATES[0], DATES[0]], [date(2028, 1, 3)]):
+        with pytest.raises(oi.InvalidInputError):
+            oi.LookbackOption("ACME", "call", expiry=DATES[-1], watched=wrong)
+
+
+def three_shares():
+    """A market with three shares."""
+    market = simulated_market()
+    for name, spot, volatility in (("BETA", 50.0, 0.3), ("CORE", 200.0, 0.2)):
+        market = market.with_underlying(name, spot, discount_curve="SOFR", volatility=volatility)
+    names = ("ACME", "BETA", "CORE")
+    pairs = {(a, b): 0.5 for i, a in enumerate(names) for b in names[i + 1:]}
+    return market.with_correlations(pairs)
+
+
+def test_simulated_baskets():
+    market = three_shares()
+    expiry = date(2027, 3, 19)
+    weights = {"ACME": 0.5, "BETA": 1.0, "CORE": 0.25}
+    options = [
+        oi.BasketOption(weights, "call", strike=150, expiry=expiry),
+        oi.SpreadOption("ACME", "BETA", "put", strike=50, expiry=expiry),
+        oi.RainbowOption("ACME", "BETA", "call", pick="best", strike=100, expiry=expiry),
+    ]
+    for option in options:
+        value = oi.MonteCarlo().price(option, market)
+        assert abs(value.npv - option.price(market).npv) < 4 * value.standard_error + 1e-3
+    terms = {"pick": "worst", "strike": 45, "expiry": expiry}
+    two = oi.RainbowOption.of_many(["ACME", "BETA"], "call", **terms)
+    assert two.price(market).npv == oi.RainbowOption(
+        "ACME", "BETA", "call", **terms).price(market).npv
+    three = oi.RainbowOption.of_many(["ACME", "BETA", "CORE"], "call", **terms)
+    assert three.underlyings == ["ACME", "BETA", "CORE"]
+    assert 0 < oi.MonteCarlo().price(three, market).npv <= two.price(market).npv
+    with pytest.raises(oi.UnsupportedError):
+        three.price(market)
+    with pytest.raises(oi.InvalidInputError):
+        oi.RainbowOption.of_many(["ACME"], "call", **terms)
+
+
+def test_payoffs_on_paths():
+    market = simulated_market()
+    expiry = DATES[-1]
+    engine = oi.MonteCarlo(local_volatility=True, paths=16384)
+    shapes = set()
+
+    def average(prices):
+        shapes.add(prices.shape[1:])
+        return np.maximum(prices.mean(axis=1) - 100, 0)
+
+    own = oi.PathOption("ACME", average, dates=DATES, expiry=expiry, quantity=2)
+    assert (own.underlyings, own.dates, own.expiry, own.quantity) == (["ACME"], DATES, expiry, 2)
+    same = oi.AsianOption("ACME", "call", strike=100, expiry=expiry, dates=DATES, quantity=2)
+    value = engine.price(own, market)
+    assert value.npv == pytest.approx(engine.price(same, market).npv, rel=1e-12)
+    assert shapes == {(4,)}
+    assert engine.price(own, market).npv == value.npv
+
+    past = date(2026, 2, 16)
+    begun = oi.PathOption("ACME", average, dates=[past, *DATES], expiry=expiry)
+    with pytest.raises(oi.MissingDataError):
+        engine.price(begun, market)
+    known = market.with_past_prices("ACME", {past: 99.0})
+    assert engine.price(begun, known).npv > 0
+
+    def spread(prices):
+        shapes.add(prices.shape[1:])
+        return np.maximum(prices[:, -1, 0] - prices[:, -1, 1] - 50, 0)
+
+    market = three_shares()
+    two = oi.PathOption(["ACME", "BETA"], spread, dates=DATES, expiry=expiry)
+    exact = oi.SpreadOption("ACME", "BETA", "call", strike=50, expiry=expiry)
+    engine = oi.MonteCarlo(local_volatility=True)
+    assert abs(engine.price(two, market).npv - engine.price(exact, market).npv) < 0.02
+    assert (4, 2) in shapes
+
+    def fails(prices):
+        raise ValueError("no")
+
+    for wrong in (fails, lambda p: p, lambda p: p[1:, 0], lambda p: np.nan * p[:, 0]):
+        with pytest.raises(oi.InvalidInputError):
+            engine.price(oi.PathOption("ACME", wrong, dates=DATES, expiry=expiry), market)
+    with pytest.raises(oi.InvalidInputError):
+        oi.PathOption("ACME", 1, dates=DATES, expiry=expiry)
+    with pytest.raises(oi.InvalidInputError):
+        oi.PathOption([], average, dates=DATES, expiry=expiry)
+
+
+def test_simulated_greeks():
+    market = three_shares()
+    option = oi.BasketOption({"ACME": 1.0, "BETA": 1.0}, "call", strike=150,
+                             expiry=DATES[-1], quantity=-10)
+    engine = oi.MonteCarlo(greeks=True)
+    assert engine.greeks and not oi.MonteCarlo().greeks
+    value, exact = engine.price(option, market), option.price(market)
+    greeks, errors = value.greeks, value.greek_errors
+    assert abs(greeks.rho - exact.rho) < 4 * errors.rho + 5e-3 * abs(exact.rho)
+    for name in ("delta", "gamma", "vega", "dividend_rho"):
+        found, error, expected = (getattr(x, name) for x in (greeks, errors, exact))
+        assert list(found) == ["ACME", "BETA"]
+        for key, x in found.items():
+            assert abs(x - expected[key]) < 4 * error[key] + 5e-3 * abs(expected[key]), name
+    assert repr(greeks).startswith("SimulatedGreeks(rho=")
+    plain = oi.MonteCarlo().price(option, market)
+    assert (plain.npv, plain.greeks, plain.greek_errors) == (value.npv, None, None)

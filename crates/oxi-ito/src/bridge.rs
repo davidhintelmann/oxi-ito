@@ -72,6 +72,11 @@ impl Bridge {
         Self { steps, scales }
     }
 
+    /// Number of steps.
+    pub(crate) fn len(&self) -> usize {
+        self.steps.len()
+    }
+
     /// Turns independent normal draws into those of each step. Both hold the draws of
     /// `width` paths for one step after another.
     pub(crate) fn build(&self, draws: &[f64], moves: &mut [f64], width: usize) {

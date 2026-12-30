@@ -7,7 +7,7 @@ and `RateFuture` are priced against it, as are options (`EuropeanOption`,
 `AmericanOption`, `BermudanOption`, `DigitalOption`, `BarrierOption`, `TouchOption`,
 `AsianOption`, `LookbackOption`, `PayoffOption`), options on several underlyings
 (`RainbowOption`, `SpreadOption`, `BasketOption`) and `VarianceSwap`. `MonteCarlo` values
-some of them by simulation. Rates and volatilities are decimals: 0.03 is 3%.
+most options by simulation, including `PathOption`, whose payoff is your own. Rates and volatilities are decimals: 0.03 is 3%.
 
 oxi-ito is a port of QuantLib and is not affiliated with it.
 """
@@ -48,11 +48,13 @@ from ._native import (
     MonteCarlo,
     OptionValue,
     OvernightSwap,
+    PathOption,
     PayoffOption,
     QuantoRisk,
     RainbowOption,
     RateFuture,
     Schedule,
+    SimulatedGreeks,
     SimulatedValue,
     SpreadOption,
     SwapValue,
@@ -102,11 +104,13 @@ __all__ = [
     "OutOfRangeError",
     "OvernightSwap",
     "OxiItoError",
+    "PathOption",
     "PayoffOption",
     "QuantoRisk",
     "RainbowOption",
     "RateFuture",
     "Schedule",
+    "SimulatedGreeks",
     "SimulatedValue",
     "SpreadOption",
     "SwapValue",

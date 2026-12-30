@@ -11,11 +11,11 @@ use oxi_ito_math::{Real, gauss_legendre};
 use oxi_ito_time::Date;
 
 use crate::barrier::DAILY_SHIFT;
-use crate::contract::{Contract, Formula, Terms, check_level, option_methods};
+use crate::contract::{Contract, Formula, Terms, check_level, option_methods, watch_methods};
 use crate::course::{Course, Extreme};
 use crate::finite_difference::{Gridded, Part};
 use crate::walk::weighted_cdf;
-use crate::{Market, OptionKind, OptionValue, PricingEngine, Result};
+use crate::{Error, Market, OptionKind, OptionValue, PricingEngine, Result};
 
 /// An option on the highest or lowest price up to expiry.
 ///
@@ -121,7 +121,7 @@ impl LookbackOption {
     }
 
     /// 1 if the highest price counts, and -1 if the lowest does.
-    fn side(&self) -> f64 {
+    pub(crate) fn side(&self) -> f64 {
         match (self.kind, self.strike) {
             (OptionKind::Call, Some(_)) | (OptionKind::Put, None) => 1.0,
             _ => -1.0,
@@ -146,6 +146,7 @@ impl LookbackOption {
 }
 
 option_methods!(LookbackOption);
+watch_methods!(LookbackOption);
 
 impl Gridded for LookbackOption {
     fn parts(&self) -> Vec<Part> {
@@ -155,14 +156,30 @@ impl Gridded for LookbackOption {
     fn course(&self, market: &Market) -> Result<Option<Course>> {
         let side = self.side();
         let spot = market.underlying(&self.contract.underlying)?.spot();
-        let so_far = self.so_far(spot);
+        let so_far = match self.contract.watches_today(market) {
+            Some(false) => self.extreme,
+            _ => Some(self.so_far(spot)),
+        };
+        if self.strike.is_none() && self.contract.watched.is_some() {
+            let last = self.contract.watched.iter().flatten().last();
+            if so_far.is_none() || last != Some(&self.contract.expiry) {
+                return Err(Error::Unsupported(
+                    "a floating strike needs the MonteCarloEngine if no price counts yet, or if \
+                     the price at expiry does not"
+                        .to_owned(),
+                ));
+            }
+        }
+        let so_far = so_far.or(self.strike).unwrap_or(spot);
         let fixed = self.strike.filter(|&k| self.better(k, so_far) == k);
         let level = fixed.unwrap_or(so_far);
         Ok(Some(Course::Extreme(Extreme {
             side,
             level,
-            trails: fixed.is_none() && so_far == spot,
-            daily: self.daily,
+            trails: fixed.is_none()
+                && so_far == spot
+                && self.contract.watches_today(market) != Some(false),
+            daily: self.daily || self.contract.watched.is_some(),
             line: match self.strike {
                 Some(strike) => ((level - strike) * side, 0.0),
                 None => (level * side, -side),

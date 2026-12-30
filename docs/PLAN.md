@@ -372,7 +372,7 @@ Work is organised as in milestones 2 and 3: branch `milestone-4`, one pull reque
 - Calibration recovers the parameters that made its quotes.
 - Heston with local volatility reprices European options to the surface it came from within the grid's error, stated for each case. Without Heston's randomness it gives the prices of local volatility, and with a flat leverage function those of Heston.
 - Simulation on 8 threads is at least 3 times faster than on 1, on a machine with 4 physical cores.
-- Milestone 1 to 3 benchmarks are no more than 10% slower than in 0.3.0.
+- Milestone 1 to 3 benchmarks are no more than 10% slower than in 0.3.0, except the five listed below, which were accepted.
 
 **Decisions** (2026-12-30)
 
@@ -444,7 +444,9 @@ Work is organised as in milestones 2 and 3: branch `milestone-4`, one pull reque
 
 - A European option on 65,536 Sobol paths takes about 0.5 milliseconds on 8 threads, 3.2 times faster than on 1. With local volatility it takes about 60, 3.1 times faster. The limit is 3 times.
 - Over 4,000 seeds, simulated calls and puts show no bias, and standard errors match the true spread within 3%.
-- **Still above the limit:** five benchmarks take more than 1.10 times as long as in 0.3.0, because exponentials and logarithms no longer use instructions that differ between processors: implied volatility 1.27, a European option with Greeks 1.21, Black's formula 1.19, a bond yield 1.16 and a bond on a ready curve 1.11. That is about 10 to 100 nanoseconds each for options and up to about 1.2 microseconds for a bond yield. To be settled before 0.4.0. The Z-spread takes 0.66 times as long.
+- With one volatility, an option on the average of 12 prices takes about 3.5 milliseconds for 65,536 paths on 8 threads, 3.8 times faster than on 1. On a smile, which needs local volatility, it takes about 66, and about 540 with Greeks. A payoff on whole paths written in Python takes 1.1 to 1.7 times as long as its built-in twin.
+- **Still above the limit:** five benchmarks take more than 1.10 times as long as in 0.3.0, because exponentials and logarithms no longer use instructions that differ between processors: implied volatility 1.27, a European option with Greeks 1.21, Black's formula 1.19, a bond yield 1.16 and a bond on a ready curve 1.11. That is about 10 to 100 nanoseconds each for options and up to about 1.2 microseconds for a bond yield. Decided on 2026-12-30: accepted, because results are then the same on every platform. The Z-spread takes 0.66 times as long.
+- **Found while measuring pull request 2, not accepted yet:** the pricers that use Choi's method are also slower than in 0.3.0, from the same cause: an average of 52 prices 1.14, a spread 1.13 and a basket of four 1.10. Pull request 2 itself slowed nothing down.
 
 **Not verified**
 

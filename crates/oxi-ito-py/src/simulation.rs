@@ -3,30 +3,62 @@
 
 //! Values by simulation.
 
-use oxi_ito::PricingEngine;
-use pyo3::prelude::*;
+use std::sync::Arc;
 
-use crate::options::{DigitalOption, EuropeanOption, PayoffOption};
-use crate::{Market, invalid, raise};
+use numpy::ndarray::Array;
+use numpy::{IntoPyArray, PyReadonlyArrayDyn};
+use oxi_ito::{PricingEngine, UnderlyingRisk};
+use pyo3::prelude::*;
+use pyo3::types::{PyDate, PyDict};
+
+use crate::baskets::{BasketOption, RainbowOption, SpreadOption};
+use crate::options::{
+    AsianOption, BarrierOption, DigitalOption, EuropeanOption, LookbackOption, PayoffOption,
+    TouchOption, read_dates,
+};
+use crate::{Market, invalid, raise, read_date, write_date};
 
 /// Values options by simulating paths of the price.
 ///
 /// Every value comes with a standard error. A seed always gives the same result, to the
 /// last bit, on every platform and for any number of threads.
 ///
-/// `EuropeanOption`, `DigitalOption` and `PayoffOption` can be simulated, unless they can be
-/// exercised before expiry. The function of a `PayoffOption` is called once for every 1,024
-/// paths or fewer.
+/// It takes `EuropeanOption`, `DigitalOption` and `PayoffOption` that cannot be exercised
+/// before expiry, `AsianOption`, `RainbowOption`, `SpreadOption`, `BasketOption` and
+/// `PathOption`, as well as `LookbackOption`, `BarrierOption` and `TouchOption` watched daily
+/// or on given dates. Functions of your own are called once for every 1,024 paths or fewer.
 #[pyclass(frozen, module = "oxi_ito")]
 pub(crate) struct MonteCarlo(oxi_ito::MonteCarloEngine);
 
-/// Options that can be simulated.
-#[derive(FromPyObject)]
-enum Simulated<'py> {
-    European(Bound<'py, EuropeanOption>),
-    Digital(Bound<'py, DigitalOption>),
-    Payoff(Bound<'py, PayoffOption>),
+macro_rules! simulated {
+    ($($name:ident)*) => {
+        /// Options that can be simulated.
+        #[derive(FromPyObject)]
+        #[allow(clippy::enum_variant_names)] // Named after the classes.
+        enum Simulated<'py> {
+            $($name(Bound<'py, $name>),)*
+        }
+
+        impl Simulated<'_> {
+            fn price(
+                &self,
+                py: Python<'_>,
+                engine: &oxi_ito::MonteCarloEngine,
+                market: &oxi_ito::Market,
+            ) -> oxi_ito::Result<oxi_ito::SimulatedValue> {
+                match self {
+                    $(Self::$name(option) => {
+                        let option = &option.get().0;
+                        py.detach(|| engine.price(option, market))
+                    })*
+                }
+            }
+        }
+    };
 }
+
+simulated!(EuropeanOption DigitalOption PayoffOption AsianOption LookbackOption BarrierOption
+    TouchOption RainbowOption SpreadOption BasketOption PathOption);
 
 #[pymethods]
 impl MonteCarlo {
@@ -40,9 +72,15 @@ impl MonteCarlo {
     /// `method` is "sobol", for points that fill the space of paths evenly, or "random",
     /// for random numbers, whose error is usually larger. `local_volatility=True` uses the
     /// local volatility that agrees with the whole surface, in `steps_per_year` steps.
+    ///
+    /// `greeks=True` also finds how the value changes, which takes several times as long.
+    /// The same paths are followed again after small moves of prices, volatilities and rates.
+    /// Payoffs that jump, such as those with barriers and all of `PathOption`, need larger
+    /// moves, and their Greeks are less exact: look at `greek_errors`.
     #[new]
     #[pyo3(signature = (*, paths=65536, seed=42, standard_error=None, method="sobol",
-        local_volatility=false, steps_per_year=50))]
+        local_volatility=false, steps_per_year=50, greeks=false))]
+    #[allow(clippy::too_many_arguments)]
     fn new(
         paths: usize,
         seed: u64,
@@ -50,6 +88,7 @@ impl MonteCarlo {
         method: &str,
         local_volatility: bool,
         steps_per_year: usize,
+        greeks: bool,
     ) -> PyResult<Self> {
         let engine = oxi_ito::MonteCarloEngine::default().with_seed(seed);
         let mut engine = match standard_error {
@@ -69,6 +108,9 @@ impl MonteCarlo {
         }
         if local_volatility {
             engine = engine.with_local_volatility();
+        }
+        if greeks {
+            engine = engine.with_greeks();
         }
         Ok(Self(engine))
     }
@@ -113,6 +155,12 @@ impl MonteCarlo {
         self.0.steps_per_year()
     }
 
+    /// Whether it finds Greeks.
+    #[getter]
+    fn greeks(&self) -> bool {
+        self.0.has_greeks()
+    }
+
     /// Value an option in a market.
     fn price(
         &self,
@@ -120,21 +168,7 @@ impl MonteCarlo {
         option: Simulated<'_>,
         market: &Market,
     ) -> PyResult<SimulatedValue> {
-        let (engine, market) = (&self.0, &market.0);
-        let value = match &option {
-            Simulated::European(o) => {
-                let option = &o.get().0;
-                py.detach(|| engine.price(option, market))
-            }
-            Simulated::Digital(o) => {
-                let option = &o.get().0;
-                py.detach(|| engine.price(option, market))
-            }
-            Simulated::Payoff(o) => {
-                let option = &o.get().0;
-                py.detach(|| engine.price(option, market))
-            }
-        };
+        let value = option.price(py, &self.0, &market.0);
         value.map(SimulatedValue).map_err(raise)
     }
 
@@ -142,19 +176,20 @@ impl MonteCarlo {
         let error = self.0.accuracy();
         format!(
             "MonteCarlo(paths={}, seed={}, standard_error={}, method='{}', \
-             local_volatility={}, steps_per_year={})",
+             local_volatility={}, steps_per_year={}, greeks={})",
             self.0.paths(),
             self.0.seed(),
             error.map_or("None".to_owned(), |e| e.to_string()),
             self.method(),
-            if self.0.uses_local_volatility() {
-                "True"
-            } else {
-                "False"
-            },
+            truth(self.0.uses_local_volatility()),
             self.0.steps_per_year(),
+            truth(self.0.has_greeks()),
         )
     }
+}
+
+fn truth(value: bool) -> &'static str {
+    if value { "True" } else { "False" }
 }
 
 /// The value of an option from a simulation, for the whole quantity.
@@ -183,10 +218,213 @@ impl SimulatedValue {
         self.0.paths
     }
 
+    /// Greeks, or `None` unless they were asked for.
+    #[getter]
+    fn greeks(&self) -> Option<SimulatedGreeks> {
+        self.0.greeks.clone().map(SimulatedGreeks)
+    }
+
+    /// The standard error of each Greek, or `None`.
+    #[getter]
+    fn greek_errors(&self) -> Option<SimulatedGreeks> {
+        self.0.greek_errors.clone().map(SimulatedGreeks)
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "SimulatedValue(npv={}, standard_error={}, paths={})",
             self.0.npv, self.0.standard_error, self.0.paths
+        )
+    }
+}
+
+/// How a simulated value moves with market data, for the whole quantity.
+///
+/// `delta`, `gamma`, `vega` and `dividend_rho` are dictionaries by underlying.
+#[pyclass(frozen, module = "oxi_ito")]
+pub(crate) struct SimulatedGreeks(oxi_ito::SimulatedGreeks);
+
+impl SimulatedGreeks {
+    fn each<'py>(
+        &self,
+        py: Python<'py>,
+        f: impl Fn(&UnderlyingRisk) -> f64,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let dict = PyDict::new(py);
+        for risk in &self.0.underlyings {
+            dict.set_item(&risk.name, f(risk))?;
+        }
+        Ok(dict)
+    }
+}
+
+#[pymethods]
+impl SimulatedGreeks {
+    /// Change in value per unit of each spot price.
+    #[getter]
+    fn delta<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        self.each(py, |r| r.delta)
+    }
+
+    /// Change in each delta per unit of the same spot price.
+    #[getter]
+    fn gamma<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        self.each(py, |r| r.gamma)
+    }
+
+    /// Change in value per unit of each volatility. Multiply by 0.01 for one percentage
+    /// point.
+    #[getter]
+    fn vega<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        self.each(py, |r| r.vega)
+    }
+
+    /// Change in value per unit of interest rate, moving all curves on which the
+    /// underlyings grow and the discount curve together.
+    #[getter]
+    fn rho(&self) -> f64 {
+        self.0.rho
+    }
+
+    /// Change in value per unit of each dividend yield, or of the rate of its dividend
+    /// curve.
+    #[getter]
+    fn dividend_rho<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        self.each(py, |r| r.dividend_rho)
+    }
+
+    fn __repr__(&self) -> String {
+        let names: Vec<_> = self.0.underlyings.iter().map(|r| &r.name[..]).collect();
+        format!("SimulatedGreeks(rho={}, underlyings={names:?})", self.0.rho)
+    }
+}
+
+/// A Python function of prices on paths.
+#[derive(Debug)]
+struct PathFunction(Py<PyAny>);
+
+impl oxi_ito::PathPayoff for PathFunction {
+    fn values(&self, paths: &oxi_ito::Paths<'_>) -> oxi_ito::Result<Vec<f64>> {
+        Python::attach(|py| {
+            let call = || -> PyResult<Vec<f64>> {
+                let mut shape = vec![paths.count(), paths.dates()];
+                if paths.underlyings() > 1 {
+                    shape.push(paths.underlyings());
+                }
+                let prices = Array::from_shape_vec(shape, paths.prices().to_vec());
+                let prices = prices.map_err(|e| invalid(e.to_string()))?;
+                let result = self.0.bind(py).call1((prices.into_pyarray(py),))?;
+                let numpy = py.import("numpy")?;
+                let result = numpy.call_method1("asarray", (result, "float64"))?;
+                let result: PyReadonlyArrayDyn<'_, f64> = result.extract()?;
+                let result = result.as_array();
+                if result.shape() != [paths.count()] {
+                    return Err(invalid(format!(
+                        "it returned an array of shape {:?} for {} paths",
+                        result.shape(),
+                        paths.count(),
+                    )));
+                }
+                Ok(result.iter().copied().collect())
+            };
+            call().map_err(|e| {
+                oxi_ito::Error::InvalidInput(format!("the payoff function failed with {e}"))
+            })
+        })
+    }
+}
+
+/// One name or several.
+#[derive(FromPyObject)]
+enum Names {
+    One(String),
+    Several(Vec<String>),
+}
+
+/// An option with a payoff of your own on whole paths of prices, valued by `MonteCarlo`.
+///
+/// `payoff` is a function that takes a NumPy array of prices and returns an array of what one
+/// option pays at expiry on each path. For one underlying the array has a row for each path
+/// and a column for each date. For a list of underlyings it has a third axis for them. It is
+/// called with up to 1,024 paths at once, possibly from several threads, and must return the
+/// same amounts every time.
+///
+/// Prices on dates before the market date come from `Market.with_past_prices`. Today's price
+/// is the spot price, unless it is among them. If volatility depends on the strike, local
+/// volatility is used, because the option has no strike of its own.
+#[pyclass(frozen, module = "oxi_ito")]
+pub(crate) struct PathOption(oxi_ito::PathOption);
+
+#[pymethods]
+impl PathOption {
+    /// Create an option.
+    ///
+    /// `underlying` is a name or a list of names, in the order in which the function gets
+    /// them. `dates` are those whose prices it gets, in order. Other arguments are those of
+    /// `EuropeanOption`.
+    #[new]
+    #[pyo3(signature = (
+        underlying, payoff, *, dates, expiry, quantity=1.0, discount_curve=None
+    ))]
+    fn new(
+        underlying: Names,
+        payoff: Bound<'_, PyAny>,
+        dates: Vec<Bound<'_, PyDate>>,
+        expiry: &Bound<'_, PyDate>,
+        quantity: f64,
+        discount_curve: Option<String>,
+    ) -> PyResult<Self> {
+        if !payoff.is_callable() {
+            return Err(invalid("payoff must be a function".to_owned()));
+        }
+        let names = match underlying {
+            Names::One(name) => vec![name],
+            Names::Several(names) => names,
+        };
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let payoff = Arc::new(PathFunction(payoff.unbind()));
+        let (dates, expiry) = (read_dates(&dates)?, read_date(expiry)?);
+        let option = oxi_ito::PathOption::new(&names, payoff, &dates, expiry)
+            .and_then(|o| o.with_quantity(quantity))
+            .map_err(raise)?;
+        Ok(Self(match discount_curve {
+            Some(name) => option.with_discount_curve(name),
+            None => option,
+        }))
+    }
+
+    /// Names of the underlyings.
+    #[getter]
+    fn underlyings(&self) -> Vec<String> {
+        self.0.underlyings().to_vec()
+    }
+
+    /// The dates whose prices the function gets, in order.
+    #[getter]
+    fn dates<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDate>>> {
+        self.0.dates().iter().map(|&d| write_date(py, d)).collect()
+    }
+
+    /// The expiry date.
+    #[getter]
+    fn expiry<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDate>> {
+        write_date(py, self.0.expiry())
+    }
+
+    /// Number of units.
+    #[getter]
+    fn quantity(&self) -> f64 {
+        self.0.quantity()
+    }
+
+    fn __repr__(&self) -> String {
+        let o = &self.0;
+        format!(
+            "PathOption({}, {} dates, expiry={}, quantity={})",
+            o.underlyings().join(", "),
+            o.dates().len(),
+            o.expiry(),
+            o.quantity(),
         )
     }
 }

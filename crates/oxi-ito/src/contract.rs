@@ -39,6 +39,8 @@ pub(crate) struct Contract {
     pub(crate) engine: Option<FiniteDifferenceEngine>,
     /// Set if the option is paid in another currency than its underlying's.
     pub(crate) quanto: Option<Quanto>,
+    /// Dates on which prices are looked at, in order, if they were given.
+    pub(crate) watched: Option<Vec<Date>>,
 }
 
 /// The market as a formula sees it, on the day the spot price is paid.
@@ -134,6 +136,62 @@ impl Contract {
             discount_curve: None,
             engine: None,
             quanto: None,
+            watched: None,
+        }
+    }
+
+    /// Looks at prices on these dates only.
+    pub(crate) fn watch(&mut self, dates: &[Date]) -> Result<()> {
+        let mut dates = dates.to_vec();
+        dates.sort_unstable();
+        match dates.last() {
+            None => {
+                return Err(Error::invalid(
+                    "give at least one date to look at the price",
+                ));
+            }
+            Some(&last) if last > self.expiry => {
+                return Err(Error::invalid(format!(
+                    "the price is looked at on {last}, after the expiry {}",
+                    self.expiry
+                )));
+            }
+            Some(_) => {}
+        }
+        if let Some(pair) = dates.windows(2).find(|p| p[0] == p[1]) {
+            return Err(Error::invalid(format!(
+                "the date {} is given twice",
+                pair[0]
+            )));
+        }
+        self.watched = Some(dates);
+        Ok(())
+    }
+
+    /// Whether today's price counts, if dates were given.
+    pub(crate) fn watches_today(&self, market: &Market) -> Option<bool> {
+        let dates = self.watched.as_ref()?;
+        Some(dates.contains(&market.as_of()))
+    }
+
+    /// Days from now on which prices are looked at. If no dates were given, `daily` says
+    /// whether that is every weekday after today and expiry, or all the time.
+    pub(crate) fn looks(&self, market: &Market, daily: bool) -> Result<Vec<i32>> {
+        let today = market.as_of().unix_days();
+        let end = self.expiry.unix_days() - today;
+        match &self.watched {
+            Some(dates) => {
+                let days = dates.iter().map(|d| d.unix_days() - today);
+                Ok(days.filter(|&d| d >= 0).collect())
+            }
+            None if daily => Ok((1..=end)
+                .filter(|&d| d == end || is_weekday(today + d))
+                .collect()),
+            None => Err(Error::Unsupported(
+                "prices that are watched all the time cannot be simulated; use the closed form \
+                 or the FiniteDifferenceEngine, or give dates"
+                    .to_owned(),
+            )),
         }
     }
 
@@ -159,10 +217,14 @@ impl Contract {
     pub(crate) fn grid(&self, market: &Market) -> Result<Option<FiniteDifferenceEngine>> {
         // On its last day an option is worth its payoff.
         if self.expiry <= market.as_of() {
-            return Ok(None);
+            let dated = self.watched.is_some() && self.expiry == market.as_of();
+            return Ok(dated.then(FiniteDifferenceEngine::default));
         }
         if self.engine.is_some() {
             return Ok(self.engine);
+        }
+        if self.watched.is_some() {
+            return Ok(Some(FiniteDifferenceEngine::default()));
         }
         let paid = self.pays_cash(market, market.underlying(&self.underlying)?);
         Ok(paid.then(FiniteDifferenceEngine::default))
@@ -593,6 +655,30 @@ macro_rules! contract_terms {
 }
 
 pub(crate) use contract_terms;
+
+/// The dates on which an option looks at prices. `$name` holds a [`Contract`] in `contract`.
+macro_rules! watch_methods {
+    ($name:ident) => {
+        impl $name {
+            /// Looks at prices on these dates only, in any order and up to expiry.
+            ///
+            /// Dates before the market date no longer count. On the market date itself, the
+            /// spot price counts if that date is given. There is no closed form, so finite
+            /// differences or a [simulation](crate::MonteCarloEngine) give the value.
+            pub fn watched_on(mut self, dates: &[Date]) -> Result<Self> {
+                self.contract.watch(dates)?;
+                Ok(self)
+            }
+
+            /// Dates on which prices are looked at, in order, if they were given.
+            pub fn watch_dates(&self) -> Option<&[Date]> {
+                self.contract.watched.as_deref()
+            }
+        }
+    };
+}
+
+pub(crate) use watch_methods;
 
 /// The methods with which an option is valued, each given as a function.
 macro_rules! values {
