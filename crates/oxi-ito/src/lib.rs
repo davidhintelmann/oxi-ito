@@ -45,7 +45,7 @@
 //!
 //! # Features
 //!
-//! - `parallel`: run [`price_many`] and [`scenarios`] on several threads.
+//! - `parallel`: run [`price_many`], [`scenarios`] and [`ladder`] on several threads.
 
 /// Tutorials and advice.
 pub mod guide {
@@ -111,7 +111,7 @@ pub use barrier::{Barrier, BarrierEngine, BarrierOption, Knock, TouchOption};
 pub use basket::{
     BasketOption, BasketValue, PairRisk, RainbowOption, SpreadEngine, SpreadOption, UnderlyingRisk,
 };
-pub use batch::{Instrument, price_many, scenarios};
+pub use batch::{Instrument, Scenarios, ladder, price_many, scenarios};
 pub use bermudan::BermudanOption;
 pub use black::{OptionKind, black_price, black_volatility};
 pub use bond::{Bond, BondRisk, BondValue, Compounding, FloatingRateBond};
@@ -178,6 +178,7 @@ const _: () = {
     shared::<SpreadOption>();
     shared::<BasketOption>();
     shared::<BasketValue>();
+    shared::<Scenarios<'static>>();
     shared::<Underlying>();
     shared::<Volatility>();
     shared::<FxPair>();

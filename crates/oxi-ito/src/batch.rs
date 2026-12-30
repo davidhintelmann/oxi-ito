@@ -70,7 +70,7 @@ pointers!(&I Box<I> std::sync::Arc<I>);
 
 /// Runs `f` for each index and keeps the results in order. If several fail,
 /// the error for the lowest index is returned, whatever the thread count.
-fn run(n: usize, f: impl Fn(usize) -> Result<f64> + Sync + Send) -> Result<Vec<f64>> {
+fn run<T: Send>(n: usize, f: impl Fn(usize) -> Result<T> + Sync + Send) -> Result<Vec<T>> {
     #[cfg(feature = "parallel")]
     let results: Vec<_> = (0..n).into_par_iter().map(f).collect();
     #[cfg(not(feature = "parallel"))]
@@ -92,40 +92,240 @@ pub fn price_many<I: Instrument>(instruments: &[I], market: &Market) -> Result<V
 /// another, in the curve's own quote order. Curves move together: scenario `i`
 /// takes set `i` of every curve. Curves not named keep their quotes, though they
 /// are solved again if they discount on one that moves. Returns one NPV per
-/// scenario.
+/// scenario. [`Scenarios`] can also move spot prices, volatilities and correlations.
 pub fn scenarios<I: Instrument + ?Sized>(
     instrument: &I,
     market: &Market,
     quotes: &[(&str, &[f64])],
 ) -> Result<Vec<f64>> {
-    let mut widths = Vec::with_capacity(quotes.len());
-    let mut count = None;
-    for (i, &(curve, values)) in quotes.iter().enumerate() {
-        if quotes[..i].iter().any(|&(other, _)| other == curve) {
-            return Err(Error::invalid(format!("curve {curve:?} is given twice")));
+    let all = quotes.iter().fold(Scenarios::new(), |all, &(curve, rows)| {
+        all.with_curve(curve, rows)
+    });
+    all.npvs(instrument, market)
+}
+
+/// What moves in a set of scenarios.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Target<'a> {
+    Curve(&'a str),
+    VolatilityQuotes(&'a str),
+    VolatilityShift(&'a str),
+    Spot(&'a str),
+    Correlation(&'a str, &'a str),
+}
+
+impl std::fmt::Display for Target<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Curve(name) => write!(f, "curve {name:?}"),
+            Self::VolatilityQuotes(name) => write!(f, "the volatility quotes of {name:?}"),
+            Self::VolatilityShift(name) => write!(f, "the volatility shift of {name:?}"),
+            Self::Spot(name) => write!(f, "the spot price of {name:?}"),
+            Self::Correlation(a, b) => write!(f, "the correlation of {a:?} and {b:?}"),
         }
-        let width = market.quotes(curve)?.len();
-        if !values.len().is_multiple_of(width) {
-            return Err(Error::invalid(format!(
-                "{} values do not divide into scenarios of {width} quotes",
-                values.len()
-            )));
-        }
-        let rows = values.len() / width;
-        if *count.get_or_insert(rows) != rows {
-            return Err(Error::invalid(format!(
-                "curve {curve:?} has {rows} scenarios, but the first has {}",
-                count.unwrap_or_default()
-            )));
-        }
-        widths.push(width);
     }
-    let count = count.ok_or_else(|| Error::invalid("scenarios need a curve to move"))?;
-    run(count, |i| {
-        let mut moved = market.clone();
-        for (&(curve, values), &width) in quotes.iter().zip(&widths) {
-            moved = moved.with_quotes(curve, values[i * width..(i + 1) * width].to_vec())?;
+}
+
+/// Moves of a market: curves, spot prices, volatilities and correlations.
+///
+/// Each move comes with its values for one scenario after another, and all moves need
+/// the same number of scenarios. They happen together: scenario `i` takes entry `i` of
+/// every one. What is not named stays as it is.
+///
+/// Moving a spot price leaves the volatility at each strike as it is, or at each delta for
+/// smiles by delta.
+///
+/// ```
+/// use oxi_ito::{Date, DayCount, DiscountCurve, EuropeanOption, Market, OptionKind::Put};
+/// use oxi_ito::{Scenarios, Underlying, Volatility};
+///
+/// let today = Date::new(2026, 3, 16)?;
+/// let market = Market::new(today)
+///     .with_curve("USD", DiscountCurve::flat(today, 0.04, DayCount::Actual365Fixed)?)
+///     .with_underlying("ACME", Underlying::new(100.0, "USD")?)
+///     .with_volatility("ACME", Volatility::flat(0.25)?)?;
+/// let put = EuropeanOption::new("ACME", Put, 95.0, Date::new(2026, 12, 18)?)?;
+///
+/// // Nothing, a fall, and a fall in which volatility rises.
+/// let npvs = Scenarios::new()
+///     .with_spots("ACME", &[100.0, 80.0, 80.0])
+///     .with_volatility_shifts("ACME", &[0.0, 0.0, 0.1])
+///     .npvs(&put, &market)?;
+/// assert_eq!(npvs[0], put.price(&market)?.npv);
+/// assert!(npvs[2] > npvs[1] && npvs[1] > npvs[0]);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Debug, Clone, Default)]
+pub struct Scenarios<'a> {
+    moves: Vec<(Target<'a>, &'a [f64])>,
+}
+
+impl<'a> Scenarios<'a> {
+    /// No moves yet.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn with(mut self, target: Target<'a>, values: &'a [f64]) -> Self {
+        self.moves.push((target, values));
+        self
+    }
+
+    /// Replaces the quotes of a curve, given in its own quote order.
+    pub fn with_curve(self, name: &'a str, quotes: &'a [f64]) -> Self {
+        self.with(Target::Curve(name), quotes)
+    }
+
+    /// Replaces the spot price of an underlying.
+    pub fn with_spots(self, underlying: &'a str, spots: &'a [f64]) -> Self {
+        self.with(Target::Spot(underlying), spots)
+    }
+
+    /// Adds to every volatility given for an underlying, after any new quotes. See [`Volatility::with_shift`](crate::Volatility::with_shift).
+    pub fn with_volatility_shifts(self, underlying: &'a str, shifts: &'a [f64]) -> Self {
+        self.with(Target::VolatilityShift(underlying), shifts)
+    }
+
+    /// Replaces the volatility quotes of an underlying, given in the order of
+    /// [`Volatility::quotes`](crate::Volatility::quotes).
+    pub fn with_volatility_quotes(self, underlying: &'a str, quotes: &'a [f64]) -> Self {
+        self.with(Target::VolatilityQuotes(underlying), quotes)
+    }
+
+    /// Replaces the correlation of two underlyings. In each scenario, all correlations
+    /// change at once.
+    pub fn with_correlations(self, first: &'a str, second: &'a str, values: &'a [f64]) -> Self {
+        self.with(Target::Correlation(first, second), values)
+    }
+
+    /// Values for each scenario of each move, and the number of scenarios.
+    fn check(&self, market: &Market) -> Result<(Vec<usize>, usize)> {
+        let mut widths = Vec::with_capacity(self.moves.len());
+        let mut count = None;
+        for (i, &(target, values)) in self.moves.iter().enumerate() {
+            let same = |other: Target| match (other, target) {
+                (Target::Correlation(a, b), Target::Correlation(c, d)) => {
+                    (a, b) == (c, d) || (a, b) == (d, c)
+                }
+                _ => other == target,
+            };
+            if self.moves[..i].iter().any(|m| same(m.0)) {
+                return Err(Error::invalid(format!("{target} is given twice")));
+            }
+            let width = match target {
+                Target::Curve(name) => market.quotes(name)?.len(),
+                Target::VolatilityQuotes(name) => match market.volatility_surface(name)?.values() {
+                    [] => return Err(crate::finite_difference::no_quotes(name)),
+                    quotes => quotes.len(),
+                },
+                _ => 1,
+            };
+            if !values.len().is_multiple_of(width) {
+                return Err(Error::invalid(format!(
+                    "{} values do not divide into scenarios of {width} quotes",
+                    values.len()
+                )));
+            }
+            let rows = values.len() / width;
+            if *count.get_or_insert(rows) != rows {
+                return Err(Error::invalid(format!(
+                    "{target} has {rows} scenarios, but the first has {}",
+                    count.unwrap_or_default()
+                )));
+            }
+            widths.push(width);
         }
-        instrument.npv(&moved)
+        let count = count.ok_or_else(|| Error::invalid("scenarios need something to move"))?;
+        Ok((widths, count))
+    }
+
+    /// The market in one scenario.
+    fn market(&self, base: &Market, widths: &[usize], i: usize) -> Result<Market> {
+        let mut market = base.clone();
+        let mut correlations = Vec::new();
+        let mut shifts = Vec::new();
+        for (&(target, values), &width) in self.moves.iter().zip(widths) {
+            let row = &values[i * width..(i + 1) * width];
+            match target {
+                Target::Curve(name) => market = market.with_quotes(name, row.to_vec())?,
+                Target::VolatilityQuotes(name) => {
+                    market = market.with_volatility_quotes(name, row)?;
+                }
+                Target::VolatilityShift(name) => shifts.push((name, row[0])),
+                Target::Spot(name) => market = market.with_spot(name, row[0])?,
+                Target::Correlation(a, b) => correlations.push((a, b, row[0])),
+            }
+        }
+        for (name, shift) in shifts {
+            market = market.with_volatility_shift(name, shift)?;
+        }
+        if correlations.is_empty() {
+            Ok(market)
+        } else {
+            market.with_correlations(&correlations)
+        }
+    }
+
+    /// Values an instrument in each scenario, returning one NPV for each.
+    ///
+    /// Uses all available threads with the `parallel` feature. Results do not depend on
+    /// the number of threads.
+    pub fn npvs<I: Instrument + ?Sized>(
+        &self,
+        instrument: &I,
+        market: &Market,
+    ) -> Result<Vec<f64>> {
+        let (widths, count) = self.check(market)?;
+        run(count, |i| instrument.npv(&self.market(market, &widths, i)?))
+    }
+}
+
+/// Values anything on a grid of spot prices and volatility shifts of one underlying.
+///
+/// `value` is called with the market at each point. Results come row by row, with one row
+/// for each spot price. Uses all available threads with the `parallel` feature.
+///
+/// Moving the spot price leaves the volatility at each strike as it is, or at each delta
+/// for smiles by delta. Shifts are those of
+/// [`Volatility::with_shift`](crate::Volatility::with_shift). Smiles are solved once for
+/// each shift.
+///
+/// ```
+/// use oxi_ito::{Date, DayCount, DiscountCurve, EuropeanOption, Market, OptionKind::Call};
+/// use oxi_ito::{Underlying, Volatility, ladder};
+///
+/// let today = Date::new(2026, 3, 16)?;
+/// let market = Market::new(today)
+///     .with_curve("USD", DiscountCurve::flat(today, 0.04, DayCount::Actual365Fixed)?)
+///     .with_underlying("ACME", Underlying::new(100.0, "USD")?)
+///     .with_volatility("ACME", Volatility::flat(0.25)?)?;
+/// let call = EuropeanOption::new("ACME", Call, 100.0, Date::new(2026, 12, 18)?)?;
+///
+/// let (spots, shifts) = ([90.0, 100.0, 110.0], [0.0, 0.05]);
+/// let values = ladder(&market, "ACME", &spots, &shifts, |m| call.price(m))?;
+/// assert_eq!(values[2], call.price(&market)?); // the spot price of 100, no shift
+/// assert!(values[4].delta > values[0].delta);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn ladder<T: Send>(
+    market: &Market,
+    underlying: &str,
+    spots: &[f64],
+    volatility_shifts: &[f64],
+    value: impl Fn(&Market) -> Result<T> + Sync + Send,
+) -> Result<Vec<T>> {
+    market.underlying(underlying)?;
+    let columns = volatility_shifts.iter().map(|&shift| {
+        // An underlying without volatility can still have a ladder of spot prices.
+        if shift == 0.0 {
+            Ok(market.clone())
+        } else {
+            market.with_volatility_shift(underlying, shift)
+        }
+    });
+    let columns = columns.collect::<Result<Vec<_>>>()?;
+    let width = columns.len();
+    run(spots.len() * width, |i| {
+        value(&columns[i % width].with_spot(underlying, spots[i / width])?)
     })
 }

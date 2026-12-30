@@ -100,6 +100,8 @@ oxi-ito uses its own names. Two ideas differ most:
 | `option.impliedVolatility(price, process)` | `option.implied_volatility(market, price)` |
 | `ql.blackFormula(ql.Option.Call, k, f, stdDev, df)` | `black_price("call", f, k, volatility, years, df)`, also on arrays |
 | `ql.blackFormulaImpliedStdDev(...)` | `black_volatility("call", price, f, k, years, df)`, also on arrays |
+| `spot.setValue(s)` in a loop over spot prices and volatilities | `ladder(option, market, "ACME", spots, volatility_shifts)` |
+| the same for several quotes at once | `scenarios(option, market, spots={...}, volatility_shifts={...}, correlations={...})` |
 | `RuntimeError` | `OxiItoError` and its subclasses |
 
 ## The same trade in both

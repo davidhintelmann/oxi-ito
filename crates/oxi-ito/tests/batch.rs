@@ -5,6 +5,10 @@
 #![allow(clippy::unwrap_used, missing_docs)]
 
 use oxi_ito::{
+    BasketOption, CustomVolatility, DayCount, DeltaSmile, DiscountCurve, EuropeanOption, FxPair,
+    OptionKind, Result, Scenarios, Underlying, Volatility, ladder,
+};
+use oxi_ito::{
     Bond, Date, Deposit, Error, FloatingRateBond, Fra, Instrument, Market,
     OvernightIndex::{Estr, Sofr},
     OvernightSwap, RateFuture, Schedule,
@@ -128,7 +132,7 @@ fn bad_scenarios_give_errors() {
     let six = [0.02; 6];
     type Quotes<'a> = &'a [(&'a str, &'a [f64])];
     let cases: [(Quotes<'_>, &str); 5] = [
-        (&[], "a curve to move"),
+        (&[], "something to move"),
         (&[("ESTR", &six[1..])], "do not divide"),
         (&[("ESTR", &six), ("ESTR", &six)], "twice"),
         (
@@ -149,4 +153,243 @@ fn bad_scenarios_give_errors() {
             .unwrap()
             .is_empty()
     );
+}
+
+/// Two shares and an exchange rate, each with another kind of volatility.
+fn options_market() -> Market {
+    let flat = |r| DiscountCurve::flat(today(), r, DayCount::Actual365Fixed).unwrap();
+    let pair: FxPair = "EURUSD".parse().unwrap();
+    let smiles: Vec<DeltaSmile> = [
+        ("1M", 0.0725, -0.0045, 0.0017),
+        ("1Y", 0.0765, -0.007, 0.0023),
+    ]
+    .into_iter()
+    .map(|(tenor, money, reversal, butterfly)| {
+        let expiry = pair.expiry_date(today(), tenor.parse().unwrap()).unwrap();
+        let convention = pair.delta_convention(today(), expiry).unwrap();
+        DeltaSmile::new(expiry, convention, money, &[(0.25, reversal, butterfly)])
+    })
+    .collect();
+    let strikes = |up: f64| vec![(80.0, 0.31 + up), (100.0, 0.27 + up), (120.0, 0.25 + up)];
+    let by_strike = [
+        (d("2026-06-19"), strikes(0.0)),
+        (d("2027-06-18"), strikes(-0.01)),
+    ];
+    let volatility = [
+        ("ACME", Volatility::by_strike(&by_strike).unwrap()),
+        ("BOLT", Volatility::flat(0.3).unwrap()),
+        ("EURUSD", Volatility::by_delta(&smiles).unwrap()),
+    ];
+    let mut market = Market::new(today())
+        .with_curve("USD", flat(0.036))
+        .with_curve("EUR", flat(0.021))
+        .with_underlying("ACME", Underlying::new(100.0, "USD").unwrap())
+        .with_underlying("BOLT", Underlying::new(50.0, "USD").unwrap())
+        .with_underlying("EURUSD", Underlying::fx(pair, 1.17, "EUR", "USD").unwrap())
+        .with_correlations(&[("ACME", "BOLT", 0.5), ("BOLT", "EURUSD", 0.1)])
+        .unwrap();
+    for (name, volatility) in volatility {
+        market = market.with_volatility(name, volatility).unwrap();
+    }
+    market
+}
+
+fn call(name: &str, strike: f64) -> EuropeanOption {
+    EuropeanOption::new(name, OptionKind::Call, strike, d("2026-12-18")).unwrap()
+}
+
+#[test]
+fn everything_moves_together() {
+    let base = options_market();
+    let basket = [("ACME", 1.0), ("BOLT", 2.0)];
+    let basket = BasketOption::new(&basket, OptionKind::Call, 200.0, d("2026-12-18")).unwrap();
+    let (spots, others) = ([100.0, 85.0, 110.0], [50.0, 45.0, 52.0]);
+    let (shifts, rhos) = ([0.0, 0.05, -0.02], [0.5, 0.9, 0.2]);
+    let old: Vec<f64> = base
+        .volatility_surface("ACME")
+        .unwrap()
+        .quotes()
+        .iter()
+        .map(|q| q.1)
+        .collect();
+    let quotes: Vec<f64> = [1.0, 1.1, 0.98]
+        .iter()
+        .flat_map(|k| old.iter().map(move |q| q * k))
+        .collect();
+    let all = Scenarios::new()
+        .with_volatility_shifts("ACME", &shifts)
+        .with_spots("ACME", &spots)
+        .with_spots("BOLT", &others)
+        .with_correlations("BOLT", "ACME", &rhos)
+        .with_volatility_quotes("ACME", &quotes);
+    let expected: Vec<f64> = (0..3)
+        .map(|i| {
+            let row: Vec<f64> = quotes[6 * i..6 * i + 6]
+                .iter()
+                .map(|q| q + shifts[i])
+                .collect();
+            let moved = base
+                .with_spot("ACME", spots[i])
+                .and_then(|m| m.with_spot("BOLT", others[i]))
+                .and_then(|m| m.with_volatility_quotes("ACME", &row))
+                .and_then(|m| m.with_correlation("ACME", "BOLT", rhos[i]))
+                .unwrap();
+            basket.price(&moved).unwrap().npv
+        })
+        .collect();
+    assert_eq!(all.npvs(&basket, &base).unwrap(), expected);
+    assert_eq!(expected[0], basket.price(&base).unwrap().npv);
+}
+
+#[test]
+fn correlations_change_at_once() {
+    // Going from one valid set to the other one pair at a time would be refused.
+    let base = options_market()
+        .with_correlations(&[
+            ("ACME", "BOLT", 0.9),
+            ("ACME", "EURUSD", 0.9),
+            ("BOLT", "EURUSD", 0.9),
+        ])
+        .unwrap();
+    assert!(base.with_correlation("ACME", "BOLT", -0.9).is_err());
+    let option = call("ACME", 100.0);
+    let (down, up) = ([-0.9], [0.9]);
+    let moves = Scenarios::new()
+        .with_correlations("ACME", "BOLT", &down)
+        .with_correlations("ACME", "EURUSD", &down)
+        .with_correlations("BOLT", "EURUSD", &up);
+    assert!(moves.npvs(&option, &base).is_ok());
+    let one = Scenarios::new().with_correlations("ACME", "BOLT", &down);
+    assert!(one.npvs(&option, &base).is_err());
+}
+
+#[test]
+fn shifts_apply_to_every_quote() {
+    let base = options_market();
+    for (name, strikes) in [("ACME", [80.0, 95.0, 120.0]), ("BOLT", [30.0, 50.0, 80.0])] {
+        let moved = base.with_volatility_shift(name, 0.02).unwrap();
+        for strike in strikes {
+            let at = |m: &Market| m.volatility(name, d("2026-06-19"), Some(strike)).unwrap();
+            // Between quotes, variance is interpolated rather than volatility.
+            let allowed = if strike == 95.0 { 1e-4 } else { 1e-14 };
+            assert!(
+                (at(&moved) - at(&base) - 0.02).abs() < allowed,
+                "{name} {strike}"
+            );
+        }
+    }
+    // Reversals and butterflies stay.
+    let moved = base.with_volatility_shift("EURUSD", 0.01).unwrap();
+    let quotes = |m: &Market| m.volatility_surface("EURUSD").unwrap().quotes();
+    for ((label, before), (_, after)) in quotes(&base).into_iter().zip(quotes(&moved)) {
+        let shift = if label.ends_with("ATM") { 0.01 } else { 0.0 };
+        assert!((after - before - shift).abs() < 1e-15, "{label}");
+    }
+    assert!(base.with_volatility_shift("ACME", -0.3).is_err());
+    assert!(base.with_volatility_shift("ACME", f64::NAN).is_err());
+}
+
+#[derive(Debug)]
+struct Skew;
+
+impl CustomVolatility for Skew {
+    fn volatility(&self, years: f64, strike: f64) -> Result<f64> {
+        Ok(0.25 + 0.01 * years - 0.1 * (strike / 100.0).ln())
+    }
+}
+
+#[test]
+fn volatility_from_user_code_can_be_shifted() {
+    let custom = Volatility::custom(std::sync::Arc::new(Skew));
+    let base = options_market().with_volatility("ACME", custom).unwrap();
+    let at = |m: &Market| m.volatility("ACME", d("2026-12-18"), Some(90.0));
+    let twice = base.with_volatility_shift("ACME", 0.02).unwrap();
+    let twice = twice.with_volatility_shift("ACME", 0.01).unwrap();
+    assert!((at(&twice).unwrap() - at(&base).unwrap() - 0.03).abs() < 1e-15);
+    assert!(at(&base.with_volatility_shift("ACME", -0.5).unwrap()).is_err());
+    let rows = [0.2; 4];
+    let error = Scenarios::new()
+        .with_volatility_quotes("ACME", &rows)
+        .npvs(&call("ACME", 90.0), &base);
+    assert!(matches!(error, Err(Error::Unsupported(_))), "{error:?}");
+}
+
+#[test]
+fn ladders_equal_single_prices() {
+    let base = options_market();
+    let shifts = [0.0, -0.01, 0.02];
+    for (name, strike, spots) in [
+        ("ACME", 100.0, [80.0, 100.0, 125.0]),
+        ("EURUSD", 1.2, [1.05, 1.17, 1.3]),
+    ] {
+        let option = call(name, strike);
+        let values = ladder(&base, name, &spots, &shifts, |m| option.price(m)).unwrap();
+        assert_eq!(values.len(), 9);
+        for (i, value) in values.iter().enumerate() {
+            let moved = base.with_spot(name, spots[i / 3]).unwrap();
+            let moved = moved.with_volatility_shift(name, shifts[i % 3]).unwrap();
+            assert_eq!(*value, option.price(&moved).unwrap());
+        }
+        assert_eq!(values[3], option.price(&base).unwrap());
+    }
+
+    let npv = |m: &Market| call("ACME", 100.0).npv(m);
+    assert!(ladder(&base, "ACME", &[], &shifts, npv).unwrap().is_empty());
+    assert!(ladder(&base, "ACME", &[90.0, -1.0], &[0.0], npv).is_err());
+    assert!(matches!(
+        ladder(&base, "CORE", &[90.0], &[0.0], npv),
+        Err(Error::MissingUnderlying(_))
+    ));
+    // Spot prices alone need no volatility.
+    let curve = DiscountCurve::flat(today(), 0.036, DayCount::Actual365Fixed).unwrap();
+    let bare = Market::new(today())
+        .with_curve("USD", curve)
+        .with_underlying("ACME", Underlying::new(100.0, "USD").unwrap());
+    let forward = |m: &Market| m.forward("ACME", d("2026-12-18"));
+    assert_eq!(
+        ladder(&bare, "ACME", &[90.0], &[0.0], forward)
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn moves_that_do_not_fit_give_errors() {
+    let (base, option) = (options_market(), call("ACME", 100.0));
+    let (one, two) = ([0.1], [0.1, 0.2]);
+    let cases = [
+        (Scenarios::new(), "something to move"),
+        (
+            Scenarios::new()
+                .with_spots("ACME", &one)
+                .with_spots("ACME", &one),
+            "twice",
+        ),
+        (
+            Scenarios::new()
+                .with_correlations("ACME", "BOLT", &one)
+                .with_correlations("BOLT", "ACME", &one),
+            "twice",
+        ),
+        (
+            Scenarios::new()
+                .with_spots("ACME", &two)
+                .with_volatility_shifts("BOLT", &one),
+            "has 1 scenarios, but the first has 2",
+        ),
+        (
+            Scenarios::new().with_volatility_quotes("ACME", &two),
+            "do not divide",
+        ),
+        (Scenarios::new().with_spots("CORE", &one), "CORE"),
+        (
+            Scenarios::new().with_volatility_shifts("CORE", &one),
+            "CORE",
+        ),
+    ];
+    for (moves, message) in cases {
+        let error = moves.npvs(&option, &base).unwrap_err();
+        assert!(error.to_string().contains(message), "{error}");
+    }
 }

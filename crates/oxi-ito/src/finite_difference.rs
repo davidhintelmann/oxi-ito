@@ -33,7 +33,8 @@ pub trait CustomPayoff: Send + Sync + fmt::Debug {
 pub(crate) enum Profile {
     /// Straight lines. Each starts above a price and has a constant and a slope.
     Lines(Vec<(f64, f64, f64)>),
-    Custom(Arc<dyn CustomPayoff>),
+    /// User code, and the prices at which it bends or jumps, in order.
+    Custom(Arc<dyn CustomPayoff>, Vec<f64>),
 }
 
 impl Profile {
@@ -78,10 +79,13 @@ impl Profile {
                 let one = |&(p, a, b): &(f64, f64, f64)| (p + drop, a - b * drop, b);
                 Self::Lines(lines.iter().map(one).collect())
             }
-            Self::Custom(payoff) => Self::Custom(Arc::new(Before {
-                payoff: payoff.clone(),
-                drop,
-            })),
+            Self::Custom(payoff, bends) => {
+                let payoff = Before {
+                    payoff: payoff.clone(),
+                    drop,
+                };
+                Self::Custom(Arc::new(payoff), bends.iter().map(|b| b + drop).collect())
+            }
         }
     }
 
@@ -113,7 +117,7 @@ impl Profile {
                 let points = mesh.prices.iter().map(|&p| line(p)).collect();
                 Ok((points, (0..mesh.len()).map(average).collect()))
             }
-            Self::Custom(payoff) => {
+            Self::Custom(payoff, bends) => {
                 // Nodes, with the middles of equal parts between them.
                 const PARTS: usize = 8;
                 let p = &mesh.prices;
@@ -124,24 +128,69 @@ impl Profile {
                     prices.extend((0..PARTS).map(|k| pair[0] + part * (k as f64 + 0.5)));
                 }
                 prices.push(p[p.len() - 1]);
-                let values = custom(payoff.as_ref(), &prices)?;
+                // Cells with bends are divided there, so that straight lines between
+                // bends give the same averages as in `Lines`.
+                let mut pieces = Vec::new();
+                let mut next = 0;
+                for i in 0..p.len() {
+                    let (low, high) = mesh.cell(i);
+                    while bends.get(next).is_some_and(|&b| b <= low) {
+                        next += 1;
+                    }
+                    let mut start = low;
+                    while let Some(&bend) = bends.get(next).filter(|&&b| b < high) {
+                        pieces.push((i, start, bend));
+                        start = bend;
+                        next += 1;
+                    }
+                    if start > low {
+                        pieces.push((i, start, high));
+                    }
+                }
+                let nodes = prices.len();
+                for &(_, start, end) in &pieces {
+                    let part = (end - start) / PARTS as f64;
+                    prices.extend((0..PARTS).map(|k| start + part * (k as f64 + 0.5)));
+                }
+                // User code may count on prices that rise.
+                let mut order: Vec<usize> = (0..prices.len()).collect();
+                order.sort_by(|&a, &b| prices[a].total_cmp(&prices[b]));
+                let sorted: Vec<f64> = order.iter().map(|&i| prices[i]).collect();
+                let mut values = vec![0.0; prices.len()];
+                for (i, value) in order.into_iter().zip(custom(payoff.as_ref(), &sorted)?) {
+                    values[i] = value;
+                }
+
                 let point = |i: usize| values[i * (PARTS + 1)];
+                let mean = |x: &[f64]| x.iter().sum::<f64>() / x.len() as f64;
                 let average = |i: usize| {
                     let (low, high) = mesh.cell(i);
                     let at = i * (PARTS + 1);
                     let half = PARTS / 2;
-                    let mean = |x: &[f64]| x.iter().sum::<f64>() / half as f64;
+                    let first = if i > 0 { at - half } else { at };
+                    let last = if i + 1 < p.len() { at + half } else { at };
+                    if is_straight(&prices[first..=last], &values[first..=last]) {
+                        return values[at];
+                    }
                     let mut total = 0.0;
                     if i > 0 {
-                        total += (p[i] - low) * mean(&values[at - half..at]);
+                        total += (p[i] - low) * mean(&values[first..at]);
                     }
                     if i + 1 < p.len() {
-                        total += (high - p[i]) * mean(&values[at + 1..at + 1 + half]);
+                        total += (high - p[i]) * mean(&values[at + 1..=last]);
                     }
                     total / (high - low)
                 };
                 let points = (0..p.len()).map(point).collect();
-                Ok((points, (0..p.len()).map(average).collect()))
+                let mut averages: Vec<f64> = (0..p.len()).map(average).collect();
+                for &(i, ..) in &pieces {
+                    averages[i] = 0.0;
+                }
+                for (&(i, start, end), x) in pieces.iter().zip(values[nodes..].chunks(PARTS)) {
+                    let (low, high) = mesh.cell(i);
+                    averages[i] += (end - start) * mean(x) / (high - low);
+                }
+                Ok((points, averages))
             }
         }
     }
@@ -153,13 +202,22 @@ impl Profile {
                 let found = lines.iter().rev().find(|l| l.0 < price);
                 Ok(found.map_or((0.0, 0.0), |l| (l.1 + l.2 * price, l.2)))
             }
-            Self::Custom(payoff) => {
+            Self::Custom(payoff, _) => {
                 let step = 1e-6 * price;
                 let x = custom(payoff.as_ref(), &[price - step, price, price + step])?;
                 Ok((x[1], (x[2] - x[0]) / (2.0 * step)))
             }
         }
     }
+}
+
+/// Whether amounts lie on a straight line, but for rounding.
+fn is_straight(prices: &[f64], values: &[f64]) -> bool {
+    let last = prices.len() - 1;
+    let slope = (values[last] - values[0]) / (prices[last] - prices[0]);
+    let size = values[0].abs().max(values[last].abs()) + slope.abs() * prices[last];
+    let mut all = prices.iter().zip(values);
+    all.all(|(p, v)| (values[0] + slope * (p - prices[0]) - v).abs() <= 1e-13 * size)
 }
 
 fn custom(payoff: &dyn CustomPayoff, prices: &[f64]) -> Result<Vec<f64>> {

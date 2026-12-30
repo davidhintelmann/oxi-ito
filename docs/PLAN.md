@@ -235,7 +235,7 @@ Convex-monotone curves, global bootstrap, cross-currency and basis swaps, callab
 1. **Currencies?** Decided: EUR, USD, GBP, JPY, CHF and CAD are all required in 0.2.
 2. **May 0.2 change the 0.1 API where needed?** Decided: yes, with a short migration note. `OvernightSwap` and `with_ois_curve` should keep working as they are.
 
-### Milestone 3 task list (0.3)
+### Milestone 3 (0.3.0, awaiting release approval)
 
 Goal: price equity and FX options (European, American, barrier, digital, Asian, lookback, basket and quanto) and variance swaps, by closed form and by finite differences, on volatility surfaces, with your own payoffs from Python.
 
@@ -353,6 +353,13 @@ What needs Monte Carlo waits for milestone 4: lookbacks watched on dates of your
 - With €STR discounting and a EURIBOR curve, an €STR quote change and reprice takes about 0.20 milliseconds, and its sensitivities as well about 0.30.
 - On 8 threads, 1,000 mixed instruments take about 1.1 milliseconds, and 1,000 scenarios that move both curves about 72.
 - A 10-year bond takes about 3 microseconds to price on a curve, 7 for its yield and 10 for its Z-spread.
+
+**Measured during milestone 3** (same machine on battery power, 2026-12-29)
+
+- Compared with 0.2.0, run alternately, the milestone 1 and 2 benchmarks take 0.80 to 1.05 times as long. The limit is 1.10.
+- A payoff written in Python has exactly the value of its built-in twin if it consists of straight lines and names its bends. It takes 1% to 6% longer on the same grid. The limit is twice as long.
+- On 8 threads, a ladder of 101 spot prices and 11 volatilities takes about 0.6 milliseconds for a European option, and 101 scenarios of a spread option about 0.5.
+- A European option with its Greeks takes about 0.3 microseconds, an American one about 110 and a basket of four about 500. An American option by finite differences takes about 3 milliseconds.
 
 **Not verified**
 

@@ -12,9 +12,10 @@ repeats both.
 
 # Use batch functions for volume
 
-With the `parallel` feature, [`price_many`](crate::price_many) and
-[`scenarios`](crate::scenarios) use all cores. Set `RAYON_NUM_THREADS` to limit
-them. A book can mix kinds of [`Instrument`](crate::Instrument). Results do not depend on the number of threads.
+With the `parallel` feature, [`price_many`](crate::price_many),
+[`scenarios`](crate::scenarios) and [`ladder`](crate::ladder) use all cores. Set `RAYON_NUM_THREADS` to limit
+them. A book can mix kinds of
+[`Instrument`](crate::Instrument). Results do not depend on the number of threads.
 
 # Handle errors by kind
 

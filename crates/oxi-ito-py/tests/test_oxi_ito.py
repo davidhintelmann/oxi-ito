@@ -830,11 +830,24 @@ def test_payoffs_written_in_python():
         calls.clear()
         value, other = own.price(market), twin.price(market)
         assert 0 < len(calls) <= 8
-        assert value.npv == pytest.approx(other.npv, abs=2e-3)
-        assert value.vega == pytest.approx(other.vega, rel=1e-3)
+        assert value.npv == pytest.approx(other.npv, rel=1e-13)
+        assert value.delta == pytest.approx(other.delta, rel=1e-11)
+        assert value.vega == pytest.approx(other.vega, rel=1e-6)
         assert own.bends == [105.0] and "ACME" in repr(own)
         assert oi.price_many([own, twin], market)[0] == own.price(market).npv
         assert own.quote_sensitivities(market, "SOFR").keys() == market.quotes("SOFR").keys()
+
+    # Also with a dividend, which moves the bend, and for a payoff that jumps.
+    paying = market.with_underlying(
+        "ACME", 100.0, discount_curve="SOFR", volatility=0.25,
+        cash_dividends={date(2026, 8, 13): 2.0, expiry: 1.5},
+    )
+    own = oi.PayoffOption("ACME", put, exercise="american", bends=[105], **terms)
+    twin = oi.AmericanOption("ACME", "put", strike=105, **terms)
+    assert own.price(paying).npv == pytest.approx(twin.price(paying).npv, rel=1e-13)
+    cash = oi.PayoffOption("ACME", lambda s: np.where(s > 103, 10.0, 0.0), bends=[103], **terms)
+    digital = oi.DigitalOption("ACME", "call", strike=103, payout=10, **terms)
+    assert cash.price(market).npv == pytest.approx(digital.price(market).npv, rel=1e-13)
 
     def option(payoff, **more):
         return oi.PayoffOption("ACME", payoff, expiry=expiry, **more)
@@ -1330,3 +1343,96 @@ def test_quanto_options():
         oi.EuropeanOption("SPX", "call", strike=1.0, expiry=expiry, paid_in="EUR")
     with pytest.raises(oi.UnsupportedError):
         call.implied_volatility(market, 100.0)
+
+
+def shares():
+    """Two shares and an exchange rate."""
+    today = date(2026, 3, 16)
+    return (
+        oi.Market(today)
+        .with_ois_curve("SOFR", {"1Y": 0.036, "5Y": 0.035})
+        .with_ois_curve("ESTR", {"1Y": 0.0201, "5Y": 0.0229})
+        .with_underlying("ACME", 100.0, discount_curve="SOFR")
+        .with_volatility("ACME", {date(2027, 6, 18): {80: 0.31, 100: 0.27, 120: 0.25}})
+        .with_underlying("BOLT", 50.0, discount_curve="SOFR", volatility=0.3)
+        .with_fx("EURUSD", 1.17, base_curve="ESTR", quote_curve="SOFR", volatility=0.075)
+        .with_correlations({("ACME", "BOLT"): 0.5, ("ACME", "EURUSD"): 0.1})
+    )
+
+
+def test_scenarios_move_spots_volatilities_and_correlations():
+    market = shares()
+    spread = oi.SpreadOption("ACME", "BOLT", "call", strike=45, expiry=date(2026, 12, 18))
+    spots = np.array([100.0, 90.0, 115.0])
+    shifts, rhos = np.array([0.0, 0.04, -0.01]), [0.5, 0.8, 0.1]
+    rates = np.array(list(market.quotes("SOFR").values())) + shifts[:, None] / 10
+    rows = np.array(list(market.volatility_quotes("ACME").values())) * np.array([[1], [1.1], [1]])
+    moves = {
+        "spots": {"ACME": spots, "BOLT": [50, 45, 52]},
+        "volatility_shifts": {"BOLT": shifts, "ACME": shifts},
+        "volatility_quotes": {"ACME": rows},
+        "correlations": {("BOLT", "ACME"): rhos},
+    }
+    expected = [
+        spread.price(
+            market.with_quotes("SOFR", rates[i])
+            .with_spot("ACME", spots[i])
+            .with_spot("BOLT", moves["spots"]["BOLT"][i])
+            .with_volatility_quotes("ACME", rows[i])
+            .with_volatility_shift("ACME", shifts[i])
+            .with_volatility_shift("BOLT", shifts[i])
+            .with_correlation("ACME", "BOLT", rhos[i])
+        ).npv
+        for i in range(3)
+    ]
+    assert oi.scenarios(spread, market, "SOFR", rates, **moves).tolist() == expected
+    assert oi.scenarios(spread, market, {"SOFR": rates}, **moves).tolist() == expected
+    still = oi.scenarios(spread, market, spots={"ACME": spots})
+    assert still[0] == spread.price(market).npv
+    for bad in (
+        lambda: oi.scenarios(spread, market),
+        lambda: oi.scenarios(spread, market, quotes=rates),
+        lambda: oi.scenarios(spread, market, spots={"ACME": [1.0], "BOLT": [1.0, 2.0]}),
+        lambda: oi.scenarios(spread, market, volatility_quotes={"ACME": rows[:, :2]}),
+        lambda: oi.scenarios(spread, market, correlations={("ACME", "BOLT"): [1.5]}),
+    ):
+        with pytest.raises(oi.InvalidInputError):
+            bad()
+    with pytest.raises(oi.MissingDataError):
+        oi.scenarios(spread, market, spots={"CORE": [1.0]})
+
+
+def test_ladders():
+    market, expiry = shares(), date(2026, 12, 18)
+    spots, shifts = np.linspace(80, 120, 5), np.array([-0.02, 0.0, 0.03])
+    items = [
+        oi.EuropeanOption("ACME", "call", strike=100, expiry=expiry),
+        oi.AmericanOption("ACME", "put", strike=100, expiry=expiry),
+        oi.EuropeanOption("ACME", "call", strike=100, expiry=expiry, paid_in="EUR", fx="EURUSD"),
+        oi.SpreadOption("ACME", "BOLT", "call", strike=45, expiry=expiry),
+        oi.VarianceSwap("ACME", strike=0.27, dates=[market.as_of, expiry]),
+    ]
+    for item in items:
+        for measure in ("npv", "delta", "gamma", "vega", "theta"):
+            grid = oi.ladder(item, market, "ACME", spots, shifts, measure=measure)
+            assert grid.shape == (5, 3)
+            for i, spot in enumerate(spots):
+                for j, shift in enumerate(shifts):
+                    moved = market.with_spot("ACME", spot).with_volatility_shift("ACME", shift)
+                    one = getattr(item.price(moved), measure)
+                    assert grid[i, j] == (one["ACME"] if isinstance(one, dict) else one)
+        line = oi.ladder(item, market, "ACME", spots)
+        assert line.shape == (5,)
+        assert line.tolist() == oi.ladder(item, market, "ACME", spots, [0.0])[:, 0].tolist()
+    deposit = oi.Deposit.from_tenor("3M", index="ESTR", trade_date=market.as_of, fixed_rate=0.02)
+    assert np.ptp(oi.ladder(deposit, market, "ACME", spots)) == 0
+    with pytest.raises(oi.UnsupportedError):
+        oi.ladder(deposit, market, "ACME", spots, measure="delta")
+    with pytest.raises(oi.InvalidInputError, match="measure"):
+        oi.ladder(items[0], market, "ACME", spots, measure="rho")
+
+    # A function written in Python is called from several threads.
+    skewed = market.with_volatility("ACME", lambda years, strike: 0.2 + 5 / strike)
+    grid = oi.ladder(items[0], skewed, "ACME", spots, shifts)
+    assert grid[2, 1] == items[0].price(skewed.with_spot("ACME", 100.0)).npv
+    assert np.all(np.diff(grid, axis=0) > 0) and np.all(np.diff(grid, axis=1) > 0)

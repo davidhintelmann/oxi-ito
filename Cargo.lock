@@ -513,7 +513,7 @@ checksum = "d6790f58c7ff633d8771f42965289203411a5e5c68388703c06e14f24770b41e"
 
 [[package]]
 name = "oxi-ito"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "criterion",
  "oxi-ito-math",
@@ -526,7 +526,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-ito-math"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "libm",
  "proptest",
@@ -534,7 +534,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-ito-py"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "numpy",
  "oxi-ito",
@@ -543,7 +543,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-ito-time"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "proptest",
  "serde_json",

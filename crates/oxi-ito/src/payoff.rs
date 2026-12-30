@@ -118,7 +118,10 @@ option_values!(PayoffOption, grid);
 
 impl Gridded for PayoffOption {
     fn parts(&self) -> Vec<Part> {
-        vec![Part::new(Profile::Custom(self.payoff.clone()))]
+        let mut bends = self.bends.clone();
+        bends.sort_by(f64::total_cmp);
+        bends.dedup();
+        vec![Part::new(Profile::Custom(self.payoff.clone(), bends))]
     }
 
     fn rights(&self) -> Rights {

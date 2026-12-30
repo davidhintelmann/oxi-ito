@@ -508,8 +508,10 @@ The exceptions are variance swaps, and Asian options with volatilities by strike
 still have a formula.
 
 For a payoff of your own, write a function of an array of prices. It is called a few
-times for each value, not once per price, so it costs little. Name the prices at which it
-bends or jumps in `bends`:
+times for each value, not once per price, so it costs little: a put written this way takes
+less than 10% longer than the built-in one on the same grid. Name the prices at which it bends or
+jumps in `bends`. A payoff of straight lines between them then has exactly the value of a
+built-in option:
 
 ```python
 def butterfly(prices):
@@ -638,9 +640,54 @@ down, up = oi.scenarios(euribor_swap, euros, small)
 assert abs((up - down) / 2e-6 - total) < 1e-5 * abs(total)
 ```
 
+## Stress a book of options
+
+`scenarios` also moves spot prices, volatilities and correlations. Entry `i` of every
+array makes up scenario `i`. Here shares fall while volatility rises, and then they also
+move more closely together:
+
+```python
+fall = np.array([0.0, -0.1, -0.2, -0.2])
+rise = np.array([0.0, 0.05, 0.12, 0.12])
+stressed = oi.scenarios(
+    basket,
+    three,
+    spots={"ACME": 100 * (1 + fall), "BOLT": 80 * (1 + fall)},
+    volatility_shifts={"ACME": rise, "BOLT": rise},
+    correlations={("ACME", "BOLT"): [0.6, 0.6, 0.6, 0.7]},
+)
+print(stressed - stressed[0])
+```
+
+A shift is added to every quoted volatility. `volatility_quotes` replaces the quotes one by
+one, and curves can move in the same call.
+
+`ladder` values one instrument for every pair of a spot price and a volatility shift:
+
+```python
+spots, volatility_shifts = np.linspace(80, 120, 9), [-0.05, 0.0, 0.05]
+grid = oi.ladder(call, smiles, "ACME", spots, volatility_shifts)
+assert grid.shape == (9, 3)
+deltas = oi.ladder(call, smiles, "ACME", spots, measure="delta")
+print(np.column_stack([spots, grid[:, 1], deltas]).round(3))
+```
+
+For a whole book, add up the ladders of its options:
+
+```python
+shares_book = [
+    oi.EuropeanOption("ACME", "call", strike=k, expiry=date(2026, 12, 18), quantity=q)
+    for k, q in ((90, 10), (100, -25), (110, 15))
+]
+print(sum(oi.ladder(o, smiles, "ACME", spots, volatility_shifts) for o in shares_book))
+```
+
+In both, the volatility at each strike stays as it is when the spot price moves. A smile by
+delta moves with the price instead, as currency dealers quote it.
+
 Pricing releases the GIL, so your own threads also run in parallel. Set the
-environment variable `RAYON_NUM_THREADS` to limit the threads that `price_many`
-and `scenarios` use.
+environment variable `RAYON_NUM_THREADS` to limit the threads that `price_many`,
+`scenarios` and `ladder` use.
 
 ## Work with dates
 

@@ -18,6 +18,19 @@ pub trait CustomVolatility: Send + Sync + fmt::Debug {
     fn volatility(&self, years: f64, strike: f64) -> Result<f64>;
 }
 
+/// User code with the same amount added everywhere.
+#[derive(Debug)]
+struct Shifted {
+    inner: Arc<dyn CustomVolatility>,
+    shift: f64,
+}
+
+impl CustomVolatility for Shifted {
+    fn volatility(&self, years: f64, strike: f64) -> Result<f64> {
+        Ok(self.inner.volatility(years, strike)? + self.shift)
+    }
+}
+
 #[derive(Debug, Clone)]
 enum Shape {
     Flat,
@@ -243,6 +256,32 @@ impl Volatility {
         self.check_quotes(quotes)?;
         self.quotes = quotes.into();
         Ok(self)
+    }
+
+    /// Adds the same amount to every volatility given.
+    ///
+    /// Between quotes, volatility changes by nearly the same amount, because it is
+    /// variance that is interpolated. User code changes by exactly that everywhere.
+    /// Smiles by delta keep their risk reversals and butterflies.
+    pub fn with_shift(self, shift: f64) -> Result<Self> {
+        crate::error::finite("volatility shift", shift)?;
+        if let Shape::Custom(inner) = &self.shape {
+            let inner = inner.clone();
+            return Ok(Self {
+                shape: Shape::Custom(Arc::new(Shifted { inner, shift })),
+                ..self
+            });
+        }
+        // At the money, followed by a reversal and a butterfly for each level.
+        let every = match &self.shape {
+            Shape::Delta(surface) => 1 + 2 * surface.levels.len(),
+            _ => 1,
+        };
+        let mut quotes = self.quotes.to_vec();
+        for quote in quotes.iter_mut().step_by(every) {
+            *quote += shift;
+        }
+        self.with_quotes(&quotes)
     }
 
     fn check_quotes(&self, quotes: &[f64]) -> Result<()> {

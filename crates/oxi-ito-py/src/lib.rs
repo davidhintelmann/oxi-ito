@@ -12,7 +12,7 @@ mod volatility;
 use std::str::FromStr;
 
 use numpy::datetime::{Datetime, units::Days};
-use numpy::{IntoPyArray, PyArray1, PyArrayLike2, PyArrayMethods};
+use numpy::{IntoPyArray, PyArray1, PyArrayDyn, PyArrayLike1, PyArrayLike2, PyArrayMethods};
 use std::collections::HashMap;
 
 use oxi_ito::{
@@ -166,7 +166,7 @@ mod _native {
     #[pymodule_export]
     use super::{
         Calendar, Index, Market, OvernightSwap, Schedule, SwapValue, TermSwap, TermSwapValue,
-        price_many, scenarios, year_fraction,
+        ladder, price_many, scenarios, year_fraction,
     };
 
     #[pymodule_export]
@@ -785,6 +785,15 @@ impl Market {
             day_count,
             extrapolate,
         )
+    }
+
+    /// Add the same amount to every volatility given for an underlying.
+    ///
+    /// Between quotes, volatility changes by nearly the same amount.
+    /// Smiles by delta keep their risk reversals and butterflies.
+    fn with_volatility_shift(&self, underlying: &str, shift: f64) -> PyResult<Self> {
+        let market = self.0.with_volatility_shift(underlying, shift);
+        market.map(Self).map_err(raise)
     }
 
     /// Set the correlation of two underlyings, between -1 and 1.
@@ -1460,6 +1469,37 @@ impl AnyInstrument<'_> {
             Self::BasketOption(x) => &x.get().0,
         }
     }
+
+    fn priced(&self) -> Priced<'_> {
+        macro_rules! single {
+            ($x:ident) => {{
+                let option = &$x.get().0;
+                Priced::Single(Box::new(move |m| option.price(m)))
+            }};
+        }
+        macro_rules! several {
+            ($x:ident) => {{
+                let option = &$x.get().0;
+                Priced::Several(Box::new(move |m| option.price(m)))
+            }};
+        }
+        match self {
+            Self::EuropeanOption(x) => single!(x),
+            Self::AmericanOption(x) => single!(x),
+            Self::DigitalOption(x) => single!(x),
+            Self::BarrierOption(x) => single!(x),
+            Self::TouchOption(x) => single!(x),
+            Self::BermudanOption(x) => single!(x),
+            Self::PayoffOption(x) => single!(x),
+            Self::AsianOption(x) => single!(x),
+            Self::LookbackOption(x) => single!(x),
+            Self::VarianceSwap(x) => single!(x),
+            Self::RainbowOption(x) => several!(x),
+            Self::SpreadOption(x) => several!(x),
+            Self::BasketOption(x) => several!(x),
+            _ => Priced::Other(self.get()),
+        }
+    }
 }
 
 /// Value many instruments in one market, on all available threads.
@@ -1478,56 +1518,231 @@ fn price_many<'py>(
     Ok(values.map_err(raise)?.into_pyarray(py))
 }
 
-/// Value one instrument under many sets of quotes, on all available threads.
+/// Value one instrument under many scenarios, on all available threads.
 ///
 /// Each row of `quotes` is one scenario, with columns in the order of
-/// `market.quotes(curve)`. Returns one NPV per row.
+/// `market.quotes(curve)`. Returns one NPV per scenario.
 ///
 /// To move several curves together, give one dictionary of such arrays, by curve
-/// name, in place of `curve` and `quotes`. All need the same number of rows.
+/// name, in place of `curve` and `quotes`.
+///
+/// Options can also move with these dictionaries, alone or together with curves:
+///
+/// - `spots`: spot prices by underlying, one per scenario.
+/// - `volatility_shifts`: amounts added to every volatility of an underlying, one per
+///   scenario.
+/// - `volatility_quotes`: rows of quotes by underlying, in the order of
+///   `market.volatility_quotes(underlying)`. Shifts are added after these.
+/// - `correlations`: correlations by pair of names, one per scenario.
+///
+/// Scenario `i` takes entry `i` of everything that moves, so all need the same number.
+/// Moving a spot price leaves the volatility at each strike as it is, or at each delta
+/// for smiles by delta.
 #[pyfunction]
-#[pyo3(signature = (instrument, market, curve, quotes=None))]
+#[pyo3(signature = (instrument, market, curve=None, quotes=None, *, spots=None,
+    volatility_shifts=None, volatility_quotes=None, correlations=None))]
+#[allow(clippy::too_many_arguments)]
 fn scenarios<'py>(
     py: Python<'py>,
     instrument: AnyInstrument<'py>,
     market: &Market,
-    curve: &Bound<'py, PyAny>,
+    curve: Option<&Bound<'py, PyAny>>,
     quotes: Option<PyArrayLike2<'py, f64>>,
+    spots: Option<&Bound<'py, PyDict>>,
+    volatility_shifts: Option<&Bound<'py, PyDict>>,
+    volatility_quotes: Option<&Bound<'py, PyDict>>,
+    correlations: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-    let mut moves: Vec<(String, Vec<f64>)> = Vec::new();
-    match (curve.cast::<PyMapping>(), quotes) {
-        (Ok(curves), None) => {
-            for item in curves.items()?.iter() {
+    let width = |name: &str| market.0.quotes(name).map(|q| q.len()).map_err(raise);
+    let mut curves: Vec<(String, Vec<f64>)> = Vec::new();
+    match (curve.map(|c| (c, c.cast::<PyMapping>())), quotes) {
+        (None, None) => {}
+        (Some((_, Ok(given))), None) => {
+            for item in given.items()?.iter() {
                 let (name, quotes): (String, PyArrayLike2<'_, f64>) = item.extract()?;
-                let rows = read_rows(market, &name, &quotes)?;
-                moves.push((name, rows));
+                let rows = read_rows(width(&name)?, &name, &quotes)?;
+                curves.push((name, rows));
             }
         }
-        (Err(_), Some(quotes)) => {
-            let name: String = curve.extract()?;
-            let rows = read_rows(market, &name, &quotes)?;
-            moves.push((name, rows));
+        (Some((name, Err(_))), Some(quotes)) => {
+            let name: String = name.extract()?;
+            let rows = read_rows(width(&name)?, &name, &quotes)?;
+            curves.push((name, rows));
         }
-        (Ok(_), Some(_)) => {
+        (Some((_, Ok(_))), Some(_)) => {
             return Err(invalid(
                 "a dictionary of curves already holds the quotes".to_owned(),
             ));
         }
-        (Err(_), None) => return Err(invalid("quotes are missing".to_owned())),
+        (Some((_, Err(_))), None) => return Err(invalid("quotes are missing".to_owned())),
+        (None, Some(_)) => return Err(invalid("quotes need the name of a curve".to_owned())),
     }
-    let moves: Vec<_> = moves.iter().map(|(n, q)| (&n[..], &q[..])).collect();
+    let spots = read_columns::<String>(spots)?;
+    let shifts = read_columns::<String>(volatility_shifts)?;
+    let correlations = read_columns::<(String, String)>(correlations)?;
+    let mut surfaces: Vec<(String, Vec<f64>)> = Vec::new();
+    for (name, rows) in volatility_quotes.into_iter().flat_map(|d| d.iter()) {
+        let (name, rows): (String, PyArrayLike2<'_, f64>) = (name.extract()?, rows.extract()?);
+        let surface = market.0.volatility_surface(&name).map_err(raise)?;
+        let rows = read_rows(surface.quotes().len(), &name, &rows)?;
+        surfaces.push((name, rows));
+    }
+
+    let mut moves = oxi_ito::Scenarios::new();
+    for (name, rows) in &curves {
+        moves = moves.with_curve(name, rows);
+    }
+    for (name, rows) in &surfaces {
+        moves = moves.with_volatility_quotes(name, rows);
+    }
+    for (name, values) in &spots {
+        moves = moves.with_spots(name, values);
+    }
+    for (name, values) in &shifts {
+        moves = moves.with_volatility_shifts(name, values);
+    }
+    for ((first, second), values) in &correlations {
+        moves = moves.with_correlations(first, second, values);
+    }
     let instrument = instrument.get();
-    let values = py.detach(|| oxi_ito::scenarios(instrument, &market.0, &moves));
+    let values = py.detach(|| moves.npvs(instrument, &market.0));
     Ok(values.map_err(raise)?.into_pyarray(py))
 }
 
-/// Reads scenarios of one curve, checking the number of columns.
-fn read_rows(market: &Market, curve: &str, quotes: &PyArrayLike2<'_, f64>) -> PyResult<Vec<f64>> {
+/// Reads one number per scenario for each key.
+fn read_columns<'py, K: FromPyObjectOwned<'py>>(
+    table: Option<&Bound<'py, PyDict>>,
+) -> PyResult<Vec<(K, Vec<f64>)>> {
+    let items = table.into_iter().flat_map(|d| d.iter());
+    let read = items.map(|(key, values)| {
+        let values: PyArrayLike1<'_, f64> = values.extract()?;
+        let key = key.extract().map_err(Into::into)?;
+        Ok((key, values.as_array().iter().copied().collect()))
+    });
+    read.collect()
+}
+
+/// Value an instrument over a range of spot prices and volatilities of one underlying,
+/// on all available threads.
+///
+/// Returns an array with one row for each spot price and one column for each entry of
+/// `volatility_shifts`, the amounts added to every volatility. Without shifts, it has
+/// one value for each spot price.
+///
+/// `measure` is "npv", or for options and variance swaps "delta", "gamma", "vega" or
+/// "theta". Delta, gamma and vega are those of the option's own underlying, or of the one
+/// that moves if it has several.
+///
+/// Moving the spot price leaves the volatility at each strike as it is, or at each delta
+/// for smiles by delta.
+#[pyfunction]
+#[pyo3(signature = (instrument, market, underlying, spots, volatility_shifts=None, *,
+    measure="npv"))]
+fn ladder<'py>(
+    py: Python<'py>,
+    instrument: AnyInstrument<'py>,
+    market: &Market,
+    underlying: &str,
+    spots: PyArrayLike1<'py, f64>,
+    volatility_shifts: Option<PyArrayLike1<'py, f64>>,
+    measure: &str,
+) -> PyResult<Bound<'py, PyArrayDyn<f64>>> {
+    let measure: Measure = measure.parse()?;
+    let list = |x: &PyArrayLike1<'_, f64>| x.as_array().iter().copied().collect::<Vec<f64>>();
+    let spots = list(&spots);
+    let shifts = volatility_shifts.as_ref().map(list);
+    let shape = match &shifts {
+        Some(shifts) => vec![spots.len(), shifts.len()],
+        None => vec![spots.len()],
+    };
+    let shifts = shifts.unwrap_or_else(|| vec![0.0]);
+    let priced = instrument.priced();
+    let values = py.detach(|| {
+        oxi_ito::ladder(&market.0, underlying, &spots, &shifts, |m| {
+            priced.measure(m, underlying, measure)
+        })
+    });
+    values.map_err(raise)?.into_pyarray(py).reshape(shape)
+}
+
+/// What a ladder shows.
+#[derive(Clone, Copy, PartialEq)]
+enum Measure {
+    Npv,
+    Delta,
+    Gamma,
+    Vega,
+    Theta,
+}
+
+impl FromStr for Measure {
+    type Err = PyErr;
+
+    fn from_str(text: &str) -> PyResult<Self> {
+        Ok(match text.to_ascii_lowercase().as_str() {
+            "npv" => Self::Npv,
+            "delta" => Self::Delta,
+            "gamma" => Self::Gamma,
+            "vega" => Self::Vega,
+            "theta" => Self::Theta,
+            _ => {
+                return Err(invalid(format!(
+                    "unknown measure {text:?}: use \"npv\", \"delta\", \"gamma\", \"vega\" or \"theta\""
+                )));
+            }
+        })
+    }
+}
+
+type PriceFn<'a, T> = Box<dyn Fn(&oxi_ito::Market) -> oxi_ito::Result<T> + Send + Sync + 'a>;
+
+/// How an instrument is priced, with the risks it reports.
+enum Priced<'a> {
+    Single(PriceFn<'a, oxi_ito::OptionValue>),
+    Several(PriceFn<'a, oxi_ito::BasketValue>),
+    Other(&'a dyn oxi_ito::Instrument),
+}
+
+impl Priced<'_> {
+    fn measure(&self, market: &oxi_ito::Market, name: &str, what: Measure) -> oxi_ito::Result<f64> {
+        match self {
+            Self::Single(price) => {
+                let value = price(market)?;
+                Ok(match what {
+                    Measure::Npv => value.npv,
+                    Measure::Delta => value.delta,
+                    Measure::Gamma => value.gamma,
+                    Measure::Vega => value.vega,
+                    Measure::Theta => value.theta,
+                })
+            }
+            Self::Several(price) => {
+                let value = price(market)?;
+                let risk = value.underlyings.iter().find(|u| u.name == name);
+                let risk = |get: fn(&oxi_ito::UnderlyingRisk) -> f64| risk.map_or(0.0, get);
+                Ok(match what {
+                    Measure::Npv => value.npv,
+                    Measure::Delta => risk(|r| r.delta),
+                    Measure::Gamma => risk(|r| r.gamma),
+                    Measure::Vega => risk(|r| r.vega),
+                    Measure::Theta => value.theta,
+                })
+            }
+            Self::Other(instrument) if what == Measure::Npv => instrument.npv(market),
+            Self::Other(_) => Err(Error::Unsupported(
+                "only options and variance swaps have ladders of other measures than \"npv\""
+                    .to_owned(),
+            )),
+        }
+    }
+}
+
+/// Reads scenarios of one curve or surface, checking the number of columns.
+fn read_rows(width: usize, name: &str, quotes: &PyArrayLike2<'_, f64>) -> PyResult<Vec<f64>> {
     let view = quotes.as_array();
-    let width = market.0.quotes(curve).map_err(raise)?.len();
     if view.ncols() != width {
         return Err(invalid(format!(
-            "quotes needs {width} columns, one per quote of {curve:?}, got {}",
+            "quotes needs {width} columns, one per quote of {name:?}, got {}",
             view.ncols()
         )));
     }

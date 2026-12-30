@@ -425,6 +425,15 @@ impl Market {
         self.with_volatility(underlying, old.clone().with_quotes(quotes)?)
     }
 
+    /// Adds the same amount to every volatility given for an underlying. See [`Volatility::with_shift`].
+    pub fn with_volatility_shift(&self, underlying: &str, shift: f64) -> Result<Self> {
+        let old = self.volatility_surface(underlying)?;
+        if shift == 0.0 {
+            return Ok(self.clone()); // smiles already solved stay so
+        }
+        self.with_volatility(underlying, old.clone().with_shift(shift)?)
+    }
+
     /// Sets the correlation between two underlyings, such as shares, indices or
     /// exchange rates.
     ///
