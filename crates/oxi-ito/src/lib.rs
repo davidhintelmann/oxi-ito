@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Original to oxi-ito.
 
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Fast, thread-safe derivatives pricing: a Rust port of
 //! [QuantLib](https://github.com/lballabio/QuantLib), independent of and not
 //! endorsed by the QuantLib project.
@@ -20,7 +21,8 @@
 //! Asian and lookback options and variance swaps on shares, indices and currencies, with
 //! volatility by expiry, strike or delta. Options can also depend on several underlyings,
 //! or be paid in another currency at a fixed rate. A [`FiniteDifferenceEngine`] adds cash
-//! dividends, local volatility and payoffs of your own.
+//! dividends, local volatility and payoffs of your own, and a [`MonteCarloEngine`] values
+//! options by simulation, with the same result on every platform.
 //!
 //! # Usage
 //!
@@ -69,6 +71,7 @@ mod bermudan;
 mod black;
 mod bond;
 mod bootstrap;
+mod bridge;
 mod contract;
 mod correlation;
 mod course;
@@ -94,6 +97,8 @@ mod plan;
 mod quanto;
 mod repair;
 mod rest;
+mod route;
+mod simulation;
 mod smile;
 mod spec;
 mod swap;
@@ -129,6 +134,7 @@ pub use money_market::{Deposit, DepositValue, Fra, FraValue, FutureValue, RateFu
 pub use option::{BlackScholesEngine, EuropeanOption, OptionValue};
 pub use payoff::PayoffOption;
 pub use quanto::QuantoRisk;
+pub use simulation::{MonteCarloEngine, SimulatedValue};
 pub use smile::{Butterfly, DeltaSmile};
 pub use spec::{CurveInput, CurveSpec, OisCurve, TermCurve};
 pub use swap::{OvernightSwap, Side};
@@ -172,6 +178,8 @@ const _: () = {
     shared::<LookbackOption>();
     shared::<VarianceSwap>();
     shared::<FiniteDifferenceEngine>();
+    shared::<MonteCarloEngine>();
+    shared::<SimulatedValue>();
     shared::<OptionValue>();
     shared::<QuantoRisk>();
     shared::<RainbowOption>();

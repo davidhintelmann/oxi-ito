@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Original to oxi-ito. See average.rs for the methods and their sources.
 
+use oxi_ito_math::{exp, ln};
 use oxi_ito_time::Date;
 
 use crate::average::{Expected, choi, geometric, turnbull_wakeman};
@@ -183,7 +184,7 @@ impl Gridded for AsianOption {
             geometric: self.geometric,
             count: self.dates.len() as f64,
             known: if self.geometric {
-                known.iter().map(|p| p.ln()).sum()
+                known.iter().map(|p| ln(*p)).sum()
             } else {
                 known.iter().sum()
             },
@@ -223,8 +224,8 @@ impl Path for AsianOption {
             .chain(forwards.iter().take(rest.partition_point(|&d| d <= as_of)));
         let left = count - seen.clone().count() as f64;
         let strike = if self.geometric {
-            let logs: f64 = seen.map(|p| p.ln()).sum();
-            ((count * self.strike.ln() - logs) / left).exp()
+            let logs: f64 = seen.map(|p| ln(*p)).sum();
+            exp((count * ln(self.strike) - logs) / left)
         } else {
             (count * self.strike - seen.sum::<f64>()) / left
         };
@@ -257,7 +258,7 @@ impl Path for AsianOption {
             variances: moves,
             curvature,
         } = if self.geometric {
-            let logs = known.iter().map(|p| p.ln()).sum();
+            let logs = known.iter().map(|p| ln(*p)).sum();
             geometric(sign, &forwards, &variances, logs, self.strike, count)
         } else {
             let left = self.strike - known.iter().sum::<f64>() / count;

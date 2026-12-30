@@ -7,6 +7,7 @@
 mod baskets;
 mod instruments;
 mod options;
+mod simulation;
 mod volatility;
 
 use std::str::FromStr;
@@ -161,6 +162,8 @@ mod _native {
         FiniteDifferences, LookbackOption, OptionValue, PayoffOption, QuantoRisk, TouchOption,
         VarianceSwap, black_price, black_volatility,
     };
+    #[pymodule_export]
+    use super::simulation::{MonteCarlo, SimulatedValue};
     #[pymodule_export]
     use super::volatility::{Arbitrage, FxPair};
     #[pymodule_export]

@@ -10,9 +10,10 @@ use criterion::{Criterion, criterion_group, criterion_main};
 use oxi_ito::{
     AmericanOption, AsianEngine, AsianOption, Barrier, BarrierOption, BasketOption, Bond, Date,
     DeltaConvention, DeltaSmile, EuropeanOption, FiniteDifferenceEngine, Instrument, Knock,
-    LookbackOption, Market, OptionKind, OvernightIndex::Estr, OvernightSwap, RainbowOption,
-    Scenarios, Schedule, SpreadEngine, SpreadOption, TermIndex::Euribor6M, TermSwap, Underlying,
-    VarianceSwap, Volatility, black_price, black_volatility, ladder, price_many, scenarios,
+    LookbackOption, Market, MonteCarloEngine, OptionKind, OvernightIndex::Estr, OvernightSwap,
+    PricingEngine, RainbowOption, Scenarios, Schedule, SpreadEngine, SpreadOption,
+    TermIndex::Euribor6M, TermSwap, Underlying, VarianceSwap, Volatility, black_price,
+    black_volatility, ladder, price_many, scenarios,
 };
 
 const QUOTES: [(&str, f64); 13] = [
@@ -265,6 +266,14 @@ fn benches(c: &mut Criterion) {
     });
     c.bench_function("15 volatility quote sensitivities", |b| {
         b.iter(|| option.volatility_sensitivities(&by_delta).unwrap())
+    });
+    let simulation = MonteCarloEngine::default();
+    c.bench_function("simulate a European option, 65,536 Sobol paths", |b| {
+        b.iter(|| simulation.price(black_box(&option), &by_delta).unwrap())
+    });
+    let local = simulation.with_local_volatility();
+    c.bench_function("the same with local volatility", |b| {
+        b.iter(|| local.price(black_box(&option), &by_delta).unwrap())
     });
     let price = black_price(OptionKind::Call, 100.0, 105.0, 0.2, 1.0, 0.98).unwrap();
     c.bench_function("Black's formula", |b| {

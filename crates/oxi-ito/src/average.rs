@@ -11,6 +11,7 @@
 //! Prices on the dates are lognormal, with forwards `f` and total variances `w` that do
 //! not fall over time. The covariance of two logarithms is the variance of the earlier.
 
+use oxi_ito_math::{cos, exp, exp_m1, ln, ln_1p};
 use std::sync::OnceLock;
 
 use oxi_ito_math::{gauss_hermite, normal_cdf, normal_density};
@@ -39,7 +40,7 @@ pub(crate) fn black_slopes(sign: f64, forward: f64, strike: f64, variance: f64) 
         };
     }
     let deviation = variance.sqrt();
-    let d1 = (forward / strike).ln() / deviation + 0.5 * deviation;
+    let d1 = ln(forward / strike) / deviation + 0.5 * deviation;
     let (asset, cash) = (normal_cdf(sign * d1), normal_cdf(sign * (d1 - deviation)));
     let density = normal_density(d1);
     [
@@ -93,11 +94,11 @@ pub(crate) fn geometric(
     count: f64,
 ) -> Expected {
     let n = f.len();
-    let logs: f64 = f.iter().zip(w).map(|(f, w)| f.ln() - 0.5 * w).sum();
+    let logs: f64 = f.iter().zip(w).map(|(f, w)| ln(*f) - 0.5 * w).sum();
     // How often the variance up to a date enters that of the sum.
     let times = |i: usize| (2 * (n - 1 - i) + 1) as f64 / (count * count);
     let variance: f64 = w.iter().enumerate().map(|(i, w)| w * times(i)).sum();
-    let forward = ((known + logs) / count + 0.5 * variance).exp();
+    let forward = exp((known + logs) / count + 0.5 * variance);
     let [value, delta, vega, gamma] = black_slopes(sign, forward, strike, variance);
     let slope = delta * forward;
     let power = n as f64 / count;
@@ -132,10 +133,10 @@ pub(crate) fn turnbull_wakeman(
     let mean: f64 = a.iter().sum();
     // The second moment less the square of the first.
     let excess: f64 = (0..a.len())
-        .map(|i| w[i].exp_m1() * a[i] * (a[i] + 2.0 * rest[i]))
+        .map(|i| exp_m1(w[i]) * a[i] * (a[i] + 2.0 * rest[i]))
         .sum();
     let second = mean * mean + excess;
-    let variance = (excess / (mean * mean)).ln_1p();
+    let variance = ln_1p(excess / (mean * mean));
     let [value, delta, vega, gamma] = black_slopes(sign, mean, left, variance);
     // The value is proportional to the mean and the strike together.
     let by_known = (delta * mean - value) / left;
@@ -143,7 +144,7 @@ pub(crate) fn turnbull_wakeman(
     let mut variances = vec![0.0; fixed];
     let mut earlier = 0.0;
     for i in 0..a.len() {
-        let growth = w[i].exp();
+        let growth = exp(w[i]);
         let slope = 2.0 * (growth * (a[i] + rest[i]) + earlier) / second - 2.0 / mean;
         forwards.push((delta + vega * slope) / count);
         variances.push(vega * growth * a[i] * (a[i] + 2.0 * rest[i]) / second);
@@ -221,7 +222,7 @@ impl Factors {
             // factor, and good ones explain more.
             let k = found.len() as f64;
             let mut x: Vec<f64> = (0..n)
-                .map(|i| a[i] * ((i as f64 + 0.5) / n as f64 * k * std::f64::consts::PI).cos())
+                .map(|i| a[i] * cos((i as f64 + 0.5) / n as f64 * k * std::f64::consts::PI))
                 .collect();
             for _ in 0..6 {
                 let y = covariance(&found, &x);
@@ -240,7 +241,7 @@ impl Factors {
             if bend.is_nan() || bend * bend <= TOLERANCE {
                 break;
             }
-            let points = (0.5 * TOLERANCE.ln() / bend.min(0.9).ln()).ceil() as usize + 1;
+            let points = (0.5 * ln(TOLERANCE) / ln(bend.min(0.9))).ceil() as usize + 1;
             others.push((next.clone(), points.clamp(2, POINTS)));
             found.push(next);
         }
@@ -264,7 +265,7 @@ impl Factors {
                     continue;
                 }
                 for i in 0..a.len() {
-                    moved[i] = a[i] * (loadings[i] * (z - 0.5 * loadings[i])).exp();
+                    moved[i] = a[i] * exp(loadings[i] * (z - 0.5 * loadings[i]));
                 }
                 descend(rest, &moved, weight * share, f);
             }
@@ -297,13 +298,13 @@ pub(crate) fn choi(sign: f64, f: &[f64], w: &[f64], strike: f64, count: f64) -> 
             let mut total = 0.0;
             slope = 0.0;
             for i in 0..n {
-                amounts[i] = a[i] * (first[i] * (z - 0.5 * first[i])).exp();
+                amounts[i] = a[i] * exp(first[i] * (z - 0.5 * first[i]));
                 total += amounts[i];
                 slope += amounts[i] * first[i];
             }
             // In the logarithm the sum is almost a straight line. Far out, prices that
             // are already known can keep the sum above the strike.
-            let step = (total / strike).ln() * total / slope;
+            let step = ln(total / strike) * total / slope;
             z = (z - step.clamp(-10.0, 10.0)).clamp(-60.0, 60.0);
             if step.abs() < 1e-9 || z.abs() >= 60.0 {
                 break;

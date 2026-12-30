@@ -173,6 +173,9 @@ as do all options on an underlying
 [with cash dividends](crate::Underlying::with_cash_dividends). The
 [`FiniteDifferenceEngine`](crate::FiniteDifferenceEngine) also offers local volatility.
 
+The [`MonteCarloEngine`](crate::MonteCarloEngine) values options at expiry by simulation,
+with a standard error.
+
 Options on several underlyings are [`BasketOption`](crate::BasketOption),
 [`SpreadOption`](crate::SpreadOption) and [`RainbowOption`](crate::RainbowOption), for the
 best or worst of two. They need correlations from

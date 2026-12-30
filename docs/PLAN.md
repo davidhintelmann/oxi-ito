@@ -128,7 +128,7 @@ oi.scenarios(swap, market, "ESTR", quote_matrix)   # one row per scenario
 - `quotes`, `currencies`, `indexes`: `oxi-ito`, M1 for €STR; M2 for the main currencies and indexes.
 - `cashflows`, `termstructures/yield`, swaps and bonds: `oxi-ito`, M1 and M2.
 - `termstructures/volatility`, `processes`, `methods`, equity `pricingengines`: `oxi-ito`, M3 and M4.
-- `models`: Heston in M4; Hull-White and SABR in M5. Market models are excluded: large and specialised.
+- `models`: Heston, Bates and Heston with local volatility in M4; Hull-White and SABR in M5. Market models are excluded: large and specialised.
 - Credit and inflation: M6, limited to credit default swaps and zero-coupon inflation swaps.
 - `experimental`, `legacy`, deprecated features: excluded. Any exception needs its own proposal.
 
@@ -145,7 +145,7 @@ Every milestone ships its Python surface, guide pages, fixtures and notices. "Su
   - Risk: generic code proves too awkward. Response: narrow `Real` to curves and closed forms.
 - **M2, rates core (0.2).** Term-rate swaps, deposits, forward rate agreements, futures, multi-curve, fixed and floating bonds, major calendars, more interpolations. Exit: suite passes on the ported swap, bond and piecewise-curve cases; calendars match fixtures for every day from 2000 to 2050. Risk: convention details; response is fixtures first.
 - **M3, equity and FX options (0.3).** Volatility surfaces, Black-Scholes, European, American, barrier, finite differences, implied and local volatility, Asian, lookback, basket and quanto options, variance swaps, Python-defined payoffs. Exit: suite passes; array pricing equals scalar pricing exactly; a Python payoff matches its built-in twin. Risk: callback overhead.
-- **M4, simulation and Heston (0.4).** Random numbers, Sobol, parallel Monte Carlo (including for the Asian, lookback and basket options of M3), Heston pricing and calibration. Exit: suite passes; results are identical on 1 and 8 threads; calibration recovers known parameters. Risk: optimizer licensing and quality.
+- **M4, simulation and Heston (0.4).** Random numbers, Sobol, parallel Monte Carlo (including for the Asian, lookback and basket options of M3), Heston pricing and calibration, with jumps and with local volatility. Exit: suite passes; results are identical on 1 and 8 threads; calibration recovers known parameters. Risk: optimizer licensing and quality.
 - **M5, rates volatility (0.5).** Caps, floors, swaptions, SABR, Hull-White, Bermudan swaptions. Exit: suite passes on the ported cases. Risk: tree and calibration differences.
 - **M6, credit, inflation and 1.0.** Section 7's limited credit and inflation, then API freeze. Exit: suite passes; `cargo-semver-checks` passes against the release candidate; no public item lacks docs.
 
@@ -235,7 +235,7 @@ Convex-monotone curves, global bootstrap, cross-currency and basis swaps, callab
 1. **Currencies?** Decided: EUR, USD, GBP, JPY, CHF and CAD are all required in 0.2.
 2. **May 0.2 change the 0.1 API where needed?** Decided: yes, with a short migration note. `OvernightSwap` and `with_ois_curve` should keep working as they are.
 
-### Milestone 3 (0.3.0, awaiting release approval)
+### Milestone 3 (done, released as 0.3.0)
 
 Goal: price equity and FX options (European, American, barrier, digital, Asian, lookback, basket and quanto) and variance swaps, by closed form and by finite differences, on volatility surfaces, with your own payoffs from Python.
 
@@ -311,6 +311,85 @@ What needs Monte Carlo waits for milestone 4: lookbacks watched on dates of your
 - The scope grew from five pull requests to seven. If 0.3 is needed sooner, it can be released after pull request 4, with 5 and 6 following in 0.4.
 - FX quoting conventions differ by pair and expiry. Each one needs a published source, listed in `docs/SOURCES.md`.
 
+### Milestone 4 task list (0.4)
+
+Goal: price by simulation what has no formula, with an error estimate and the same result on any number of threads, and price and calibrate the Heston model, with jumps and with local volatility on top.
+
+Work is organised as in milestones 2 and 3: branch `milestone-4`, one pull request for each group, fixtures before code.
+
+**Pull request 1: random numbers and the simulation engine**
+
+1. Random numbers from a counter-based generator (Philox), so that every path has its own numbers whichever thread computes it. Inverse normal distribution.
+2. Sobol sequences with Joe and Kuo's direction numbers, randomised so that they also give an error estimate. Brownian bridges.
+3. An engine that adds up paths in fixed blocks, in a fixed order. Every result has a standard error, and you give either a number of paths or the error you accept.
+4. European options as the first user, checked against Black-Scholes, with cash dividends, smiles and local volatility.
+
+**Pull request 2: options on paths and on several underlyings**
+
+5. Asian options, including average strikes, with the geometric average as control variate.
+6. Lookback and barrier options watched on dates of your choice.
+7. Baskets, spreads and rainbows on any number of underlyings, with cash dividends, and with local volatility so that whole smiles count.
+8. Payoffs on whole paths written in Python, called with arrays of many paths at once.
+9. Greeks: derivatives along each path where the payoff is smooth, and otherwise the same random numbers for both prices.
+
+**Pull request 3: early exercise**
+
+10. American and Bermudan options by regression (Longstaff and Schwartz), on one or several underlyings. New paths price the exercise rule that the first ones found, so the estimate is not biased upwards.
+11. An upper bound from the dual method, which shows how far from the best the exercise rule can be.
+
+**Pull request 4: Heston in closed form**
+
+12. The Heston model as a volatility in `Market`. European options by Fourier integration, stable for long and short expiries, with exact sensitivities.
+13. Digital options and variance swaps under Heston.
+14. Jumps in the price (Bates model), for the options of tasks 12 and 13.
+
+**Pull request 5: calibration**
+
+15. A least-squares solver (Levenberg-Marquardt), written from the original papers. MINPACK and Numerical Recipes code is not used.
+16. Calibration of Heston, with or without jumps, to a surface or to FX smiles, with weights, limits on parameters, exact derivatives and a report of the fit.
+
+**Pull request 6: Heston for other options**
+
+17. Simulation by Andersen's quadratic-exponential scheme, for every option of groups 2 and 3.
+18. Finite differences in price and variance, for American and barrier options.
+
+**Pull request 7: Heston with local volatility**
+
+19. A leverage function that makes Heston reprice a whole volatility surface, found by finite differences for the joint density of price and variance, and checked by simulation. A mixing factor sets how much of the movement in volatility comes from Heston.
+20. European, American, barrier and touch options on it, by finite differences and by simulation.
+
+**Pull request 8: scale and release**
+
+21. `scenarios` and `ladder` with simulation, using the same random numbers in every scenario.
+22. Tutorials for simulation and Heston, the QuantLib lookup page, benchmarks, then release 0.4.0 after your approval.
+
+**Done when**
+
+- Results are identical, to the last bit, on 1 and 8 threads, and for a fixed seed on every platform that CI tests.
+- Simulated prices are within 3 standard errors of closed forms, finite differences or QuantLib. Repeated runs with different seeds show that the standard errors are right.
+- Ported QuantLib tests for low-discrepancy sequences, Asian, lookback, basket and American simulation, and Heston pricing and calibration pass at QuantLib's own tolerances. Cases outside this milestone are listed as skipped, with the reason.
+- Heston values match published reference values and QuantLib within 1e-10 for a price of 100.
+- Calibration recovers the parameters that made its quotes.
+- Heston with local volatility reprices European options to the surface it came from within the grid's error, stated for each case. Without Heston's randomness it gives the prices of local volatility, and with a flat leverage function those of Heston.
+- Simulation on 8 threads is at least 3 times faster than on 1, on a machine with 4 physical cores.
+- Milestone 1 to 3 benchmarks are no more than 10% slower than in 0.3.0.
+
+**Decisions** (2026-12-30)
+
+1. **Finite differences for Heston (task 18)?** Decided: yes.
+2. **Jumps (Bates model)?** Decided: yes, for European options and calibration.
+3. **Heston with local volatility on top (stochastic local volatility)?** Decided: yes, in 0.4, as pull request 7. It does not include jumps.
+
+**Risks**
+
+- Identical results on every platform need the same arithmetic everywhere. System functions such as `exp` can differ in the last digit, so where needed `libm` replaces them, at some cost in speed.
+- Heston parameters are often hard to tell apart from quotes. The report shows this instead of hiding it.
+- The density of the variance grows without limit near zero when Feller's condition fails, which is usual for currencies. Task 19 needs a grid made for that, and simulation is the control.
+- The scope grew from seven pull requests to eight. If 0.4 is needed sooner, it can be released after pull request 6, with 7 following in 0.5.
+- Regression can miss the best exercise rule on many underlyings. The upper bound of task 11 is the control.
+
+**Checked at the start** (2026-12-30): QuantLib 1.44.1 is still the latest release. libitofin has had no push since 23 November.
+
 ## 10. CI and releases
 
 - **Each pull request:** format, clippy, tests on stable and 1.88, doctests, `cargo-deny`, header check, stub check, Python 3.12, 3.14, 3.14t and 3.15 on Linux. Independent jobs run in parallel.
@@ -360,6 +439,12 @@ What needs Monte Carlo waits for milestone 4: lookbacks watched on dates of your
 - A payoff written in Python has exactly the value of its built-in twin if it consists of straight lines and names its bends. It takes 1% to 6% longer on the same grid. The limit is twice as long.
 - On 8 threads, a ladder of 101 spot prices and 11 volatilities takes about 0.6 milliseconds for a European option, and 101 scenarios of a spread option about 0.5.
 - A European option with its Greeks takes about 0.3 microseconds, an American one about 110 and a basket of four about 500. An American option by finite differences takes about 3 milliseconds.
+
+**Measured during milestone 4** (same machine, 2026-12-30)
+
+- A European option on 65,536 Sobol paths takes about 0.5 milliseconds on 8 threads, 3.2 times faster than on 1. With local volatility it takes about 60, 3.1 times faster. The limit is 3 times.
+- Over 4,000 seeds, simulated calls and puts show no bias, and standard errors match the true spread within 3%.
+- **Still above the limit:** five benchmarks take more than 1.10 times as long as in 0.3.0, because exponentials and logarithms no longer use instructions that differ between processors: implied volatility 1.27, a European option with Greeks 1.21, Black's formula 1.19, a bond yield 1.16 and a bond on a ready curve 1.11. That is about 10 to 100 nanoseconds each for options and up to about 1.2 microseconds for a bond yield. To be settled before 0.4.0. The Z-spread takes 0.66 times as long.
 
 **Not verified**
 

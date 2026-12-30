@@ -4,6 +4,7 @@
 //! What all options on one underlying share: names, dates, discounting and the
 //! step from a formula to a value with its sensitivities.
 
+use oxi_ito_math::ln;
 use oxi_ito_math::{Curved, Dual, Real};
 use oxi_ito_time::Date;
 
@@ -209,8 +210,8 @@ impl Contract {
             underlying,
             end,
             initial,
-            carry: (underlying.dividend_discount(market, end)? / growth).ln(),
-            interest: -(discount.discount(end)? / initial).ln(),
+            carry: ln(underlying.dividend_discount(market, end)? / growth),
+            interest: -ln(discount.discount(end)? / initial),
             volatility: 0.0,
             skew: 0.0,
             years,
@@ -560,6 +561,11 @@ macro_rules! contract_terms {
         crate::contract::common_terms!($name);
 
         impl $name {
+            #[allow(dead_code)]
+            pub(crate) fn contract(&self) -> &crate::contract::Contract {
+                &self.contract
+            }
+
             /// Values the option by finite differences with these settings, which also
             /// choose between one volatility and local volatility.
             pub fn with_finite_differences(

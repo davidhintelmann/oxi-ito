@@ -10,7 +10,7 @@
 //! - `testAtmCalcs`: `deltas_and_strikes_match_quantlib` compares the same numbers
 //! - All of `blackvolsurfacedelta.cpp`: `surfaces_by_delta_match_quantlib` compares a
 //!   surface that varies by expiry and delta, with the settings used here
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::disallowed_methods, clippy::unwrap_used)]
 
 use oxi_ito::DeltaConvention::{self, *};
 use oxi_ito::OptionKind::{self, Call, Put};

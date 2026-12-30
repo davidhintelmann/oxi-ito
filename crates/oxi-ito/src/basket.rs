@@ -2,6 +2,7 @@
 // Original to oxi-ito. The formulas and their sources are in joint.rs.
 
 use oxi_ito_math::Dual;
+use oxi_ito_math::ln;
 use oxi_ito_time::Date;
 
 use crate::bootstrap::WIDTH;
@@ -258,7 +259,7 @@ fn price(option: &impl Several, market: &Market) -> Result<BasketValue> {
     let years = market.volatility_years(&names[0], *expiry);
     if years > 0.0 {
         let share = days(*expiry) / days(set.end);
-        theta -= worth.value * curve.discount(set.end)?.ln() * share / years;
+        theta -= worth.value * ln(curve.discount(set.end)?) * share / years;
     }
     let two = |(i, j): (usize, usize)| PairRisk {
         first: names[i].clone(),

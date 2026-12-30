@@ -1332,7 +1332,7 @@ def test_quanto_options():
     assert risk.correlation == pytest.approx((up - down) / 2e-3, rel=1e-5)
     assert risk.correlation > 0 and risk.fx_vega > 0
     american = oi.AmericanOption("SPX", "call", **paid).price(market).npv
-    assert american >= value.npv
+    assert american >= value.npv * (1 - 1e-12)
     out = oi.BarrierOption("SPX", "call", "out", lower=5000.0, **paid)
     inside = oi.BarrierOption("SPX", "call", "in", lower=5000.0, **paid)
     both = out.price(market).npv + inside.price(market).npv
@@ -1436,3 +1436,81 @@ def test_ladders():
     grid = oi.ladder(items[0], skewed, "ACME", spots, shifts)
     assert grid[2, 1] == items[0].price(skewed.with_spot("ACME", 100.0)).npv
     assert np.all(np.diff(grid, axis=0) > 0) and np.all(np.diff(grid, axis=1) > 0)
+
+
+def simulated_market():
+    """A market with a smile and cash dividends."""
+    strikes = (80, 100, 120)
+    smiles = {date(2026, 9, 18): (0.31, 0.27, 0.245), date(2027, 3, 19): (0.305, 0.27, 0.25)}
+    market = oi.Market(date(2026, 3, 16)).with_ois_curve("SOFR", {"1Y": 0.036, "5Y": 0.0355})
+    return market.with_underlying(
+        "ACME", 100.0, discount_curve="SOFR", cash_dividends={date(2026, 8, 13): 1.5},
+    ).with_volatility("ACME", {d: dict(zip(strikes, v)) for d, v in smiles.items()},
+                      strikes="cubic")
+
+
+def test_simulation():
+    market = simulated_market()
+    terms = {"strike": 105, "expiry": date(2027, 3, 19)}
+    option = oi.EuropeanOption("ACME", "call", **terms)
+    exact = option.price(market).npv
+    engine = oi.MonteCarlo()
+    assert (engine.paths, engine.seed, engine.method) == (65536, 42, "sobol")
+    assert (engine.standard_error, engine.local_volatility) == (None, False)
+    assert engine.steps_per_year == 50
+    value = engine.price(option, market)
+    assert value.paths == 65536
+    assert 0 < value.standard_error < 0.003
+    assert abs(value.npv - exact) < 4 * value.standard_error
+    assert repr(value).startswith("SimulatedValue(npv=")
+    assert eval(repr(engine), {"MonteCarlo": oi.MonteCarlo}).price(option, market).npv == value.npv
+    assert oi.MonteCarlo(seed=1).price(option, market).npv != value.npv
+
+    random = oi.MonteCarlo(method="random", paths=5000).price(option, market)
+    assert random.paths == 5120
+    assert abs(random.npv - exact) < 4 * random.standard_error
+
+    local = oi.MonteCarlo(local_volatility=True).price(option, market)
+    assert abs(local.npv - exact) < 3 * local.standard_error + 0.01
+
+    close = oi.MonteCarlo(standard_error=0.01, paths=2**20).price(option, market)
+    assert close.standard_error <= 0.01
+    with pytest.raises(oi.ConvergenceError):
+        oi.MonteCarlo(standard_error=1e-9, paths=4096).price(option, market)
+
+    digital = oi.DigitalOption("ACME", "call", payout=10, **terms)
+    with pytest.raises(oi.InvalidInputError):
+        oi.MonteCarlo(method="best")
+    assert oi.MonteCarlo().price(digital, market).npv > 0
+
+
+def test_simulation_of_own_payoffs():
+    market = simulated_market()
+    expiry = date(2027, 3, 19)
+
+    def call(prices):
+        return np.maximum(prices - 105, 0)
+
+    own = oi.PayoffOption("ACME", call, expiry=expiry, bends=[105])
+    option = oi.EuropeanOption("ACME", "call", strike=105, expiry=expiry)
+    engine = oi.MonteCarlo(local_volatility=True, paths=8192)
+    assert engine.price(own, market).npv == pytest.approx(
+        engine.price(option, market).npv, rel=1e-4)
+    early = oi.PayoffOption("ACME", call, expiry=expiry, exercise="american")
+    with pytest.raises(oi.UnsupportedError):
+        engine.price(early, market)
+
+    def fails(prices):
+        raise ValueError("no")
+
+    with pytest.raises(oi.InvalidInputError, match="no"):
+        engine.price(oi.PayoffOption("ACME", fails, expiry=expiry), market)
+
+
+def test_simulated_values_are_the_same_everywhere():
+    option = oi.EuropeanOption("ACME", "call", strike=105, expiry=date(2027, 3, 19))
+    found = [
+        oi.MonteCarlo(paths=4096, **more).price(option, simulated_market()).npv.hex()
+        for more in ({}, {"method": "random"}, {"local_volatility": True})
+    ]
+    assert found == ["0x1.25e87d9e2c610p+3", "0x1.1acf19f362710p+3", "0x1.26583d8f4393bp+3"]

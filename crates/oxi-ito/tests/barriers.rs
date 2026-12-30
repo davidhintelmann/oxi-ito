@@ -26,7 +26,7 @@
 //! - `testGapEuropeanValues`: a gap option is an ordinary and a digital option
 //! - `AnalyticDoubleBarrierBinaryEngine` with one level that pays and one that ends
 //!   the option: only the sum of both is offered, as a touch option with two levels
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::disallowed_methods, clippy::unwrap_used)]
 
 use std::sync::Arc;
 

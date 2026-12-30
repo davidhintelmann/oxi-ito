@@ -2,7 +2,7 @@
 // Original to oxi-ito.
 
 //! Books of several kinds of instruments, and scenarios on several curves.
-#![allow(clippy::unwrap_used, missing_docs)]
+#![allow(clippy::disallowed_methods, clippy::unwrap_used, missing_docs)]
 
 use oxi_ito::{
     BasketOption, CustomVolatility, DayCount, DeltaSmile, DiscountCurve, EuropeanOption, FxPair,

@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import date
 from typing import Any, Final, SupportsFloat, SupportsIndex, final
 
-__all__ = ["__version__", "AmericanOption", "Arbitrage", "AsianOption", "BarrierOption", "BasketOption", "BasketValue", "BermudanOption", "Bond", "BondRisk", "BondValue", "Calendar", "Deposit", "DepositValue", "DigitalOption", "EuropeanOption", "FiniteDifferences", "FloatingRateBond", "Fra", "FraValue", "FutureValue", "FxPair", "Index", "LookbackOption", "Market", "OptionValue", "OvernightSwap", "PayoffOption", "QuantoRisk", "RainbowOption", "RateFuture", "Schedule", "SpreadOption", "SwapValue", "TermSwap", "TermSwapValue", "TouchOption", "VarianceSwap", "black_price", "black_volatility", "ladder", "price_many", "scenarios", "year_fraction"]
+__all__ = ["__version__", "AmericanOption", "Arbitrage", "AsianOption", "BarrierOption", "BasketOption", "BasketValue", "BermudanOption", "Bond", "BondRisk", "BondValue", "Calendar", "Deposit", "DepositValue", "DigitalOption", "EuropeanOption", "FiniteDifferences", "FloatingRateBond", "Fra", "FraValue", "FutureValue", "FxPair", "Index", "LookbackOption", "Market", "MonteCarlo", "OptionValue", "OvernightSwap", "PayoffOption", "QuantoRisk", "RainbowOption", "RateFuture", "Schedule", "SimulatedValue", "SpreadOption", "SwapValue", "TermSwap", "TermSwapValue", "TouchOption", "VarianceSwap", "black_price", "black_volatility", "ladder", "price_many", "scenarios", "year_fraction"]
 
 __version__: Final[str]
 
@@ -1532,6 +1532,67 @@ class Market:
         """
 
 @final
+class MonteCarlo:
+    """
+    Values options by simulating paths of the price.
+
+    Every value comes with a standard error. A seed always gives the same result, to the
+    last bit, on every platform and for any number of threads.
+
+    `EuropeanOption`, `DigitalOption` and `PayoffOption` can be simulated, unless they can be
+    exercised before expiry. The function of a `PayoffOption` is called once for every 1,024
+    paths or fewer.
+    """
+    def __new__(cls, /, *, paths: SupportsIndex = 65536, seed: SupportsIndex = 42, standard_error: SupportsFloat | SupportsIndex | None = None, method: str = "sobol", local_volatility: bool = False, steps_per_year: SupportsIndex = 50) -> MonteCarlo:
+        """
+        Choose how to simulate.
+
+        `paths` is rounded up to a power of two, or to a multiple of 1,024 with
+        `method="random"`. If `standard_error` is given, the number of paths doubles until
+        the error of the value, for the whole quantity, is no larger, and `paths` is the most
+        it may take. A `ConvergenceError` says if that is not enough.
+
+        `method` is "sobol", for points that fill the space of paths evenly, or "random",
+        for random numbers, whose error is usually larger. `local_volatility=True` uses the
+        local volatility that agrees with the whole surface, in `steps_per_year` steps.
+        """
+    def __repr__(self, /) -> str: ...
+    @property
+    def local_volatility(self, /) -> bool:
+        """
+        Whether it uses local volatility.
+        """
+    @property
+    def method(self, /) -> str:
+        """
+        "sobol" or "random".
+        """
+    @property
+    def paths(self, /) -> int:
+        """
+        Number of paths, or the most there can be with `standard_error`.
+        """
+    def price(self, /, option: EuropeanOption | DigitalOption | PayoffOption, market: Market) -> SimulatedValue:
+        """
+        Value an option in a market.
+        """
+    @property
+    def seed(self, /) -> int:
+        """
+        The seed.
+        """
+    @property
+    def standard_error(self, /) -> float | None:
+        """
+        The standard error to reach, or `None`.
+        """
+    @property
+    def steps_per_year(self, /) -> int:
+        """
+        Steps per year with local volatility.
+        """
+
+@final
 class OptionValue:
     """
     The value of an option and its Greeks, for the whole quantity.
@@ -1851,6 +1912,30 @@ class Schedule:
     def regular(self, /) -> list[bool]:
         """
         Whether each period has the full length of the step.
+        """
+
+@final
+class SimulatedValue:
+    """
+    The value of an option from a simulation, for the whole quantity.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def npv(self, /) -> float:
+        """
+        Net present value.
+        """
+    @property
+    def paths(self, /) -> int:
+        """
+        Number of paths used.
+        """
+    @property
+    def standard_error(self, /) -> float:
+        """
+        How far the value is off by chance: two times out of three by less than this. It is
+        less than twice this 19 times out of 20 with random numbers, and about 9 times out of
+        10 with Sobol points, whose error is much smaller but is estimated from 16 rounds.
         """
 
 @final

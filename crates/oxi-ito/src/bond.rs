@@ -42,6 +42,7 @@
 // The search for a yield or spread is an independent implementation.
 
 use oxi_ito_math::{Real, SolverError, brent};
+use oxi_ito_math::{exp, ln, powf};
 use oxi_ito_time::{Calendar, Convention, Date, DayCount, Schedule, Tenor, TimeUnit};
 
 use crate::curve::View;
@@ -139,12 +140,12 @@ impl Rule {
                 [df, -t * df * df, 2.0 * t * t * df * df * df]
             }
             Self::Continuous => {
-                let df = (-rate * t).exp();
+                let df = exp(-rate * t);
                 [df, -t * df, t * t * df]
             }
             Self::Periodic(n) => {
                 let growth = 1.0 + rate / n;
-                let df = growth.powf(-n * t);
+                let df = powf(growth, -n * t);
                 let second = df * t * (n * t + 1.0) / (n * growth * growth);
                 [df, -t * df / growth, second]
             }
@@ -297,7 +298,7 @@ impl ZSpread {
             return Ok(discount);
         }
         let Some(n) = self.frequency.map(f64::from) else {
-            return Ok(discount * (-self.spread * t).exp());
+            return Ok(discount * exp(-self.spread * t));
         };
         let growth = (-discount.ln() / (n * t)).exp() + self.spread / n;
         if growth.value() > 0.0 {
@@ -474,23 +475,39 @@ impl BondPlan {
         if payments.is_empty() {
             return Err(matured(self.settlement));
         }
-        // Below the lowest zero rate less the compounding frequency, discount
-        // factors do not exist.
-        let floor = match ZSpread::new(0.0, frequency)?.frequency.map(f64::from) {
-            None => -10.0,
-            Some(n) => {
-                let mut lowest = f64::INFINITY;
-                let settle = (self.settle, discount.discount(self.settle)?);
-                let all = payments.iter().map(|p| (p[0], p[1])).chain([settle]);
-                for (t, factor) in all.filter(|&(t, _)| t > 0.0) {
-                    lowest = lowest.min(n * (-factor.ln() / (n * t)).exp());
-                }
-                -lowest
+        let Some(n) = ZSpread::new(0.0, frequency)?.frequency.map(f64::from) else {
+            let price = |spread| {
+                let z_spread = ZSpread { spread, frequency };
+                self.dirty_price(&payments, discount, z_spread)
+            };
+            return solve_decreasing("z-spread", price, dirty, -10.0);
+        };
+        // Growth in one compounding period, which spreads are added to.
+        let growth = |t: f64, factor: f64| {
+            if t > 0.0 {
+                exp(-ln(factor) / (n * t))
+            } else {
+                f64::INFINITY
             }
         };
-        let price = |spread| {
-            let z_spread = ZSpread { spread, frequency };
-            self.dirty_price(&payments, discount, z_spread)
+        let settled = discount.discount(self.settle)?;
+        let start = growth(self.settle, settled);
+        let growths: Vec<f64> = payments.iter().map(|p| growth(p[0], p[1])).collect();
+        // Below the lowest zero rate less the compounding frequency, discount
+        // factors do not exist.
+        let lowest = growths.iter().fold(start, |low, &x| low.min(x));
+        let floor = -n * lowest;
+        let price = |spread: f64| {
+            let moved = |t: f64, factor: f64, growth: f64| {
+                if spread == 0.0 || t <= 0.0 {
+                    factor
+                } else {
+                    powf(growth + spread / n, -n * t)
+                }
+            };
+            let paid = payments.iter().zip(&growths);
+            let sum: f64 = paid.map(|(p, &g)| p[2] * moved(p[0], p[1], g)).sum();
+            Ok(sum / moved(self.settle, settled, start))
         };
         solve_decreasing("z-spread", price, dirty, floor)
     }

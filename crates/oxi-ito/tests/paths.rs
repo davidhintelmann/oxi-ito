@@ -3,7 +3,7 @@
 
 //! Averages, extremes and variance with cash dividends, smiles, jumps and caps, against
 //! models whose values are known in another way.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::disallowed_methods, clippy::unwrap_used)]
 
 use std::sync::Arc;
 

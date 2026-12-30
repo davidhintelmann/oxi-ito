@@ -3,6 +3,7 @@
 // J. Zou, "A guide to volatility and variance swaps" (1999), with an integral over all
 // strikes instead of a sum over given ones.
 
+use oxi_ito_math::{exp, exp_m1, ln, ln_1p};
 use std::sync::OnceLock;
 
 use oxi_ito_math::gauss_legendre;
@@ -140,7 +141,7 @@ impl VarianceSwap {
                 "the number of jumps per year must be at least zero, got {per_year}"
             )));
         }
-        self.jumps = Some((size.ln_1p(), per_year));
+        self.jumps = Some((ln_1p(size), per_year));
         Ok(self)
     }
 
@@ -212,7 +213,7 @@ impl VarianceSwap {
                 self.contract.underlying, from.0, to.0
             )));
         }
-        Ok((to.1 / before).ln())
+        Ok(ln(to.1 / before))
     }
 
     /// Squared returns so far, with their number and the last price that is known.
@@ -297,7 +298,7 @@ impl Path for VarianceSwap {
                     }
                 }
                 if let Some((size, per_year)) = self.jumps {
-                    let each = size * size - 2.0 * (size.exp_m1() - size);
+                    let each = size * size - 2.0 * (exp_m1(size) - size);
                     rest.value += scale * per_year * length * each;
                     if has_begun {
                         rest.theta -= scale * per_year * each;
@@ -382,19 +383,19 @@ impl VarianceSwap {
         } else {
             let all = Claim {
                 bend: &|k| 2.0 / (k * k),
-                value: &|f| -2.0 * f.ln(),
+                value: &|f| -2.0 * ln(f),
                 slope: &|f| -2.0 / f,
             };
             // Expected growth less that of the logarithm is half the variance.
             all.add(market, name, date, scale, to)?;
             let start = underlying.spot();
-            to.value += scale * 2.0 * (start * growth(market, underlying, date)?).ln();
+            to.value += scale * 2.0 * ln(start * growth(market, underlying, date)?);
             to.curvature -= scale * 2.0;
             to.points.push(Point::growth(date, scale * 2.0));
         }
         for (ex, amount) in paid {
             // How the logarithm falls on the ex-date, by the price after it.
-            let fall = |s: f64| -(amount / s).ln_1p();
+            let fall = |s: f64| -ln_1p(amount / s);
             let first = |s: f64| amount / (s * (s + amount));
             let second = |s: f64| -amount * (2.0 * s + amount) / (s * (s + amount)).powi(2);
             let (own, square) = (
@@ -453,7 +454,7 @@ impl Claim<'_> {
         let mut carry = (self.slope)(forward) * forward;
         let mut curvature = 0.0;
         let mut bends = slice.bends();
-        bends.iter_mut().for_each(|k| *k = (*k / forward).ln());
+        bends.iter_mut().for_each(|k| *k = ln(*k / forward));
         for side in [1.0, -1.0].into_iter().filter(|_| width > 0.0) {
             // Panels run from the forward outwards and end wherever the smile bends.
             let mut stops: Vec<f64> = bends.iter().map(|k| k * side).collect();
@@ -468,7 +469,7 @@ impl Claim<'_> {
                 let half = 0.5 * (to - from);
                 let mut added = 0.0;
                 for &(x, weight) in rule {
-                    let strike = forward * (side * (from + half * (1.0 + x))).exp();
+                    let strike = forward * exp(side * (from + half * (1.0 + x)));
                     let volatility = slice.at(strike)?;
                     let share = half * weight * strike * (self.bend)(strike);
                     let [value, delta, vega, gamma] =

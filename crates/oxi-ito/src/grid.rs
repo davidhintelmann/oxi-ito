@@ -6,6 +6,7 @@
 //! local volatility at which the mesh returns given option values.
 
 use oxi_ito_math::Real;
+use oxi_ito_math::{atan, exp, ln};
 
 use crate::OptionKind;
 use crate::black::black;
@@ -33,7 +34,7 @@ struct Density {
 
 impl Density {
     fn below(&self, x: f64) -> f64 {
-        let crowded = self.middles.iter().map(|m| ((x - m) / self.near).atan());
+        let crowded = self.middles.iter().map(|m| atan((x - m) / self.near));
         x + self.crowd * self.near * crowded.sum::<f64>()
     }
 
@@ -90,8 +91,8 @@ impl Mesh {
         count: usize,
     ) -> Self {
         let middles: Vec<f64> = match centres {
-            [] => vec![spot.ln()],
-            _ => centres.iter().map(|c| c.ln()).collect(),
+            [] => vec![ln(spot)],
+            _ => centres.iter().map(|c| ln(*c)).collect(),
         };
         let density = Density {
             crowd: CROWD / middles.len() as f64,
@@ -105,15 +106,15 @@ impl Mesh {
         fixed.sort_by(f64::total_cmp);
         fixed.dedup_by(|a, b| *a - *b < SAME * *a);
 
-        let whole = density.below(high.ln()) - density.below(low.ln());
+        let whole = density.below(ln(high)) - density.below(ln(low));
         let mut prices = vec![low];
         for pair in fixed.windows(2) {
-            let range = (pair[0].ln(), pair[1].ln());
+            let range = (ln(pair[0]), ln(pair[1]));
             let (start, end) = (density.below(range.0), density.below(range.1));
             let parts = (count as f64 * (end - start) / whole).round().max(1.0) as usize;
             for i in 1..parts {
                 let goal = start + (end - start) * i as f64 / parts as f64;
-                prices.push(density.find(goal, range).exp());
+                prices.push(exp(density.find(goal, range)));
             }
             prices.push(pair[1]);
         }
@@ -141,9 +142,9 @@ impl Mesh {
     pub(crate) fn refined(&self) -> Self {
         let mut prices = vec![self.prices[0]];
         for pair in self.prices.windows(2) {
-            let range = (pair[0].ln(), pair[1].ln());
+            let range = (ln(pair[0]), ln(pair[1]));
             let (start, end) = (self.density.below(range.0), self.density.below(range.1));
-            prices.push(self.density.find(0.5 * (start + end), range).exp());
+            prices.push(exp(self.density.find(0.5 * (start + end), range)));
             prices.push(pair[1]);
         }
         Self::from_nodes(prices, 2 * self.spot, self.density.clone())

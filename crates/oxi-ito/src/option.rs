@@ -4,6 +4,7 @@
 // rational option pricing" (1973).
 
 use oxi_ito_math::Real;
+use oxi_ito_math::ln;
 use oxi_ito_time::Date;
 
 use crate::black::{black, slopes};
@@ -138,7 +139,7 @@ impl EuropeanOption {
         let settlement = underlying.settlement(self.contract.expiry)?;
         let forward = market.forward(&self.contract.underlying, settlement)?;
         let kept = underlying.dividend_discount(market, settlement)?;
-        Ok(convention.delta(self.kind, (self.strike / forward).ln(), deviation, kept))
+        Ok(convention.delta(self.kind, ln(self.strike / forward), deviation, kept))
     }
 
     fn volatility(&self, market: &Market) -> Result<f64> {
@@ -329,8 +330,8 @@ impl PricingEngine<EuropeanOption> for BlackScholesEngine {
                     0.0
                 }
             };
-            let discount_part = rate(discount.ln(), market.as_of()) * s.value;
-            let growth_part = rate(carry.ln(), start) * spot * delta;
+            let discount_part = rate(ln(discount), market.as_of()) * s.value;
+            let growth_part = rate(ln(carry), start) * spot * delta;
             let spread_part = 0.5 * deviation * deviation * spot * spot * gamma;
             -(discount_part + growth_part + spread_part) / years
         } else {

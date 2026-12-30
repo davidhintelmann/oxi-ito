@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Independent implementation of forward-mode automatic differentiation.
 
+use crate::{exp, ln};
 use std::fmt::Debug;
 use std::ops::{Add, AddAssign, Div, Mul, MulAssign, Neg, Sub};
 
@@ -41,10 +42,10 @@ impl Real for f64 {
         self
     }
     fn exp(self) -> Self {
-        f64::exp(self)
+        crate::exp(self)
     }
     fn ln(self) -> Self {
-        f64::ln(self)
+        crate::ln(self)
     }
     fn sqrt(self) -> Self {
         f64::sqrt(self)
@@ -118,11 +119,11 @@ impl<const N: usize> Real for Dual<N> {
         self.value
     }
     fn exp(self) -> Self {
-        let e = self.value.exp();
+        let e = exp(self.value);
         self.chain(e, e)
     }
     fn ln(self) -> Self {
-        self.chain(self.value.ln(), self.value.recip())
+        self.chain(ln(self.value), self.value.recip())
     }
     fn sqrt(self) -> Self {
         let root = self.value.sqrt();

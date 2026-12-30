@@ -17,7 +17,7 @@
 //! - `testFixingConvention`: fixings always precede the period
 //! - `testYieldInFinalCouponPeriodWithLateRedemption`: principal is always repaid
 //!   with the last coupon
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::disallowed_methods, clippy::unwrap_used)]
 
 use oxi_ito::{
     Bond, Calendar, Compounding, Convention, CurveInput, Date, DayCount, Deposit, DiscountCurve,

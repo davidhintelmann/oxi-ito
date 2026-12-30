@@ -3,7 +3,7 @@
 // test-suite/lookbackoptions.cpp.
 
 //! Options on averages and extremes, and variance swaps.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::disallowed_methods, clippy::unwrap_used)]
 
 use std::sync::Arc;
 

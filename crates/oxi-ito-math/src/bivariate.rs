@@ -2,6 +2,7 @@
 // Independent implementation, from D. B. Owen, "Tables for computing bivariate normal
 // probabilities" (1956).
 
+use crate::{asin, exp};
 use std::f64::consts::PI;
 use std::sync::OnceLock;
 
@@ -19,7 +20,7 @@ fn owen_near(h: f64, a: f64) -> f64 {
     let half = 0.5 * end;
     let one = |&(x, weight): &(f64, f64)| {
         let square = (half * (1.0 + x)).powi(2);
-        weight * (-0.5 * h * h * (1.0 + square)).exp() / (1.0 + square)
+        weight * exp(-0.5 * h * h * (1.0 + square)) / (1.0 + square)
     };
     half * rule().iter().map(one).sum::<f64>() / (2.0 * PI)
 }
@@ -69,7 +70,7 @@ pub fn bivariate_normal_cdf(x: f64, y: f64, correlation: f64) -> f64 {
     }
     let root = ((1.0 - correlation) * (1.0 + correlation)).sqrt();
     if x == 0.0 && y == 0.0 {
-        return 0.25 + correlation.asin() / (2.0 * PI);
+        return 0.25 + asin(correlation) / (2.0 * PI);
     }
     // One term for each variable. At zero the slope is infinite, and T a quarter.
     let term = |own: f64, other: f64| {

@@ -1182,6 +1182,21 @@ def averages_and_extremes():
     return {"as_of": today.ISO(), "asian": asians, "lookback": lookbacks, "variance_swaps": swaps}
 
 
+def sobol():
+    """Checksums of Sobol points in 1,024 dimensions, the first ones and some late ones."""
+    result = {}
+    for name, skipped in (("first", 0), ("late", 0xFEDCBA98)):
+        points = ql.SobolRsg(1024, 0, ql.SobolRsg.JoeKuoD6)
+        if skipped:
+            points.skipTo(skipped)
+        checksum = 0
+        for _ in range(100):
+            for x in points.nextSequence().value():
+                checksum = (checksum * 0x100000001B3 ^ round(x * 2**32)) % 2**64
+        result[name] = hex(checksum)
+    return result
+
+
 def several_underlyings():
     """Best and worst of two, spreads, weighted baskets and quanto options."""
     today = ql.Date(16, 3, 2026)
@@ -1316,7 +1331,7 @@ def main():
     for build in (calendars, day_counts, advances, schedules, general_schedules, flat, bootstrap,
                   indexes, overnight, curves, money_market, bonds, european_options,
                   volatility_surfaces, digital_and_barrier_options, american_options,
-                  finite_differences, averages_and_extremes, several_underlyings):
+                  finite_differences, averages_and_extremes, several_underlyings, sobol):
         path = OUT / f"{build.__name__}.json"
         data = {"quantlib_version": ql.__version__, "script": "tools/generate_fixtures.py",
                 "data": build()}
