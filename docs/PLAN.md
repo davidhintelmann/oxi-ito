@@ -235,7 +235,7 @@ Convex-monotone curves, global bootstrap, cross-currency and basis swaps, callab
 1. **Currencies?** Decided: EUR, USD, GBP, JPY, CHF and CAD are all required in 0.2.
 2. **May 0.2 change the 0.1 API where needed?** Decided: yes, with a short migration note. `OvernightSwap` and `with_ois_curve` should keep working as they are.
 
-### Milestone 3 (0.3.0, awaiting release approval)
+### Milestone 3 (done, released as 0.3.0)
 
 Goal: price equity and FX options (European, American, barrier, digital, Asian, lookback, basket and quanto) and variance swaps, by closed form and by finite differences, on volatility surfaces, with your own payoffs from Python.
 
@@ -310,6 +310,76 @@ What needs Monte Carlo waits for milestone 4: lookbacks watched on dates of your
 - Local volatility magnifies any roughness in a surface. The arbitrage checks of task 5 come first, and a surface that fails them is refused.
 - The scope grew from five pull requests to seven. If 0.3 is needed sooner, it can be released after pull request 4, with 5 and 6 following in 0.4.
 - FX quoting conventions differ by pair and expiry. Each one needs a published source, listed in `docs/SOURCES.md`.
+
+### Milestone 4 task list (0.4)
+
+Goal: price by simulation what has no formula, with an error estimate and the same result on any number of threads, and price and calibrate the Heston model.
+
+Work is organised as in milestones 2 and 3: branch `milestone-4`, one pull request for each group, fixtures before code.
+
+**Pull request 1: random numbers and the simulation engine**
+
+1. Random numbers from a counter-based generator (Philox), so that every path has its own numbers whichever thread computes it. Inverse normal distribution.
+2. Sobol sequences with Joe and Kuo's direction numbers, randomised so that they also give an error estimate. Brownian bridges.
+3. An engine that adds up paths in fixed blocks, in a fixed order. Every result has a standard error, and you give either a number of paths or the error you accept.
+4. European options as the first user, checked against Black-Scholes, with cash dividends, smiles and local volatility.
+
+**Pull request 2: options on paths and on several underlyings**
+
+5. Asian options, including average strikes, with the geometric average as control variate.
+6. Lookback and barrier options watched on dates of your choice.
+7. Baskets, spreads and rainbows on any number of underlyings, with cash dividends, and with local volatility so that whole smiles count.
+8. Payoffs on whole paths written in Python, called with arrays of many paths at once.
+9. Greeks: derivatives along each path where the payoff is smooth, and otherwise the same random numbers for both prices.
+
+**Pull request 3: early exercise**
+
+10. American and Bermudan options by regression (Longstaff and Schwartz), on one or several underlyings. New paths price the exercise rule that the first ones found, so the estimate is not biased upwards.
+11. An upper bound from the dual method, which shows how far from the best the exercise rule can be.
+
+**Pull request 4: Heston in closed form**
+
+12. The Heston model as a volatility in `Market`. European options by Fourier integration, stable for long and short expiries, with exact sensitivities.
+13. Digital options and variance swaps under Heston.
+
+**Pull request 5: calibration**
+
+14. A least-squares solver (Levenberg-Marquardt), written from the original papers. MINPACK and Numerical Recipes code is not used.
+15. Calibration of Heston to a surface or to FX smiles, with weights, limits on parameters, exact derivatives and a report of the fit.
+
+**Pull request 6: Heston for other options**
+
+16. Simulation by Andersen's quadratic-exponential scheme, for every option of groups 2 and 3.
+17. Finite differences in price and variance, for American and barrier options. *(See decision 1.)*
+
+**Pull request 7: scale and release**
+
+18. `scenarios` and `ladder` with simulation, using the same random numbers in every scenario.
+19. Tutorials for simulation and Heston, the QuantLib lookup page, benchmarks, then release 0.4.0 after your approval.
+
+**Done when**
+
+- Results are identical, to the last bit, on 1 and 8 threads, and for a fixed seed on every platform that CI tests.
+- Simulated prices are within 3 standard errors of closed forms, finite differences or QuantLib. Repeated runs with different seeds show that the standard errors are right.
+- Ported QuantLib tests for low-discrepancy sequences, Asian, lookback, basket and American simulation, and Heston pricing and calibration pass at QuantLib's own tolerances. Cases outside this milestone are listed as skipped, with the reason.
+- Heston values match published reference values and QuantLib within 1e-10 for a price of 100.
+- Calibration recovers the parameters that made its quotes.
+- Simulation on 8 threads is at least 3 times faster than on 1, on a machine with 4 physical cores.
+- Milestone 1 to 3 benchmarks are no more than 10% slower than in 0.3.0.
+
+**Decisions to make**
+
+1. **Finite differences for Heston (task 17)?** Recommended: yes. Simulated American and barrier options are slow and have a statistical error, and an independent method checks them. It is the largest single task here, and can move to a later release.
+2. **Jumps (Bates model)?** Recommended: yes for European options and calibration, in groups 4 and 5. Heston alone fits short expiries poorly, and jumps add little code there.
+3. **Heston with local volatility on top (stochastic local volatility)?** Recommended: not in 0.4. It is the usual choice for FX barriers, but needs tasks 16 and 17 first.
+
+**Risks**
+
+- Identical results on every platform need the same arithmetic everywhere. System functions such as `exp` can differ in the last digit, so where needed `libm` replaces them, at some cost in speed.
+- Heston parameters are often hard to tell apart from quotes. The report shows this instead of hiding it.
+- Regression can miss the best exercise rule on many underlyings. The upper bound of task 11 is the control.
+
+**Checked at the start** (2026-12-30): QuantLib 1.44.1 is still the latest release. libitofin has had no push since 23 November.
 
 ## 10. CI and releases
 
