@@ -555,6 +555,36 @@ Keep in mind:
   formula on the forward. One volatility for all strikes is that of the share price
   itself, which gives slightly higher option values.
 
+## Use simulation
+
+`MonteCarlo` values an option as the average of what it pays on many simulated paths. Every
+value has a standard error, which says how far it may be off by chance:
+
+```python
+option = oi.EuropeanOption("ACME", "call", strike=105, expiry=date(2026, 12, 18))
+value = oi.MonteCarlo(paths=65_536, seed=1).price(option, shares)
+print(value.npv, value.standard_error, option.price(shares).npv)
+```
+
+You can ask for an accuracy instead. The number of paths then doubles until it is reached, up
+to `paths`:
+
+```python
+print(oi.MonteCarlo(standard_error=0.001, paths=2**22).price(option, shares))
+```
+
+Keep in mind:
+
+- A seed always gives the same value, to the last bit, on every platform and for any number
+  of threads. Use another seed for an independent value.
+- Paths come from Sobol points, whose error is many times smaller than that of random numbers.
+  Their value is within one standard error two times out of three and within two about 9 times
+  out of 10. `method="random"` uses random numbers.
+- The standard error covers chance only. With `local_volatility=True`, the length of the steps
+  adds an error, usually below 0.01 for a price of 100. `steps_per_year` reduces it.
+- European options, digital options and payoffs of your own can be simulated so far, with cash
+  dividends, volatilities by strike and payment in another currency.
+
 ## Price currency options
 
 `with_fx` adds a pair at its spot rate, with a discount curve for each currency. The

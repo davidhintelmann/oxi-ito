@@ -4,6 +4,7 @@
 //! The step from a formula to a value with its sensitivities, for contracts that depend
 //! on several dates or strikes: averages and variance.
 
+use oxi_ito_math::ln;
 use oxi_ito_math::{Dual, Real};
 use oxi_ito_time::Date;
 
@@ -177,7 +178,7 @@ impl Moves {
                 _ => {
                     let settled = underlying.settlement(p.date)?;
                     let grown = underlying.discount_from_spot(market, growth, settled)?;
-                    let carry = (underlying.dividend_discount(market, settled)? / grown).ln();
+                    let carry = ln(underlying.dividend_discount(market, settled)? / grown);
                     // Rates apply up to delivery and volatility up to the date.
                     let share = days(as_of, p.date) / days(start, settled).max(1.0);
                     let years = market.volatility_years(name, p.date);
@@ -234,7 +235,7 @@ pub(crate) fn price(path: &impl Path, market: &Market) -> Result<OptionValue> {
     if years > 0.0 {
         let whole = curve.discount(set.end)? / curve.discount(start)?;
         let share = days(as_of, contract.expiry) / days(start, set.end).max(1.0);
-        theta -= value * whole.ln() * share / years;
+        theta -= value * ln(whole) * share / years;
     }
     let spot = underlying.spot();
     Ok(OptionValue {

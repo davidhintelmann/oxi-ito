@@ -14,7 +14,7 @@
 //! - `testImpliedVolWithDividends`: needs cash dividends, later in it
 //! - `testImpliedVolContainment`: markets never change, so nothing can leak
 //! - `testLocalVolatility`: local volatility is not covered
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::disallowed_methods, clippy::unwrap_used)]
 
 use oxi_ito::OptionKind::{Call, Put};
 use oxi_ito::{

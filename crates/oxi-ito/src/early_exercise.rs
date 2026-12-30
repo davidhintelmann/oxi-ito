@@ -5,6 +5,7 @@
 
 //! The value of an American put with a strike of one over one unit of time.
 
+use oxi_ito_math::{cos, exp, ln, sin_cos};
 use std::sync::LazyLock;
 
 use oxi_ito_math::{Factored, Real, gauss_legendre};
@@ -37,7 +38,7 @@ pub(crate) struct Grid {
 impl Grid {
     fn new(nodes: usize, inner: usize, outer: usize) -> Self {
         let angle = |i: usize| std::f64::consts::PI * i as f64 / nodes as f64;
-        let points: Vec<f64> = (0..=nodes).map(|i| angle(i).cos()).collect();
+        let points: Vec<f64> = (0..=nodes).map(|i| cos(angle(i))).collect();
         let mut roots: Vec<f64> = points.iter().map(|z| 0.5 * (1.0 + z)).collect();
         roots[nodes] = 0.0;
         // Barycentric interpolation between Chebyshev points of the second kind.
@@ -58,7 +59,7 @@ impl Grid {
         // so both square roots are smooth at both ends.
         let turn = std::f64::consts::FRAC_PI_4;
         let quarter = |(x, w): (f64, f64)| {
-            let (sin, cos) = (turn * (1.0 + x)).sin_cos();
+            let (sin, cos) = sin_cos(turn * (1.0 + x));
             (sin, cos, turn * w)
         };
         let inner: Vec<_> = gauss_legendre(inner).into_iter().map(quarter).collect();
@@ -321,7 +322,7 @@ impl Rates<f64> {
         let (r, q) = (self.interest, self.income);
         let variance = self.deviation * self.deviation;
         let v = self.deviation * time.sqrt();
-        let (dr, dq) = ((-r * time).exp(), (-q * time).exp());
+        let (dr, dq) = (exp(-r * time), exp(-q * time));
         let rt = r * time;
         let ratio = if rt.abs() > 1e-5 {
             r / (1.0 - dr)
@@ -336,7 +337,7 @@ impl Rates<f64> {
         let beta = alpha * (ratio + lambda_slope / (2.0 * lambda + omega)) - lambda;
         // The equation and its first two derivatives.
         let equation = |x: f64| {
-            let plus = (x.ln() + (r - q) * time) / v + 0.5 * v;
+            let plus = (ln(x) + (r - q) * time) / v + 0.5 * v;
             let minus = plus - v;
             let (above, below) = ((-plus).normal_cdf(), (-minus).normal_cdf());
             let phi = density(plus);
@@ -352,7 +353,7 @@ impl Rates<f64> {
                 dq * (phi / (x * v) - phi * plus / (x * v * v)) + beta * gamma + alpha / dr * color;
             (value, once, twice)
         };
-        let top = self.top.exp();
+        let top = exp(self.top);
         let mut x = top;
         for _ in 0..20 {
             let (value, once, twice) = equation(x);
@@ -373,7 +374,7 @@ impl Rates<f64> {
             if root == 0.0 {
                 0.0
             } else {
-                self.transform(self.first_guess(root * root).ln())
+                self.transform(ln(self.first_guess(root * root)))
             }
         };
         let width = grid.roots.len();
@@ -475,7 +476,7 @@ pub(crate) fn american_put<T: Real>(put: &Put<T>, grid: &Grid) -> Result<Option<
     let solved = plain.solve(grid);
     let fixed: Vec<T> = solved.values.iter().map(|&v| v.into()).collect();
     let values = solved.correct(&rates.round(grid, &fixed, None));
-    if spot.value().ln() <= rates.log_boundary(values[0]).value() {
+    if ln(spot.value()) <= rates.log_boundary(values[0]).value() {
         return Ok(None);
     }
 
@@ -505,7 +506,7 @@ fn certain<T: Real>(put: &Put<T>) -> T {
     let mut times = vec![0.0, 1.0];
     let ratio = (r / (q * put.spot)).value();
     if ratio > 0.0 {
-        let best = ratio.ln() / (r - q).value();
+        let best = ln(ratio) / (r - q).value();
         if best > 0.0 && best < 1.0 {
             times.push(best);
         }

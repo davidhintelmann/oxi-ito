@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Original to oxi-ito.
 
+use oxi_ito_math::exp;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, OnceLock};
@@ -770,7 +771,7 @@ impl Market {
         let mut strike = forward;
         for _ in 0..200 {
             let deviation = self.volatility(underlying, expiry, Some(strike))? * root;
-            let next = forward * convention.strike(kind, delta, deviation, kept)?.exp();
+            let next = forward * exp(convention.strike(kind, delta, deviation, kept)?);
             if (next - strike).abs() <= 1e-14 * forward {
                 return Ok(next);
             }

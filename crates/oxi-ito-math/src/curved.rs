@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Independent implementation of second-order automatic differentiation.
 
+use crate::{exp, ln};
 use std::ops::{Add, AddAssign, Div, Mul, MulAssign, Neg, Sub};
 
 use crate::Real;
@@ -84,12 +85,12 @@ impl<const N: usize> Real for Curved<N> {
         self.value
     }
     fn exp(self) -> Self {
-        let e = self.value.exp();
+        let e = exp(self.value);
         self.chain(e, e, e)
     }
     fn ln(self) -> Self {
         let r = self.value.recip();
-        self.chain(self.value.ln(), r, -r * r)
+        self.chain(ln(self.value), r, -r * r)
     }
     fn sqrt(self) -> Self {
         let root = self.value.sqrt();

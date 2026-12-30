@@ -6,8 +6,8 @@ Start with `Market`, which holds the evaluation date, curves and fixings. Swaps
 and `RateFuture` are priced against it, as are options (`EuropeanOption`,
 `AmericanOption`, `BermudanOption`, `DigitalOption`, `BarrierOption`, `TouchOption`,
 `AsianOption`, `LookbackOption`, `PayoffOption`), options on several underlyings
-(`RainbowOption`, `SpreadOption`, `BasketOption`) and `VarianceSwap`. Rates and
-volatilities are decimals: 0.03 is 3%.
+(`RainbowOption`, `SpreadOption`, `BasketOption`) and `VarianceSwap`. `MonteCarlo` values
+some of them by simulation. Rates and volatilities are decimals: 0.03 is 3%.
 
 oxi-ito is a port of QuantLib and is not affiliated with it.
 """
@@ -45,6 +45,7 @@ from ._native import (
     Index,
     LookbackOption,
     Market,
+    MonteCarlo,
     OptionValue,
     OvernightSwap,
     PayoffOption,
@@ -52,6 +53,7 @@ from ._native import (
     RainbowOption,
     RateFuture,
     Schedule,
+    SimulatedValue,
     SpreadOption,
     SwapValue,
     TermSwap,
@@ -95,6 +97,7 @@ __all__ = [
     "LookbackOption",
     "Market",
     "MissingDataError",
+    "MonteCarlo",
     "OptionValue",
     "OutOfRangeError",
     "OvernightSwap",
@@ -104,6 +107,7 @@ __all__ = [
     "RainbowOption",
     "RateFuture",
     "Schedule",
+    "SimulatedValue",
     "SpreadOption",
     "SwapValue",
     "TermSwap",

@@ -94,6 +94,7 @@ oxi-ito uses its own names. Two ideas differ most:
 | `ql.FdBlackScholesVanillaEngine(process, ql.DividendVector(dates, amounts))` | `market.with_underlying("ACME", 100.0, ..., cash_dividends={d: amount})` |
 | `cashDividendModel=ql.FdBlackScholesVanillaEngine.Escrowed` | the same with volatilities by strike, which are read that way |
 | `ql.LocalVolSurface(...)`, `localVol=True` in finite-difference engines | `FiniteDifferences(local_volatility=True)` |
+| `ql.MCEuropeanEngine(process, "LowDiscrepancy", timeSteps=1, requiredSamples=n, seed=s)` | `MonteCarlo(paths=n, seed=s).price(option, market)`, then `.npv`, `.standard_error`; `method="random"` for `"PseudoRandom"` and `standard_error=e` for `requiredTolerance=e` |
 | a custom payoff, which Python cannot write | `PayoffOption("ACME", lambda prices: ..., expiry=d)` |
 | `ql.AnalyticEuropeanEngine(process, discount)` | `discount_curve="ESTR"` when creating the option |
 | `option.NPV()`, `.delta()`, `.vega()`, `.theta()` | `option.price(market)`, then `.npv`, `.delta`, `.vega`, `.theta` |

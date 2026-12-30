@@ -3,7 +3,7 @@
 // diffusion option pricing" (1983).
 
 //! Options on a grid, against QuantLib, closed forms and models with a known smile.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::disallowed_methods, clippy::unwrap_used)]
 
 use std::sync::Arc;
 

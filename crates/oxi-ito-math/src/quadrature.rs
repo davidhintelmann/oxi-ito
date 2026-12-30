@@ -3,6 +3,7 @@
 // Legendre polynomials (M. Abramowitz and I. A. Stegun, "Handbook of Mathematical
 // Functions" (1964), 22.7.10 and 25.4.29).
 
+use crate::cos;
 use std::f64::consts::PI;
 
 /// Points and weights of the Gauss-Legendre rule with `n` points on -1 to 1.
@@ -27,7 +28,7 @@ pub fn gauss_legendre(n: usize) -> Vec<(f64, f64)> {
     };
     let mut rule = Vec::with_capacity(n);
     for i in 0..n {
-        let mut x = -(PI * (i as f64 + 0.75) / (size + 0.5)).cos();
+        let mut x = -cos(PI * (i as f64 + 0.75) / (size + 0.5));
         for _ in 0..8 {
             let (value, slope) = legendre(x);
             x -= value / slope;

@@ -20,7 +20,7 @@
 //!   parts and settings of QuantLib's engine
 //! - `testAndersenLakeHighPrecisionExample`: in src/early_exercise.rs
 //! - Random cases of `testQdAmericanEngines`: replaced by the fixture
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::disallowed_methods, clippy::unwrap_used)]
 
 use oxi_ito::OptionKind::{Call, Put};
 use oxi_ito::{

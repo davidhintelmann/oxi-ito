@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Original to oxi-ito.
 
+use oxi_ito_math::exp;
 use oxi_ito_time::{Date, DayCount};
 
 use crate::error::finite;
@@ -230,7 +231,7 @@ impl Underlying {
     /// The share of today's price that is not paid out by a date.
     pub(crate) fn dividend_discount(&self, market: &Market, date: Date) -> Result<f64> {
         match &self.dividends {
-            Dividends::Yield(rate) => Ok((-rate * self.dividend_years(market, date)?).exp()),
+            Dividends::Yield(rate) => Ok(exp(-rate * self.dividend_years(market, date)?)),
             Dividends::Curve(name) => self.discount_from_spot(market, name, date),
         }
     }

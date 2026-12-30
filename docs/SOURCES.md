@@ -120,7 +120,7 @@ The rules are in [`future`](../crates/oxi-ito/src/bootstrap.rs#L331) and
 
 ## Bonds and money market instruments
 
-The rules are in [`Bond`](../crates/oxi-ito/src/bond.rs#L677) and
+The rules are in [`Bond`](../crates/oxi-ito/src/bond.rs#L694) and
 [`Deposit`](../crates/oxi-ito/src/money_market.rs#L38).
 
 | Convention | Source |
@@ -177,6 +177,13 @@ and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
 | Local volatility | [grid.rs](../crates/oxi-ito/src/grid.rs) | B. Dupire, "Pricing with a smile", Risk 7 (1994), in terms of total implied variance as in J. Gatheral, "The Volatility Surface" (2006) and Theorem 5.1 of [this paper](https://arxiv.org/abs/2608.05198) |
 | Cash dividends with quoted volatilities | [rest.rs](../crates/oxi-ito/src/rest.rs) | H. Buehler, ["Volatility and Dividends II: Consistent Cash Dividends"](https://www.quantitative-research.de/dl/Volatility%20and%20Dividends%20II%20-%20Consistent%20Cash%20Dividends.pdf): the price is the value of future dividends plus a part without jumps |
 | Repair of quotes | [repair.rs](../crates/oxi-ito/src/repair.rs) | C. Hildreth, ["A quadratic programming procedure"](https://ideas.repec.org/a/wly/navlog/v4y1957i1p79-85.html), Naval Research Logistics Quarterly 4 (1957), with the conditions of P. Carr and D. Madan that `volatility_arbitrage` checks |
+| Exponentials and logarithms | [elementary.rs](../crates/oxi-ito-math/src/elementary.rs) | P. T. P. Tang, "Table-driven implementation of the exponential function", ACM Transactions on Mathematical Software 15 (1989), and the same for the logarithm, 16 (1990) |
+| Random numbers | [random.rs](../crates/oxi-ito-math/src/random.rs) | J. K. Salmon and others, "Parallel random numbers: as easy as 1, 2, 3" (2011); test vectors from [the authors' library](https://github.com/DEShawResearch/random123) |
+| Sobol points | [sobol.rs](../crates/oxi-ito-math/src/sobol.rs) | S. Joe and F. Y. Kuo, [direction numbers](https://web.maths.unsw.edu.au/~fkuo/sobol/) (2008); J. Matousek, "On the L2-discrepancy for anchored boxes" (1998), for scrambling |
+| Inverse normal distribution | [normal.rs](../crates/oxi-ito-math/src/normal.rs) | M. J. Wichura, "Algorithm AS 241", Applied Statistics 37 (1988) |
+| Simulation | [simulation.rs](../crates/oxi-ito/src/simulation.rs) | A. B. Owen, "Monte Carlo variance of scrambled net quadrature" (1997); T. F. Chan and others, "Algorithms for computing the sample variance" (1983) |
+| Brownian bridge | [bridge.rs](../crates/oxi-ito/src/bridge.rs) | R. E. Caflisch, W. Morokoff and A. Owen, "Valuation of mortgage-backed securities using Brownian bridges" (1997) |
+| Steps with local volatility | [route.rs](../crates/oxi-ito/src/route.rs) | P. E. Kloeden and E. Platen, "Numerical Solution of Stochastic Differential Equations" (1992), section 15.1 |
 | Early exercise on a grid | [grid.rs](../crates/oxi-ito/src/grid.rs) | C. Reisinger and J. H. Witte, ["On the use of policy iteration as an easy way of pricing American options"](https://arxiv.org/abs/1012.4976), SIAM Journal on Financial Mathematics 3 (2012) |
 | Options on arithmetic averages | [average.rs](../crates/oxi-ito/src/average.rs) | J. Choi, ["Sum of all Black-Scholes-Merton models"](https://arxiv.org/abs/1805.03172), Journal of Futures Markets 38 (2018); S. Turnbull and L. Wakeman, ["A quick algorithm for pricing European average options"](https://ideas.repec.org/a/cup/jfinqa/v26y1991i03p377-389_00.html), Journal of Financial and Quantitative Analysis 26 (1991) |
 | Lookback options | [lookback.rs](../crates/oxi-ito/src/lookback.rs) | Derived from the distribution of the highest price, as in B. Goldman, H. Sosin and M. Gatto, ["Path dependent options: buy at the low, sell at the high"](https://scilit.com/publications/792f35abbce59788c510654a18c8347b), Journal of Finance 34 (1979). Checked against QuantLib, published values and touch options |

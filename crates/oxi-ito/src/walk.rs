@@ -48,7 +48,7 @@ fn time_points() -> &'static [(f64, f64)] {
     static POINTS: LazyLock<Vec<(f64, f64)>> = LazyLock::new(|| {
         let place = |(x, w): (f64, f64)| {
             let x = 0.5 * (x + 1.0);
-            (x.powi(4), 2.0 * w * x.powi(3))
+            (x * x * x * x, 2.0 * w * (x * x * x))
         };
         gauss_legendre(80).into_iter().map(place).collect()
     });

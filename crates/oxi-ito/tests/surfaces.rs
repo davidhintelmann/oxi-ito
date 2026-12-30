@@ -4,7 +4,7 @@
 // volatility smile construction" (2009).
 
 //! Volatility by strike and by delta, currency pairs and options on them.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::disallowed_methods, clippy::unwrap_used)]
 
 use std::sync::Arc;
 

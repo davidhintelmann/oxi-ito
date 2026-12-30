@@ -2,6 +2,7 @@
 // Independent implementation of the method of C. G. J. Jacobi (1846) for the eigenvalues
 // of a symmetric matrix.
 
+use crate::hypot;
 /// Eigenvalues of a symmetric matrix, largest first, each with its eigenvector of length 1.
 ///
 /// The matrix is given row by row, and only its symmetric part counts.
@@ -46,8 +47,8 @@ pub fn symmetric_eigen(matrix: &[f64]) -> Vec<(f64, Vec<f64>)> {
                 }
                 // The rotation by which the entry vanishes, by the smaller of two angles.
                 let ratio = (a[q * n + q] - a[p * n + p]) / (2.0 * across);
-                let tangent = ratio.signum() / (ratio.abs() + ratio.hypot(1.0));
-                let cosine = tangent.hypot(1.0).recip();
+                let tangent = ratio.signum() / (ratio.abs() + hypot(ratio, 1.0));
+                let cosine = hypot(tangent, 1.0).recip();
                 let sine = tangent * cosine;
                 for k in 0..n {
                     let (x, y) = (a[k * n + p], a[k * n + q]);

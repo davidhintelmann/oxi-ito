@@ -70,7 +70,10 @@ pointers!(&I Box<I> std::sync::Arc<I>);
 
 /// Runs `f` for each index and keeps the results in order. If several fail,
 /// the error for the lowest index is returned, whatever the thread count.
-fn run<T: Send>(n: usize, f: impl Fn(usize) -> Result<T> + Sync + Send) -> Result<Vec<T>> {
+pub(crate) fn run<T: Send>(
+    n: usize,
+    f: impl Fn(usize) -> Result<T> + Sync + Send,
+) -> Result<Vec<T>> {
     #[cfg(feature = "parallel")]
     let results: Vec<_> = (0..n).into_par_iter().map(f).collect();
     #[cfg(not(feature = "parallel"))]

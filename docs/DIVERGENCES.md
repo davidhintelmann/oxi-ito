@@ -57,6 +57,9 @@ links to each source and to the code.
 | Today's price in an average | `TurnbullWakemanAsianEngine` treats it as unknown | It is known, which only moves the strike | `averages_so_far_count` |
 | Arithmetic averages by Choi's method | `ChoiAsianEngine` is up to 0.02 off for a price of 100 if averaging starts late, and its calls and puts then contradict each other | Within 0.00001 of an independent method | `averages_match_an_independent_method`, `asian_options_match_quantlib` |
 | Rates in geometric averages | One rate, that of the expiry | The forward to each date | `sensitivities_match_differences` in averages.rs |
+| Results on different platforms | Can differ in the last digits, because each system has its own `exp` and `log` | The same to the last bit for simulations, which use this library's own functions | `values_never_change` |
+| Simulated standard errors | Only meant for pseudo-random numbers | Also right for Sobol points, which are scrambled in 16 independent rounds | `standard_errors_are_right` |
+| Scrambled Sobol points | Burley's hash-based scrambling, or none | Random matrices and shifts; the points before scrambling are the same | `all_dimensions_match_quantlib` |
 | Lookback options if the forward equals the spot price | NaN, from a division by zero | A formula without that division | `lookbacks_agree_where_formulas_meet` |
 | Volatility for lookback options | At a fixed strike, even if the best price so far has passed it | At the best price so far in that case, because only prices beyond it matter | `smiles_are_read_where_it_matters` |
 | Lookback prices watched daily | Only by simulation | A correction in closed form, or the real days on a grid | `lookbacks_are_worth_touch_options`, `daily_lookbacks_match_a_simulation` |

@@ -5,6 +5,7 @@
 // D. Reiswich and U. Wystup, "FX volatility smile construction" (2009), sections
 // 1.3 and 1.4: https://hdl.handle.net/10419/40186
 
+use oxi_ito_math::{exp, ln};
 use std::fmt;
 use std::str::FromStr;
 
@@ -286,9 +287,9 @@ impl DeltaConvention {
         }
         let plain = -sign * inverse_normal_cdf(target) * s + 0.5 * s * s;
         let x = if self.is_adjusted() {
-            let share = |x: f64| x.exp() * normal_cdf(sign * (-x / s - 0.5 * s));
+            let share = |x: f64| exp(x) * normal_cdf(sign * (-x / s - 0.5 * s));
             let low = match kind {
-                OptionKind::Put => target.ln(),
+                OptionKind::Put => ln(target),
                 OptionKind::Call => {
                     let slope = |d: f64| Ok::<_, Error>(s * normal_cdf(d) - normal_density(d));
                     let top = brent(slope, -s, 40.0, 1e-15).map_err(|_| none())?;
@@ -303,7 +304,7 @@ impl DeltaConvention {
         // One Newton step removes the last rounding and carries derivatives.
         let (d1, d2) = (-x / s + 0.5 * s, -x / s - 0.5 * s);
         let slope = if self.is_adjusted() {
-            x.exp() * (sign * normal_cdf(sign * d2) - normal_density(d2) / s)
+            exp(x) * (sign * normal_cdf(sign * d2) - normal_density(d2) / s)
         } else {
             -normal_density(d1) / s
         };

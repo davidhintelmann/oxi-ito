@@ -440,6 +440,12 @@ Work is organised as in milestones 2 and 3: branch `milestone-4`, one pull reque
 - On 8 threads, a ladder of 101 spot prices and 11 volatilities takes about 0.6 milliseconds for a European option, and 101 scenarios of a spread option about 0.5.
 - A European option with its Greeks takes about 0.3 microseconds, an American one about 110 and a basket of four about 500. An American option by finite differences takes about 3 milliseconds.
 
+**Measured during milestone 4** (same machine, 2026-12-30)
+
+- A European option on 65,536 Sobol paths takes about 0.5 milliseconds on 8 threads, 3.2 times faster than on 1. With local volatility it takes about 60, 3.1 times faster. The limit is 3 times.
+- Over 4,000 seeds, simulated calls and puts show no bias, and standard errors match the true spread within 3%.
+- **Still above the limit:** five benchmarks take more than 1.10 times as long as in 0.3.0, because exponentials and logarithms no longer use instructions that differ between processors: implied volatility 1.27, a European option with Greeks 1.21, Black's formula 1.19, a bond yield 1.16 and a bond on a ready curve 1.11. That is about 10 to 100 nanoseconds each for options and up to about 1.2 microseconds for a bond yield. To be settled before 0.4.0. The Z-spread takes 0.66 times as long.
+
 **Not verified**
 
 - Whether QuantLib-Python releases the GIL, and any like-for-like speed comparison with it.

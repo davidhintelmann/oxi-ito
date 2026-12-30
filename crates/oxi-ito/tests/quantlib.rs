@@ -7,7 +7,7 @@
 // Copyright (C) 2026 Kyrylo Protsenko
 
 //! Comparison with QuantLib's overnight indexed swaps.
-#![allow(clippy::unwrap_used, clippy::panic)]
+#![allow(clippy::disallowed_methods, clippy::unwrap_used, clippy::panic)]
 
 use oxi_ito::{
     CurveInput, Date, DayCount, DiscountCurve, Error, Market, OisCurve, OvernightIndex::Estr,

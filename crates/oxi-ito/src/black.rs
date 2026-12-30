@@ -5,6 +5,7 @@
 // P. Jäckel, "By implication" (2006). Neither QuantLib's nor Jäckel's code was
 // used as a source.
 
+use oxi_ito_math::{exp, ln};
 use std::f64::consts::PI;
 use std::fmt;
 use std::str::FromStr;
@@ -179,7 +180,7 @@ pub fn black_volatility(
         return Ok(0.0);
     }
     let scale = (forward * strike).sqrt();
-    let moneyness = -(forward / strike).ln().abs();
+    let moneyness = -ln(forward / strike).abs();
     let deviation = deviation(extra / scale, moneyness).ok_or_else(|| {
         Error::NoConvergence(format!("no volatility found for a price of {price}"))
     })?;
@@ -189,7 +190,7 @@ pub fn black_volatility(
 /// Solves `b(s) = target` for the option out of the money, where
 /// `b(s) = exp(x/2) N(x/s + s/2) - exp(-x/2) N(x/s - s/2)` with `x <= 0`.
 fn deviation(target: f64, x: f64) -> Option<f64> {
-    let (up, down) = ((0.5 * x).exp(), (-0.5 * x).exp());
+    let (up, down) = (exp(0.5 * x), exp(-0.5 * x));
     let value = |s: f64| up * normal_cdf(x / s + 0.5 * s) - down * normal_cdf(x / s - 0.5 * s);
     // What is missing from the largest value, computed without cancellation.
     let missing = |s: f64| up * normal_cdf(-x / s - 0.5 * s) + down * normal_cdf(x / s - 0.5 * s);
@@ -198,7 +199,7 @@ fn deviation(target: f64, x: f64) -> Option<f64> {
     // solved, and above it that of the missing part. Both are concave there.
     let turn = (-2.0 * x).sqrt();
     let low = turn > 0.0 && target < value(turn);
-    let goal = if low { target.ln() } else { (up - target).ln() };
+    let goal = if low { ln(target) } else { ln(up - target) };
     let mut s = if low {
         turn
     } else {
@@ -209,11 +210,11 @@ fn deviation(target: f64, x: f64) -> Option<f64> {
         let slope = up * normal_density(x / s + 0.5 * s);
         let (gap, step) = if low {
             let v = value(s);
-            let gap = goal - v.ln();
+            let gap = goal - ln(v);
             (gap, gap * v / slope)
         } else {
             let v = missing(s);
-            let gap = v.ln() - goal;
+            let gap = ln(v) - goal;
             (gap, gap * v / slope)
         };
         if gap == 0.0 {
@@ -261,7 +262,7 @@ pub(crate) fn slopes(
     deviation: f64,
     discount: f64,
 ) -> Slopes {
-    let moneyness = (forward / strike).ln();
+    let moneyness = ln(forward / strike);
     let d1 = if deviation > 0.0 {
         moneyness / deviation + 0.5 * deviation
     } else if moneyness == 0.0 {

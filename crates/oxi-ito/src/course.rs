@@ -7,6 +7,7 @@
 //! All values of one step solve the same equations, which are eliminated only once.
 
 use oxi_ito_math::Real;
+use oxi_ito_math::{exp, ln, powf};
 
 use crate::OptionKind;
 use crate::Result;
@@ -118,13 +119,13 @@ impl Extreme {
         daily: f64,
         soon: Option<f64>,
     ) -> Vec<(f64, f64)> {
-        let start = self.level.ln();
-        let length = (end.ln() - start) * self.side;
+        let start = ln(self.level);
+        let length = (ln(end) - start) * self.side;
         let mut stops: Vec<f64> = PANELS.iter().map(|p| p * deviation).collect();
         if self.daily {
             stops.push(2.0 * daily);
         }
-        stops.extend(soon.map(|p| (p.ln() - start) * self.side));
+        stops.extend(soon.map(|p| (ln(p) - start) * self.side));
         stops.retain(|&s| s > 1e-6 && s < length);
         stops.push(length);
         stops.sort_by(f64::total_cmp);
@@ -135,7 +136,7 @@ impl Extreme {
             let half = 0.5 * (to - from);
             if half > 1e-6 {
                 for &(x, weight) in &rule {
-                    let price = (start + self.side * (from + half * (1.0 + x))).exp();
+                    let price = exp(start + self.side * (from + half * (1.0 + x)));
                     levels.push((price, half * weight * price));
                 }
                 from = to;
@@ -185,7 +186,7 @@ impl Average {
     /// `price`. For a geometric average they multiply it.
     fn needed(&self, price: f64, left: f64) -> f64 {
         if self.geometric {
-            price.powf(left / self.count)
+            powf(price, left / self.count)
         } else {
             price * left / self.count
         }
@@ -194,7 +195,7 @@ impl Average {
     /// The inverse of [`needed`](Self::needed).
     fn price(&self, needed: f64, left: f64) -> f64 {
         if self.geometric {
-            needed.powf(self.count / left)
+            powf(needed, self.count / left)
         } else {
             needed * self.count / left
         }
@@ -259,14 +260,14 @@ impl Average {
         let (left, next) = (slices.left + 1.0, slices.left);
         // One price less to come, and one that is known: what the others must average.
         let shares: Vec<(f64, f64)> = if self.geometric {
-            let one = |p: &f64| (p.powf(-1.0 / next), p.powf(1.0 / self.count));
+            let one = |p: &f64| (powf(*p, -1.0 / next), powf(*p, 1.0 / self.count));
             mesh.prices.iter().map(one).collect()
         } else {
             mesh.prices.iter().map(|p| (-p / next, 1.0)).collect()
         };
         let one = |&strike: &f64| {
             let all = if self.geometric {
-                strike.powf(left / next)
+                powf(strike, left / next)
             } else {
                 strike * left / next
             };
@@ -314,7 +315,7 @@ impl Average {
             return Err(crate::Error::invalid("no price of the average is to come"));
         };
         let (needed, scale) = if self.geometric {
-            let known = (self.known / self.count).exp();
+            let known = exp(self.known / self.count);
             (self.strike / known, known)
         } else {
             (self.strike - self.known / self.count, 1.0)
@@ -325,7 +326,7 @@ impl Average {
                 (false, _) => (needed, 1.0),
                 (true, false) => (needed - price / self.count, 1.0),
                 (true, true) => {
-                    let factor = price.powf(1.0 / self.count);
+                    let factor = powf(price, 1.0 / self.count);
                     (needed / factor, factor)
                 }
             };

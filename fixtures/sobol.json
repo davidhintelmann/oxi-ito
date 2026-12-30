@@ -1,0 +1,8 @@
+{
+ "quantlib_version": "1.44.1",
+ "script": "tools/generate_fixtures.py",
+ "data": {
+  "first": "0xb0ea48206c000000",
+  "late": "0x8146e8525878da10"
+ }
+}

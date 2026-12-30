@@ -12,6 +12,7 @@
 //! covariance is a second derivative with respect to the forwards, so exact methods need
 //! only the latter.
 
+use oxi_ito_math::{exp, hypot, ln};
 use std::sync::OnceLock;
 
 use oxi_ito_math::{
@@ -98,7 +99,7 @@ pub(crate) fn best_or_worst(joint: &Joint, kind: OptionKind, is_best: bool, stri
     );
     // Deviation of the ratio of both prices, without cancellation if they move together.
     let apart = ((s[0] - s[1]).powi(2) + 2.0 * s[0] * s[1] * (1.0 - rho)).sqrt();
-    let ratio = (f[0] / f[1]).ln();
+    let ratio = ln(f[0] / f[1]);
     if apart < 1e-9 {
         // The same price wins in every case.
         let first = if pick * ratio >= 0.0 { 1.0 } else { 0.0 };
@@ -119,7 +120,7 @@ pub(crate) fn best_or_worst(joint: &Joint, kind: OptionKind, is_best: bool, stri
     for (i, j) in [(0, 1), (1, 0)] {
         // Chances that this price is the one that counts, and that it is worth exercising.
         let own = if strike > 0.0 {
-            over((f[i] / strike).ln(), s[i])
+            over(ln(f[i] / strike), s[i])
         } else {
             f64::INFINITY
         };
@@ -295,7 +296,7 @@ impl Points {
     /// does, which smooths the bend of the payoff.
     fn enough(ratio: f64) -> Self {
         let square = ratio * ratio;
-        let hermite = (TOLERANCE.ln() / (square / (1.0 + square)).ln()).ceil() + 1.0;
+        let hermite = (ln(TOLERANCE) / ln(square / (1.0 + square))).ceil() + 1.0;
         let even = (2.0 * EVEN_REACH * (1.0 + square).sqrt()).ceil();
         if hermite <= POINTS as f64 && hermite <= even {
             Self::Hermite(hermite)
@@ -376,7 +377,7 @@ impl Split {
         }
         let bend = sum(&mut amounts.iter().zip(&first).map(|(a, v)| a * v * v));
         // How much the sum moves with the first factor.
-        let size = slope.hypot(bend * std::f64::consts::FRAC_1_SQRT_2);
+        let size = hypot(slope, bend * std::f64::consts::FRAC_1_SQRT_2);
         let total = sum(&mut amounts.iter().map(|a| a.abs()));
         let line = Line {
             amounts: amounts.into(),
@@ -455,7 +456,7 @@ impl Split {
             let points = other.points.list(own);
             let mut table: Table = (points.iter())
                 .map(|&(z, weight)| {
-                    let factors = own.iter().map(|v| (v * (z - 0.5 * v)).exp());
+                    let factors = own.iter().map(|v| exp(v * (z - 0.5 * v)));
                     (weight, factors.collect())
                 })
                 .collect();
@@ -601,7 +602,7 @@ impl Line<'_> {
     fn at(&self, z: f64) -> (f64, f64) {
         let (mut total, mut slope) = (-self.strike, 0.0);
         for (a, v) in self.amounts.iter().zip(self.first) {
-            let amount = a * (v * (z - 0.5 * v)).exp();
+            let amount = a * exp(v * (z - 0.5 * v));
             total += amount;
             slope += amount * v;
         }
@@ -615,7 +616,7 @@ impl Line<'_> {
 
     /// The same once another factor has moved to a place.
     fn moved(&self, other: &[f64], place: f64) -> Self {
-        let one = |(a, v): (&f64, &f64)| a * (v * (place - 0.5 * v)).exp();
+        let one = |(a, v): (&f64, &f64)| a * exp(v * (place - 0.5 * v));
         Self {
             amounts: self.amounts.iter().zip(other).map(one).collect(),
             ..*self
@@ -655,19 +656,19 @@ impl Line<'_> {
         let at = |place: f64| {
             let line = self.moved(other, place);
             let root = line.any_root();
-            if root.hypot(place) > 6.0 {
+            if hypot(root, place) > 6.0 {
                 return None;
             }
             let (mut own, mut across) = (0.0, 0.0);
             for (i, a) in line.amounts.iter().enumerate() {
                 let v = self.first[i];
-                let amount = a * (v * (root - 0.5 * v)).exp();
+                let amount = a * exp(v * (root - 0.5 * v));
                 own += amount * v;
                 across += amount * other[i];
             }
             // Fewer points will do where prices are rare.
             let square = (across / own).powi(2);
-            let rarity = 0.5 * (root * root + place * place) / TOLERANCE.recip().ln();
+            let rarity = 0.5 * (root * root + place * place) / ln(TOLERANCE.recip());
             Some(((1.0 + square) * (1.0 - rarity) - 1.0).max(0.0).sqrt())
         };
         let mut most = 0.0f64;
@@ -709,7 +710,7 @@ impl Line<'_> {
             let mut gained = ((-self.strike).max(0.0), 0.0);
             let mut given = (self.strike.max(0.0), 0.0);
             for (a, v) in self.amounts.iter().zip(self.first) {
-                let amount = a * (v * (z - 0.5 * v)).exp();
+                let amount = a * exp(v * (z - 0.5 * v));
                 let side = if *a > 0.0 { &mut gained } else { &mut given };
                 side.0 += amount.abs();
                 side.1 += amount * v;
@@ -721,7 +722,7 @@ impl Line<'_> {
                 return f64::INFINITY;
             }
             // The logarithm of the ratio is almost a straight line.
-            let gap = (gained.0 / given.0).ln();
+            let gap = ln(gained.0 / given.0);
             if gap < 0.0 {
                 under = z;
             } else {
@@ -891,7 +892,7 @@ pub(crate) fn basket(joint: &Joint, kind: OptionKind, weights: &[f64], strike: f
         for &z in &roots {
             let mut slope = 0.0;
             for i in 0..n {
-                moved[i] = amounts[i] * (first[i] * (z - 0.5 * first[i])).exp();
+                moved[i] = amounts[i] * exp(first[i] * (z - 0.5 * first[i]));
                 slope += moved[i] * first[i];
             }
             let spike = weight * normal_density(z) / slope.abs();

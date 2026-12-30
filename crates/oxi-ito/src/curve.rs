@@ -2,6 +2,7 @@
 // Independent implementation. Behaviour follows QuantLib's FlatForward and
 // InterpolatedDiscountCurve<LogLinear>.
 
+use oxi_ito_math::{exp, ln};
 use std::fmt;
 use std::sync::Arc;
 
@@ -153,7 +154,7 @@ impl DiscountCurve {
         match &self.shape {
             Shape::Flat(rate) => {
                 check_time(time, f64::INFINITY)?;
-                Ok((-rate * time).exp())
+                Ok(exp(-rate * time))
             }
             Shape::Nodes(curve) => {
                 check_time(time, last_time(curve, self.extrapolate))?;
@@ -182,7 +183,7 @@ impl DiscountCurve {
                 self.reference
             )));
         }
-        Ok(-self.discount_at(t)?.ln() / t)
+        Ok(-ln(self.discount_at(t)?) / t)
     }
 }
 
