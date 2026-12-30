@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import date
 from typing import Any, Final, SupportsFloat, SupportsIndex, final
 
-__all__ = ["__version__", "AmericanOption", "Arbitrage", "AsianOption", "BarrierOption", "BasketOption", "BasketValue", "BermudanOption", "Bond", "BondRisk", "BondValue", "Calendar", "Deposit", "DepositValue", "DigitalOption", "EuropeanOption", "FiniteDifferences", "FloatingRateBond", "Fra", "FraValue", "FutureValue", "FxPair", "Index", "LookbackOption", "Market", "OptionValue", "OvernightSwap", "PayoffOption", "QuantoRisk", "RainbowOption", "RateFuture", "Schedule", "SpreadOption", "SwapValue", "TermSwap", "TermSwapValue", "TouchOption", "VarianceSwap", "black_price", "black_volatility", "price_many", "scenarios", "year_fraction"]
+__all__ = ["__version__", "AmericanOption", "Arbitrage", "AsianOption", "BarrierOption", "BasketOption", "BasketValue", "BermudanOption", "Bond", "BondRisk", "BondValue", "Calendar", "Deposit", "DepositValue", "DigitalOption", "EuropeanOption", "FiniteDifferences", "FloatingRateBond", "Fra", "FraValue", "FutureValue", "FxPair", "Index", "LookbackOption", "Market", "OptionValue", "OvernightSwap", "PayoffOption", "QuantoRisk", "RainbowOption", "RateFuture", "Schedule", "SpreadOption", "SwapValue", "TermSwap", "TermSwapValue", "TouchOption", "VarianceSwap", "black_price", "black_volatility", "ladder", "price_many", "scenarios", "year_fraction"]
 
 __version__: Final[str]
 
@@ -1523,6 +1523,13 @@ class Market:
         Change every volatility quote. Values follow the order of
         `volatility_quotes(underlying)`.
         """
+    def with_volatility_shift(self, /, underlying: str, shift: SupportsFloat | SupportsIndex) -> Market:
+        """
+        Add the same amount to every volatility given for an underlying.
+
+        Between quotes, volatility changes by nearly the same amount.
+        Smiles by delta keep their risk reversals and butterflies.
+        """
 
 @final
 class OptionValue:
@@ -2262,6 +2269,23 @@ def black_volatility(kind: npt.ArrayLike, price: npt.ArrayLike, forward: npt.Arr
     intrinsic value.
     """
 
+def ladder(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption | AsianOption | LookbackOption | VarianceSwap | RainbowOption | SpreadOption | BasketOption, market: Market, underlying: str, spots: npt.ArrayLike, volatility_shifts: npt.ArrayLike | None = None, *, measure: str = "npv") -> npt.NDArray[np.float64]:
+    """
+    Value an instrument over a range of spot prices and volatilities of one underlying,
+    on all available threads.
+
+    Returns an array with one row for each spot price and one column for each entry of
+    `volatility_shifts`, the amounts added to every volatility. Without shifts, it has
+    one value for each spot price.
+
+    `measure` is "npv", or for options and variance swaps "delta", "gamma", "vega" or
+    "theta". Delta, gamma and vega are those of the option's own underlying, or of the one
+    that moves if it has several.
+
+    Moving the spot price leaves the volatility at each strike as it is, or at each delta
+    for smiles by delta.
+    """
+
 def price_many(instruments: Sequence[OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption | AsianOption | LookbackOption | VarianceSwap | RainbowOption | SpreadOption | BasketOption], market: Market) -> npt.NDArray[np.float64]:
     """
     Value many instruments in one market, on all available threads.
@@ -2271,15 +2295,28 @@ def price_many(instruments: Sequence[OvernightSwap | TermSwap | Bond | FloatingR
     Returns their NPVs in order.
     """
 
-def scenarios(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption | AsianOption | LookbackOption | VarianceSwap | RainbowOption | SpreadOption | BasketOption, market: Market, curve: str | Mapping[str, npt.ArrayLike], quotes: npt.ArrayLike | None = None) -> npt.NDArray[np.float64]:
+def scenarios(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption | AsianOption | LookbackOption | VarianceSwap | RainbowOption | SpreadOption | BasketOption, market: Market, curve: str | Mapping[str, npt.ArrayLike] | None = None, quotes: npt.ArrayLike | None = None, *, spots: Mapping[str, npt.ArrayLike] | None = None, volatility_shifts: Mapping[str, npt.ArrayLike] | None = None, volatility_quotes: Mapping[str, npt.ArrayLike] | None = None, correlations: Mapping[tuple[str, str], npt.ArrayLike] | None = None) -> npt.NDArray[np.float64]:
     """
-    Value one instrument under many sets of quotes, on all available threads.
+    Value one instrument under many scenarios, on all available threads.
 
     Each row of `quotes` is one scenario, with columns in the order of
-    `market.quotes(curve)`. Returns one NPV per row.
+    `market.quotes(curve)`. Returns one NPV per scenario.
 
     To move several curves together, give one dictionary of such arrays, by curve
-    name, in place of `curve` and `quotes`. All need the same number of rows.
+    name, in place of `curve` and `quotes`.
+
+    Options can also move with these dictionaries, alone or together with curves:
+
+    - `spots`: spot prices by underlying, one per scenario.
+    - `volatility_shifts`: amounts added to every volatility of an underlying, one per
+      scenario.
+    - `volatility_quotes`: rows of quotes by underlying, in the order of
+      `market.volatility_quotes(underlying)`. Shifts are added after these.
+    - `correlations`: correlations by pair of names, one per scenario.
+
+    Scenario `i` takes entry `i` of everything that moves, so all need the same number.
+    Moving a spot price leaves the volatility at each strike as it is, or at each delta
+    for smiles by delta.
     """
 
 def year_fraction(start: date, end: date, day_count: str, *, period: tuple[date, date] | None = None) -> float:

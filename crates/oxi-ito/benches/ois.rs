@@ -11,8 +11,8 @@ use oxi_ito::{
     AmericanOption, AsianEngine, AsianOption, Barrier, BarrierOption, BasketOption, Bond, Date,
     DeltaConvention, DeltaSmile, EuropeanOption, FiniteDifferenceEngine, Instrument, Knock,
     LookbackOption, Market, OptionKind, OvernightIndex::Estr, OvernightSwap, RainbowOption,
-    Schedule, SpreadEngine, SpreadOption, TermIndex::Euribor6M, TermSwap, Underlying, VarianceSwap,
-    Volatility, black_price, black_volatility, price_many, scenarios,
+    Scenarios, Schedule, SpreadEngine, SpreadOption, TermIndex::Euribor6M, TermSwap, Underlying,
+    VarianceSwap, Volatility, black_price, black_volatility, ladder, price_many, scenarios,
 };
 
 const QUOTES: [(&str, f64); 13] = [
@@ -247,6 +247,21 @@ fn benches(c: &mut Criterion) {
             );
             option.price(&moved.unwrap()).unwrap()
         })
+    });
+    let spots: Vec<f64> = (0..101).map(|i| 50.0 + f64::from(i)).collect();
+    let shifts: Vec<f64> = (-5..=5).map(|i| f64::from(i) / 100.0).collect();
+    c.bench_function(
+        "ladder of 101 spot prices and 11 volatilities, smile by delta",
+        |b| b.iter(|| ladder(&by_delta, "ACME", &spots, &shifts, |m| option.price(m)).unwrap()),
+    );
+    let (falls, rises, rhos) = (&spots, [0.02; 101], [0.6; 101]);
+    let stress = Scenarios::new()
+        .with_spots("ACME", falls)
+        .with_volatility_shifts("ACME", &rises)
+        .with_spots("B", falls)
+        .with_correlations("ACME", "B", &rhos);
+    c.bench_function("101 scenarios of a spread option", |b| {
+        b.iter(|| stress.npvs(black_box(&spread), &several).unwrap())
     });
     c.bench_function("15 volatility quote sensitivities", |b| {
         b.iter(|| option.volatility_sensitivities(&by_delta).unwrap())

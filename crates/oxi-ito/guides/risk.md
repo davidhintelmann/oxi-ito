@@ -42,6 +42,10 @@ assert_eq!(values[1], swap.price(&base)?.npv);
 Name more curves in the list to move them together. Each needs the same number of
 scenarios.
 
+[`Scenarios`](crate::Scenarios) moves spot prices, volatilities and correlations as well,
+all at once. [`ladder`](crate::ladder) values an instrument, or any of its Greeks, for every
+pair of a spot price and a volatility shift.
+
 # Sensitivities
 
 [`quote_sensitivities`](crate::OvernightSwap::quote_sensitivities) returns the
