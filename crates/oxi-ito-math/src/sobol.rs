@@ -135,6 +135,10 @@ fn directions() -> &'static [[u32; BITS]] {
 }
 
 #[cfg(test)]
+#[path = "sobol_quantlib.rs"]
+mod quantlib;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

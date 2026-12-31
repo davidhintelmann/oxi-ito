@@ -56,15 +56,17 @@ const MOST: usize = 1 << 30;
 /// If a [random variance is scaled](crate::Volatility::with_random_variance) to a surface, the
 /// leverage comes from chances on a grid, and each step follows it along the way, which is
 /// accurate to second order in the leverage. European options are typically within 0.01 of
-/// what the surface says for a price of 100 with 50 steps a year. Errors are much larger if the
+/// what the surface says for a price of 100 with 50 steps a year if
+/// the model nearly fits the surface. If it does not, they can be 0.05 off after a year and 0.08
+/// after two, and errors are much larger if the
 /// model hardly fits the surface and its variance is mostly close to zero. To check, simulate a
 /// European option and compare it with its price.
 ///
-/// Use [`with_cubic_strikes`](crate::Volatility::with_cubic_strikes) for local volatility and
+/// Prefer [`with_cubic_strikes`](crate::Volatility::with_cubic_strikes) for local volatility and
 /// random variances on a surface by strike. Straight lines bend at each quote, where the local
-/// volatility falls to nearly zero at one price. Steps jump over it, so that simulated options
-/// can be worth 0.2 too much for a price of 100, however many steps there are. Finite differences
-/// do not have this error.
+/// volatility falls to nearly zero at one price. Steps spread that over their own length, which
+/// leaves simulated options about 0.02 too high near quotes for a price of 100, and 0.05 with
+/// quotes as far apart as 20. Finite differences do not have this error.
 ///
 /// An arithmetic average is compared with the geometric average on the same path, whose value
 /// is known, so that only their difference is left to chance (Kemna and Vorst 1990). That

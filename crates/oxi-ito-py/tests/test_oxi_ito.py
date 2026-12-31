@@ -1510,7 +1510,7 @@ def test_simulated_values_are_the_same_everywhere():
         oi.MonteCarlo(paths=4096, **more).price(option, simulated_market()).npv.hex()
         for more in ({}, {"method": "random"}, {"local_volatility": True})
     ]
-    assert found == ["0x1.25e87d9e2c610p+3", "0x1.1acf19f362710p+3", "0x1.26583d8f4393bp+3"]
+    assert found == ["0x1.25e87d9e2c610p+3", "0x1.1acf19f362710p+3", "0x1.2658903f58995p+3"]
 
 
 DATES = [date(2026, 5, 15), date(2026, 8, 14), date(2026, 11, 16), date(2027, 3, 19)]
@@ -1947,3 +1947,38 @@ def test_random_variance_on_a_surface():
         quoted.with_random_variance("ACME", model, mixing=2)
     with pytest.raises(oi.InvalidInputError, match="already"):
         quoted.with_volatility("ACME", model).with_random_variance("ACME", model)
+
+
+def test_simulated_scenarios_and_ladders():
+    market, expiry = shares(), date(2026, 12, 18)
+    dates = [date(2026, 9, 18), expiry]
+    spots, shifts = np.array([100.0, 90.0, 110.0]), np.array([0.0, 0.03])
+    engine = oi.MonteCarlo(paths=4096)
+    items = [
+        oi.AsianOption("ACME", "call", strike=100, expiry=expiry, dates=dates),
+        oi.SpreadOption("ACME", "BOLT", "call", strike=45, expiry=expiry),
+        oi.PathOption("ACME", lambda paths: np.maximum(paths[:, 1] - 100, 0), dates=dates, expiry=expiry),
+    ]
+    for item in items[:2]:
+        moved = [market.with_spot("ACME", spot) for spot in spots]
+        expected = [engine.price(item, m).npv for m in moved]
+        found = oi.scenarios(item, market, spots={"ACME": spots}, simulation=engine)
+        assert found.tolist() == expected
+        for measure in ("npv", "delta", "vega"):
+            found = oi.ladder(
+                item, market, "ACME", spots, shifts, measure=measure, simulation=engine
+            )
+            point = moved[1].with_volatility_shift("ACME", 0.03)
+            value = oi.MonteCarlo(paths=4096, greeks=True).price(item, point)
+            one = value.npv if measure == "npv" else getattr(value.greeks, measure)["ACME"]
+            assert found.shape == (3, 2) and found[1, 1] == one
+    with pytest.raises(oi.UnsupportedError, match="theta"):
+        oi.ladder(items[0], market, "ACME", spots, measure="theta", simulation=engine)
+    with pytest.raises(oi.UnsupportedError, match="simulation"):
+        oi.ladder(items[2], market, "ACME", spots)
+    deposit = oi.Deposit.from_tenor("3M", index="ESTR", trade_date=market.as_of, fixed_rate=0.02)
+    with pytest.raises(oi.UnsupportedError, match="options only"):
+        oi.scenarios(deposit, market, spots={"ACME": spots}, simulation=engine)
+    # A payoff written in Python.
+    found = oi.scenarios(items[2], market, spots={"ACME": spots}, simulation=engine)
+    assert found.tolist() == [engine.price(items[2], m).npv for m in moved]

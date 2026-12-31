@@ -17,6 +17,7 @@ use numpy::datetime::{Datetime, units::Days};
 use numpy::{IntoPyArray, PyArray1, PyArrayDyn, PyArrayLike1, PyArrayLike2, PyArrayMethods};
 use std::collections::HashMap;
 
+use oxi_ito::PricingEngine;
 use oxi_ito::{
     Convention, CurveInput, Date, DateError, DayCount, DiscountCurve, Error, Interpolation,
     OisCurve, OvernightAccrual, OvernightIndex, RateIndex, Side, Tenor, TermCurve, TermIndex,
@@ -1521,6 +1522,55 @@ enum AnyInstrument<'py> {
     BasketOption(Bound<'py, baskets::BasketOption>),
 }
 
+/// Anything that can be priced, here or by simulation.
+#[derive(FromPyObject)]
+enum AnyValued<'py> {
+    Instrument(AnyInstrument<'py>),
+    PathOption(Bound<'py, simulation::PathOption>),
+}
+
+type SimulateFn<'a> =
+    Box<dyn Fn(&oxi_ito::Market) -> oxi_ito::Result<oxi_ito::SimulatedValue> + Send + Sync + 'a>;
+
+impl AnyValued<'_> {
+    /// How to price it without simulation.
+    fn instrument(&self) -> PyResult<&AnyInstrument<'_>> {
+        match self {
+            Self::Instrument(x) => Ok(x),
+            Self::PathOption(_) => Err(raise(Error::Unsupported(
+                "a PathOption needs simulation=MonteCarlo()".to_owned(),
+            ))),
+        }
+    }
+
+    fn simulated(&self, engine: oxi_ito::MonteCarloEngine) -> PyResult<SimulateFn<'_>> {
+        macro_rules! simulated {
+            ($($kind:ident)*) => {
+                match self {
+                    Self::PathOption(x) => {
+                        let option = &x.get().0;
+                        Box::new(move |m| engine.price(option, m))
+                    }
+                    $(Self::Instrument(AnyInstrument::$kind(x)) => {
+                        let option = &x.get().0;
+                        Box::new(move |m| engine.price(option, m))
+                    })*
+                    Self::Instrument(_) => {
+                        return Err(raise(Error::Unsupported(
+                            "MonteCarlo values options only".to_owned(),
+                        )));
+                    }
+                }
+            };
+        }
+        Ok(
+            simulated!(EuropeanOption AmericanOption BermudanOption DigitalOption PayoffOption
+            AsianOption LookbackOption BarrierOption TouchOption RainbowOption SpreadOption
+            BasketOption),
+        )
+    }
+}
+
 impl AnyInstrument<'_> {
     fn get(&self) -> &dyn oxi_ito::Instrument {
         match self {
@@ -1615,13 +1665,16 @@ fn price_many<'py>(
 /// Scenario `i` takes entry `i` of everything that moves, so all need the same number.
 /// Moving a spot price leaves the volatility at each strike as it is, or at each delta
 /// for smiles by delta.
+///
+/// Give `simulation=MonteCarlo(...)` to value options by simulation. Every scenario takes the
+/// same random numbers, so differences between scenarios are more exact than the values.
 #[pyfunction]
 #[pyo3(signature = (instrument, market, curve=None, quotes=None, *, spots=None,
-    volatility_shifts=None, volatility_quotes=None, correlations=None))]
+    volatility_shifts=None, volatility_quotes=None, correlations=None, simulation=None))]
 #[allow(clippy::too_many_arguments)]
 fn scenarios<'py>(
     py: Python<'py>,
-    instrument: AnyInstrument<'py>,
+    instrument: AnyValued<'py>,
     market: &Market,
     curve: Option<&Bound<'py, PyAny>>,
     quotes: Option<PyArrayLike2<'py, f64>>,
@@ -1629,6 +1682,7 @@ fn scenarios<'py>(
     volatility_shifts: Option<&Bound<'py, PyDict>>,
     volatility_quotes: Option<&Bound<'py, PyDict>>,
     correlations: Option<&Bound<'py, PyDict>>,
+    simulation: Option<&simulation::MonteCarlo>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
     let width = |name: &str| market.0.quotes(name).map(|q| q.len()).map_err(raise);
     let mut curves: Vec<(String, Vec<f64>)> = Vec::new();
@@ -1681,8 +1735,16 @@ fn scenarios<'py>(
     for ((first, second), values) in &correlations {
         moves = moves.with_correlations(first, second, values);
     }
-    let instrument = instrument.get();
-    let values = py.detach(|| moves.npvs(instrument, &market.0));
+    let values = match simulation {
+        Some(engine) => {
+            let price = instrument.simulated(engine.0)?;
+            py.detach(|| moves.values(&market.0, |m| Ok(price(m)?.npv)))
+        }
+        None => {
+            let instrument = instrument.instrument()?.get();
+            py.detach(|| moves.npvs(instrument, &market.0))
+        }
+    };
     Ok(values.map_err(raise)?.into_pyarray(py))
 }
 
@@ -1712,17 +1774,22 @@ fn read_columns<'py, K: FromPyObjectOwned<'py>>(
 ///
 /// Moving the spot price leaves the volatility at each strike as it is, or at each delta
 /// for smiles by delta.
+///
+/// Give `simulation=MonteCarlo(...)` to value options by simulation, with the same random
+/// numbers at every point. Greeks other than theta are then found as with `greeks=True`.
 #[pyfunction]
 #[pyo3(signature = (instrument, market, underlying, spots, volatility_shifts=None, *,
-    measure="npv"))]
+    measure="npv", simulation=None))]
+#[allow(clippy::too_many_arguments)]
 fn ladder<'py>(
     py: Python<'py>,
-    instrument: AnyInstrument<'py>,
+    instrument: AnyValued<'py>,
     market: &Market,
     underlying: &str,
     spots: PyArrayLike1<'py, f64>,
     volatility_shifts: Option<PyArrayLike1<'py, f64>>,
     measure: &str,
+    simulation: Option<&simulation::MonteCarlo>,
 ) -> PyResult<Bound<'py, PyArrayDyn<f64>>> {
     let measure: Measure = measure.parse()?;
     let list = |x: &PyArrayLike1<'_, f64>| x.as_array().iter().copied().collect::<Vec<f64>>();
@@ -1733,7 +1800,21 @@ fn ladder<'py>(
         None => vec![spots.len()],
     };
     let shifts = shifts.unwrap_or_else(|| vec![0.0]);
-    let priced = instrument.priced();
+    let priced = match simulation {
+        Some(engine) => {
+            let engine = engine.0;
+            Priced::Simulated(instrument.simulated(match measure {
+                Measure::Npv => engine,
+                Measure::Theta => {
+                    return Err(raise(Error::Unsupported(
+                        "simulation finds no theta".to_owned(),
+                    )));
+                }
+                _ => engine.with_greeks(),
+            })?)
+        }
+        None => instrument.instrument()?.priced(),
+    };
     let values = py.detach(|| {
         oxi_ito::ladder(&market.0, underlying, &spots, &shifts, |m| {
             priced.measure(m, underlying, measure)
@@ -1777,6 +1858,7 @@ type PriceFn<'a, T> = Box<dyn Fn(&oxi_ito::Market) -> oxi_ito::Result<T> + Send 
 enum Priced<'a> {
     Single(PriceFn<'a, oxi_ito::OptionValue>),
     Several(PriceFn<'a, oxi_ito::BasketValue>),
+    Simulated(SimulateFn<'a>),
     Other(&'a dyn oxi_ito::Instrument),
 }
 
@@ -1803,6 +1885,22 @@ impl Priced<'_> {
                     Measure::Gamma => risk(|r| r.gamma),
                     Measure::Vega => risk(|r| r.vega),
                     Measure::Theta => value.theta,
+                })
+            }
+            Self::Simulated(price) => {
+                let value = price(market)?;
+                let greeks = value.greeks.unwrap_or_default();
+                let risk = match &greeks.underlyings[..] {
+                    [only] => Some(only),
+                    all => all.iter().find(|u| u.name == name),
+                };
+                let risk = |get: fn(&oxi_ito::UnderlyingRisk) -> f64| risk.map_or(0.0, get);
+                Ok(match what {
+                    Measure::Npv => value.npv,
+                    Measure::Delta => risk(|r| r.delta),
+                    Measure::Gamma => risk(|r| r.gamma),
+                    Measure::Vega => risk(|r| r.vega),
+                    Measure::Theta => f64::NAN,
                 })
             }
             Self::Other(instrument) if what == Measure::Npv => instrument.npv(market),

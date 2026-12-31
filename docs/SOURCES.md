@@ -246,8 +246,12 @@ and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
   takes the transpose of the steps of values. The paper mentions that this matches exactly but
   can make the expected variance erratic, because such steps end with an explicit part. So the
   expected variance is taken before that part, from the chances that the moves of a step start
-  from. The paper of Gyöngy was not read; that such a leverage keeps European options is its
-  result as others describe it. The simulated step, with noise on a scale on which the leverage
+  from. The paper of Gyöngy was read except for its proofs. By its theorem 4.6, a process whose
+  squared volatility is the expected one at each price and time has the same distribution on each
+  date, so the leverage has to make that expectation the squared local volatility. The theorem
+  assumes volatilities that are bounded and stay above zero. Heston's variance does neither, and
+  the theorem does not say that a leverage exists. That European options come back is thus checked
+  by tests, such as `european_options_keep_the_value_of_the_surface`. The simulated step, with noise on a scale on which the leverage
   is one, was derived for oxi-ito and is checked by tests only.
 - [ ] With cash dividends, a Heston model describes the price without the known value of those
   up to an option's expiry. That is how quotes by strike are read too. If your desk lets the

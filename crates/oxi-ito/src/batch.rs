@@ -278,14 +278,49 @@ impl<'a> Scenarios<'a> {
         instrument: &I,
         market: &Market,
     ) -> Result<Vec<f64>> {
+        self.values(market, |market| instrument.npv(market))
+    }
+
+    /// Values anything in each scenario, by a function of the market.
+    ///
+    /// With a [`MonteCarloEngine`](crate::MonteCarloEngine), every scenario takes the same random
+    /// numbers, because they depend on its seed only. Most of the error by chance is then the same
+    /// everywhere, and differences between scenarios are more exact than the values.
+    ///
+    /// ```
+    /// use oxi_ito::{AsianOption, Date, DayCount, DiscountCurve, Market, MonteCarloEngine};
+    /// use oxi_ito::{OptionKind::Call, PricingEngine, Scenarios, Underlying, Volatility};
+    ///
+    /// let today = Date::new(2026, 3, 16)?;
+    /// let market = Market::new(today)
+    ///     .with_curve("USD", DiscountCurve::flat(today, 0.04, DayCount::Actual365Fixed)?)
+    ///     .with_underlying("ACME", Underlying::new(100.0, "USD")?)
+    ///     .with_volatility("ACME", Volatility::flat(0.25)?)?;
+    /// let dates = [Date::new(2026, 9, 18)?, Date::new(2026, 12, 18)?];
+    /// let average = AsianOption::new("ACME", Call, 100.0, dates[1], &dates)?;
+    ///
+    /// let engine = MonteCarloEngine::default().with_paths(4096)?;
+    /// let values = Scenarios::new()
+    ///     .with_spots("ACME", &[100.0, 80.0])
+    ///     .values(&market, |market| engine.price(&average, market))?;
+    /// assert_eq!(values[0], engine.price(&average, &market)?);
+    /// assert!(values[1].npv < values[0].npv);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn values<T: Send>(
+        &self,
+        market: &Market,
+        value: impl Fn(&Market) -> Result<T> + Sync + Send,
+    ) -> Result<Vec<T>> {
         let (widths, count) = self.check(market)?;
-        run(count, |i| instrument.npv(&self.market(market, &widths, i)?))
+        run(count, |i| value(&self.market(market, &widths, i)?))
     }
 }
 
 /// Values anything on a grid of spot prices and volatility shifts of one underlying.
 ///
-/// `value` is called with the market at each point. Results come row by row, with one row
+/// `value` is called with the market at each point. If it simulates, all points take the same
+/// random numbers, as in [`Scenarios::values`]. Results come row by row, with one row
 /// for each spot price. Uses all available threads with the `parallel` feature.
 ///
 /// Moving the spot price leaves the volatility at each strike as it is, or at each delta

@@ -457,7 +457,7 @@ choose it by the quotes of barrier options or touches.
 Options with barriers or early exercise use finite differences by themselves. `MonteCarlo` takes
 all others. Its steps add an error of about 0.01 for a price of 100, which more `steps_per_year`
 reduce. Use `strikes="cubic"` with it, as here: straight lines bend at every quote, which simulated
-steps cannot follow, and values can then be 0.2 too high. The error is also much larger if the model hardly fits the quotes and its variance is mostly
+steps follow less well, and values can then be 0.02 to 0.05 too high. The error is also much larger if the model hardly fits the quotes and its variance is mostly
 close to zero. To check, simulate a European option and compare it with its price.
 
 ## Price other kinds of options
@@ -692,7 +692,7 @@ Keep in mind:
 - Local volatility needs quotes without arbitrage, and is an error otherwise. See
   `with_arbitrage_removed` above. Use `strikes="cubic"`, because straight lines bend at every
   quote, and a sharp bend can put prices there a point of volatility off. In simulation, even
-  slight bends can make values 0.2 too high for a price of 100, and more steps do not help.
+  slight bends make values 0.02 to 0.05 too high near quotes for a price of 100.
 - With cash dividends, volatilities by strike are read as options are quoted: by Black's
   formula on the forward. One volatility for all strikes is that of the share price
   itself, which gives slightly higher option values.
@@ -912,6 +912,24 @@ shares_book = [
 ]
 print(sum(oi.ladder(o, smiles, "ACME", spots, volatility_shifts) for o in shares_book))
 ```
+
+Both also simulate, for options that need it. Every scenario then takes the same random numbers,
+so the differences between scenarios are far more exact than the values:
+
+```python
+quarters_only = oi.AsianOption(
+    "ACME", "call", strike=100, expiry=date(2026, 12, 18),
+    dates=[date(2026, 6, 19), date(2026, 9, 18), date(2026, 12, 18)],
+)
+engine = oi.MonteCarlo(paths=16_384)
+moves = {"spots": {"ACME": [100, 101]}, "volatility_shifts": {"ACME": [0.0, 0.01]}}
+before, after = oi.scenarios(quarters_only, smiles, **moves, simulation=engine)
+print(after - before)
+print(oi.ladder(quarters_only, smiles, "ACME", spots, simulation=engine).round(3))
+```
+
+An engine with `standard_error` instead takes as many paths as each scenario needs, which makes
+differences less exact. Set `paths` for scenarios.
 
 In both, the volatility at each strike stays as it is when the spot price moves. A smile by
 delta moves with the price instead, as currency dealers quote it.

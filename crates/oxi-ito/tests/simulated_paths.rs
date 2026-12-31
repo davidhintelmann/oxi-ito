@@ -759,11 +759,11 @@ fn values_never_change() {
     ];
     let expected = [
         (
-            0x4015_7eab_a9e3_47c6,
-            0x3f73_6836_a06a_f13b,
-            0xc03a_2495_f646_962d,
+            0x4015_7e68_cd07_a7db,
+            0x3f73_2954_d928_8c38,
+            0xc03a_2140_3b7c_3e16,
         ),
-        (0x4003_b610_7af4_c303, 0x3f92_1ba6_6a18_f72b, 0),
+        (0x4003_b5f2_0bcd_ca82, 0x3f92_1b63_0cab_4efc, 0),
         (
             0x4023_f532_675c_65de,
             0x3f83_40a1_72e6_f2db,

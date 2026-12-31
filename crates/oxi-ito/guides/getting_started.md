@@ -173,8 +173,14 @@ as do all options on an underlying
 [with cash dividends](crate::Underlying::with_cash_dividends). The
 [`FiniteDifferenceEngine`](crate::FiniteDifferenceEngine) also offers local volatility.
 
-The [`MonteCarloEngine`](crate::MonteCarloEngine) values options at expiry by simulation,
-with a standard error.
+The [`MonteCarloEngine`](crate::MonteCarloEngine) values all of these except variance swaps by
+simulation, with a standard error. Some options need it, such as those on several underlyings
+that can be exercised early, and a [`PathOption`](crate::PathOption) with a payoff of your own
+on whole paths.
+
+Volatility can also move at random, by a [`Heston`](crate::Heston) model that you give,
+[fit to quotes](crate::HestonCalibration) or
+[scale to a surface](crate::Market::with_random_variance).
 
 Options on several underlyings are [`BasketOption`](crate::BasketOption),
 [`SpreadOption`](crate::SpreadOption) and [`RainbowOption`](crate::RainbowOption), for the

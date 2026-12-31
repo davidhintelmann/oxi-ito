@@ -303,13 +303,14 @@ impl Job<'_> {
                     parts.push(points.iter().map(|&(x, y)| (x, y * share)).collect());
                 }
             }
-            let squares = table(&parts, 0.0);
+            let Variance::Random(leap) = &mut stage.spread else {
+                continue;
+            };
+            let squares = table(&parts, 0.0, leap.expected);
             let levers: Vec<f64> = squares.values.iter().map(|x| x.sqrt()).collect();
             let leverage = Leverage::new(squares.start, squares.density.recip(), &levers);
-            if let Variance::Random(leap) = &mut stage.spread {
-                leap.expected *= leverage.at(0.0).powi(2);
-                stage.spread = Variance::Scaled(leap.clone(), leverage);
-            }
+            leap.expected *= leverage.at(0.0).powi(2);
+            stage.spread = Variance::Scaled(leap.clone(), leverage);
             start = end;
         }
         Ok(())
@@ -356,7 +357,7 @@ impl Job<'_> {
             route.stages.push(Stage {
                 day,
                 growth: next_growth / growth,
-                spread: Variance::Local(table(&slices, self.pull_size() * length)),
+                spread: Variance::Local(table(&slices, self.pull_size() * length, 1.0)),
                 drop: 0.0,
                 floor: end.1,
             });
@@ -387,8 +388,14 @@ fn evenly(events: &BTreeMap<i32, Event>, per_year: usize) -> Vec<(f64, Event)> {
     moments
 }
 
-/// Adds up variances given at uneven places, on places that are even.
-fn table(slices: &[Vec<(f64, f64)>], pull: f64) -> Table {
+/// Adds up variances given at uneven places, on places that are even. `usual` is what they are
+/// multiplied by in a step.
+///
+/// Where straight lines between quotes bend, prices stay longer: the variance is close to zero at
+/// one place, and its reciprocal, which gives the time spent there, is very large. So reciprocals
+/// are averaged, over about the length of a move in one step and over twice that. Together these
+/// spread such places without flattening a variance that merely curves.
+fn table(slices: &[Vec<(f64, f64)>], pull: f64, usual: f64) -> Table {
     const COUNT: usize = 400;
     let ends = slices
         .iter()
@@ -396,17 +403,19 @@ fn table(slices: &[Vec<(f64, f64)>], pull: f64) -> Table {
     let (start, end) = ends.fold((f64::INFINITY, f64::NEG_INFINITY), |all, own| {
         (all.0.min(own.0), all.1.max(own.1))
     });
+    let times: Vec<Vec<(f64, f64)>> = slices.iter().map(|slice| times(slice)).collect();
+    // The usual length of a move from the middle.
+    let mut reach = 0.02;
+    for _ in 0..6 {
+        let all = times.iter().map(|t| Window::new(t, reach).at(0.0));
+        reach = (all.sum::<f64>() * usual).sqrt();
+    }
     let step = (end - start) / COUNT as f64;
     let mut values = vec![0.0; COUNT + 1];
-    for slice in slices {
-        let mut k = 0;
+    for t in &times {
+        let mut window = Window::new(t, reach);
         for (i, value) in values.iter_mut().enumerate() {
-            let x = start + step * i as f64;
-            while k + 2 < slice.len() && slice[k + 1].0 < x {
-                k += 1;
-            }
-            let ((x0, y0), (x1, y1)) = (slice[k], slice[k + 1]);
-            *value += y0 + (y1 - y0) * ((x - x0) / (x1 - x0)).clamp(0.0, 1.0);
+            *value += window.at(start + step * i as f64);
         }
     }
     Table {
@@ -414,6 +423,62 @@ fn table(slices: &[Vec<(f64, f64)>], pull: f64) -> Table {
         density: step.recip(),
         values,
         pull,
+    }
+}
+
+/// Sums of reciprocals of the variance up to the middle between each two places.
+fn times(slice: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut last = (slice.first().map_or(0.0, |point| point.0), 0.0);
+    let mut all = vec![last];
+    for (k, &(x, variance)) in slice.iter().enumerate() {
+        let end = slice.get(k + 1).map_or(x, |next| 0.5 * (x + next.0));
+        last = (end, last.1 + (end - last.0) / variance);
+        all.push(last);
+    }
+    all
+}
+
+/// The variance around one place after another, in rising order.
+struct Window<'a> {
+    reach: f64,
+    /// At the ends of the narrow and the wide part.
+    ends: [Line<'a>; 4],
+}
+
+impl<'a> Window<'a> {
+    fn new(times: &'a [(f64, f64)], reach: f64) -> Self {
+        let line = || Line {
+            points: times,
+            next: 1,
+        };
+        Self {
+            reach,
+            ends: [line(), line(), line(), line()],
+        }
+    }
+
+    fn at(&mut self, x: f64) -> f64 {
+        let reach = self.reach;
+        let [a, b, c, d] = &mut self.ends;
+        let near = (b.at(x + reach) - a.at(x - reach)) / (2.0 * reach);
+        let far = (d.at(x + 2.0 * reach) - c.at(x - 2.0 * reach)) / (4.0 * reach);
+        ((4.0 * near - far) / 3.0).max(0.5 * near).recip()
+    }
+}
+
+/// A straight line between points, and beyond them, for one place after another.
+struct Line<'a> {
+    points: &'a [(f64, f64)],
+    next: usize,
+}
+
+impl Line<'_> {
+    fn at(&mut self, x: f64) -> f64 {
+        while self.next + 1 < self.points.len() && self.points[self.next].0 < x {
+            self.next += 1;
+        }
+        let ((x0, y0), (x1, y1)) = (self.points[self.next - 1], self.points[self.next]);
+        y0 + (y1 - y0) * (x - x0) / (x1 - x0)
     }
 }
 

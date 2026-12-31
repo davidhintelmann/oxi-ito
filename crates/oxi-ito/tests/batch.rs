@@ -5,8 +5,9 @@
 #![allow(clippy::disallowed_methods, clippy::unwrap_used, missing_docs)]
 
 use oxi_ito::{
-    BasketOption, CustomVolatility, DayCount, DeltaSmile, DiscountCurve, EuropeanOption, FxPair,
-    OptionKind, Result, Scenarios, Underlying, Volatility, ladder,
+    AsianOption, BasketOption, CustomVolatility, DayCount, DeltaSmile, DiscountCurve,
+    EuropeanOption, FxPair, MonteCarloEngine, OptionKind, PricingEngine, Result, Scenarios,
+    SimulatedValue, Underlying, Volatility, ladder,
 };
 use oxi_ito::{
     Bond, Date, Deposit, Error, FloatingRateBond, Fra, Instrument, Market,
@@ -392,4 +393,46 @@ fn moves_that_do_not_fit_give_errors() {
         let error = moves.npvs(&option, &base).unwrap_err();
         assert!(error.to_string().contains(message), "{error}");
     }
+}
+
+/// The same random numbers everywhere: a scenario is what the option alone is worth there.
+#[test]
+fn simulated_scenarios_share_random_numbers() {
+    let base = options_market();
+    let dates = [d("2026-09-18"), d("2026-12-18")];
+    let average = AsianOption::new("ACME", OptionKind::Call, 100.0, dates[1], &dates).unwrap();
+    let engine = MonteCarloEngine::default()
+        .with_paths(4096)
+        .unwrap()
+        .with_random_numbers();
+    let price = |m: &Market| engine.price(&average, m);
+    let (spots, shifts) = ([100.0, 100.0, 101.0], [0.0, 0.02, 0.0]);
+    let moves = Scenarios::new()
+        .with_spots("ACME", &spots)
+        .with_volatility_shifts("ACME", &shifts);
+    let found = moves.values(&base, price).unwrap();
+    for (i, value) in found.iter().enumerate() {
+        let market = base.with_spot("ACME", spots[i]).unwrap();
+        let market = market.with_volatility_shift("ACME", shifts[i]).unwrap();
+        assert_eq!(*value, price(&market).unwrap());
+    }
+    let table = ladder(&base, "ACME", &[100.0, 101.0], &[0.0, 0.02], price).unwrap();
+    assert_eq!(
+        [&table[0], &table[1], &table[2]],
+        [&found[0], &found[1], &found[2]]
+    );
+
+    // Over many seeds, a difference varies much less than a value does.
+    let spread = |get: &dyn Fn(&[SimulatedValue]) -> f64| {
+        let all: Vec<f64> = (0..40)
+            .map(|seed| {
+                let engine = engine.with_seed(seed);
+                get(&moves.values(&base, |m| engine.price(&average, m)).unwrap())
+            })
+            .collect();
+        let mean = all.iter().sum::<f64>() / 40.0;
+        (all.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / 39.0).sqrt()
+    };
+    let (value, difference) = (spread(&|v| v[0].npv), spread(&|v| v[2].npv - v[0].npv));
+    assert!(difference < 0.2 * value, "{difference} {value}");
 }
