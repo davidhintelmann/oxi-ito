@@ -5,6 +5,7 @@
 //! or price an instrument releases the GIL.
 
 mod baskets;
+mod calibration;
 mod instruments;
 mod options;
 mod simulation;
@@ -151,6 +152,8 @@ fn write_dates<'py>(
 mod _native {
     #[pymodule_export]
     use super::baskets::{BasketOption, BasketValue, RainbowOption, SpreadOption};
+    #[pymodule_export]
+    use super::calibration::{FittedQuote, HestonFit};
     #[pymodule_export]
     use super::instruments::{
         Bond, BondRisk, BondValue, Deposit, DepositValue, FloatingRateBond, Fra, FraValue,
@@ -934,6 +937,38 @@ impl Market {
     fn heston(&self, underlying: &str) -> PyResult<Option<volatility::Heston>> {
         let surface = self.0.volatility_surface(underlying).map_err(raise)?;
         Ok(surface.heston_model().map(volatility::Heston))
+    }
+
+    /// Find the `Heston` model that fits the volatility of an underlying best.
+    ///
+    /// Quotes by strike or by delta are fitted where they were given. For any other
+    /// volatility, or to choose yourself, give `strikes` by expiry date. With `jumps`, the
+    /// model also has `Jumps`.
+    ///
+    /// `weights` says how much each quote counts: "equal", "vega" for errors that count
+    /// about as they change prices, or a function of expiry and strike that returns a
+    /// number, where zero leaves a quote out.
+    ///
+    /// `limits` keeps parameters in a range, or fixes them: `{"correlation": (-0.9, 0),
+    /// "mean_reversion": 2.0}`. Names are those of `Heston` or of its quotes. The search
+    /// begins with several guesses unless you give a `start`, such as the model of
+    /// yesterday, which is faster.
+    ///
+    /// The result holds the model, the market with it, and a report of the fit.
+    #[pyo3(signature = (underlying, *, jumps=false, weights=None, limits=None, start=None,
+        strikes=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn fit_heston(
+        &self,
+        py: Python<'_>,
+        underlying: &str,
+        jumps: bool,
+        weights: Option<&Bound<'_, PyAny>>,
+        limits: Option<&Bound<'_, PyDict>>,
+        start: Option<&volatility::Heston>,
+        strikes: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<calibration::HestonFit> {
+        calibration::fit(self, py, underlying, jumps, weights, limits, start, strikes)
     }
 
     /// The volatility of an underlying up to an expiry date, at a strike or, without

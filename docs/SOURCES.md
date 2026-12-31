@@ -180,6 +180,7 @@ and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
 | Heston model | [heston.rs](../crates/oxi-ito/src/heston.rs) | S. L. Heston, ["A closed-form solution for options with stochastic volatility with applications to bond and currency options"](https://ideas.repec.org/a/oup/rfinst/v6y1993i2p327-43.html), Review of Financial Studies 6 (1993), in the stable form of H. Albrecher, P. Mayer, W. Schoutens and J. Tistaert, ["The little Heston trap"](https://www.ma.imperial.ac.uk/~ajacquie/IC_Num_Methods/IC_Num_Methods_Docs/Literature/HestonTrap.pdf), Wilmott (2007) |
 | Jumps in the Heston model | [heston.rs](../crates/oxi-ito/src/heston.rs) | D. S. Bates, ["Jumps and stochastic volatility: exchange rate processes implicit in Deutsche mark options"](https://ideas.repec.org/a/oup/rfinst/v9y1996i1p69-107.html), Review of Financial Studies 9 (1996) |
 | Integral for the Heston model | [heston.rs](../crates/oxi-ito/src/heston.rs) | S. Boyarchenko and S. Levendorskii, ["Sinh-acceleration: efficient evaluation of probability distributions, option pricing, and Monte Carlo simulations"](https://arxiv.org/pdf/1808.05295), International Journal of Theoretical and Applied Finance 22 (2019). The choice of the path and the sum over the number of jumps are original to oxi-ito |
+| Fitting of models | [least_squares.rs](../crates/oxi-ito/src/least_squares.rs), [calibration.rs](../crates/oxi-ito/src/calibration.rs) | K. Levenberg, ["A method for the solution of certain non-linear problems in least squares"](https://doi.org/10.1090/qam/10666), Quarterly of Applied Mathematics 2 (1944); D. W. Marquardt, ["An algorithm for least-squares estimation of nonlinear parameters"](https://doi.org/10.1137/0111030), Journal of the Society for Industrial and Applied Mathematics 11 (1963); H. B. Nielsen, "Damping parameter in Marquardt's method", Technical University of Denmark, IMM-REP-1999-05 (1999); J. J. Moré, ["The Levenberg-Marquardt algorithm: implementation and theory"](https://doi.org/10.1007/BFb0067700), Lecture Notes in Mathematics 630 (1978). Limits and starting points are original to oxi-ito |
 | Exponentials and logarithms | [elementary.rs](../crates/oxi-ito-math/src/elementary.rs) | P. T. P. Tang, "Table-driven implementation of the exponential function", ACM Transactions on Mathematical Software 15 (1989), and the same for the logarithm, 16 (1990) |
 | Random numbers | [random.rs](../crates/oxi-ito-math/src/random.rs) | J. K. Salmon and others, "Parallel random numbers: as easy as 1, 2, 3" (2011); test vectors from [the authors' library](https://github.com/DEShawResearch/random123) |
 | Sobol points | [sobol.rs](../crates/oxi-ito-math/src/sobol.rs) | S. Joe and F. Y. Kuo, [direction numbers](https://web.maths.unsw.edu.au/~fkuo/sobol/) (2008); J. Matousek, "On the L2-discrepancy for anchored boxes" (1998), for scrambling |
@@ -226,6 +227,15 @@ and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
 - [ ] Under a Heston model, vega is for one shift in the square roots of both variances, and
   delta keeps the variance as it is. Both are choices of oxi-ito. Compare them with what your
   desk does.
+- [ ] The papers on fitting by Levenberg and Nielsen were read. A test checks that steps solve
+  Levenberg's equations (10), and damping changes by Nielsen's rule (2.5) with his values 2, 3
+  and 3. Marquardt's paper was not read: his damping was only checked against its descriptions by
+  Nielsen, equation (1.9), and by R. H. Barham and W. Drane, "An algorithm for least squares
+  estimation of nonlinear parameters when some of the parameters are linear", Technometrics 14
+  (1972), equation (7). Moré's paper, for scales that never shrink, was not read either.
+- [ ] Whether the starting points in [calibration.rs](../crates/oxi-ito/src/calibration.rs) find
+  the best fit for your underlyings, and whether quotes should count equally or by vega, is worth
+  comparing with your desk.
 - [ ] The functions in the regression for early exercise and the use of prices on the day of
   exercise as a control are choices of oxi-ito, in
   [exercise.rs](../crates/oxi-ito/src/exercise.rs). They were tested against finite differences,

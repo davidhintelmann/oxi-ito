@@ -1074,6 +1074,71 @@ mod tests {
         }
     }
 
+    /// A put or call on 0.6 and 0.4 of two prices against an integral over the second price,
+    /// with its derivatives. `basket` changes its number of points where inputs move, which
+    /// makes tiny steps in its values, so that differences over short moves say little.
+    fn check_basket(f: [f64; 2], s: [f64; 2], r: f64, k: f64, kind: OptionKind) {
+        let w = [0.6, 0.4];
+        // Value of the call, two first and three second derivatives.
+        let mut call = [0.0; 6];
+        let own = s[0] * (1.0 - r * r).sqrt();
+        let step = 2e-3;
+        for i in -5000..=5000 {
+            let z = f64::from(i) * step;
+            let share = step * normal_density(z);
+            let a = w[0] * f[0] * (r * s[0] * z - 0.5 * r * r * s[0] * s[0]).exp();
+            let b = w[1] * f[1] * (s[1] * z - 0.5 * s[1] * s[1]).exp();
+            let left = k - b;
+            if left <= 0.0 {
+                call[0] += share * (a - left);
+                call[1] += share * a;
+                call[2] += share * b;
+                continue;
+            }
+            let d = (a / left).ln() / own + 0.5 * own;
+            let spike = share * a * normal_density(d) / own;
+            call[0] += share * (a * normal_cdf(d) - left * normal_cdf(d - own));
+            call[1] += share * a * normal_cdf(d);
+            call[2] += share * b * normal_cdf(d - own);
+            call[3] += spike;
+            call[4] += spike * b / left;
+            call[5] += spike * (b / left).powi(2);
+        }
+        let [mut value, mut f0, mut f1, g00, g01, g11] = call;
+        if kind == OptionKind::Put {
+            (f0, f1) = (f0 - w[0] * f[0], f1 - w[1] * f[1]);
+            value -= w[0] * f[0] + w[1] * f[1] - k;
+        }
+        let found = basket(&joint(&f, &s, &[r]), kind, &w, k);
+        for (name, found, expected, most) in [
+            ("value", found.value, value, 2e-4),
+            ("f0", found.forwards[0], f0, 4e-4),
+            ("f1", found.forwards[1], f1, 4e-4),
+            ("g00", found.seconds[0], g00, 1e-2),
+            ("g01", found.seconds[1], g01, 1e-2),
+            ("g11", found.seconds[3], g11, 1e-2),
+            ("v0", found.deviations[0], s[0] * g00 + r * s[1] * g01, 1e-2),
+            ("v1", found.deviations[1], s[1] * g11 + r * s[0] * g01, 1e-2),
+            ("rho", found.correlations[1], s[0] * s[1] * g01, 1e-2),
+        ] {
+            assert!(
+                (found - expected).abs() < most,
+                "{name}: {found} {expected} for {f:?} {s:?} {r} {k} {kind:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn derivatives_are_right_where_the_number_of_points_changes() {
+        check_basket(
+            [90.39266012468944, 86.50467624620983],
+            [0.1721815284185194, 0.19823074675176983],
+            0.2370135075960589,
+            94.67230219112703,
+            OptionKind::Put,
+        );
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(60))]
         #[test]
@@ -1085,33 +1150,44 @@ mod tests {
             is_call in any::<bool>(),
         ) {
             let kind = if is_call { OptionKind::Call } else { OptionKind::Put };
-            for (m, method) in methods(k).iter().enumerate() {
+            check_basket(f, s, r, k, kind);
+            for (m, method) in methods(k).iter().enumerate().filter(|x| x.0 != 2) {
                 let at = |a: f64, b: f64, c: f64, d: f64, e: f64| {
                     method(
                         &joint(&[f[0] * a.exp(), f[1] * b.exp()], &[s[0] + c, s[1] + d], &[r + e]),
                         kind,
                     )
                 };
-                let h = 1e-4;
                 let middle = at(0.0, 0.0, 0.0, 0.0, 0.0);
-                let slope = |up: f64, down: f64| (up - down) / (2.0 * h);
-                let near = |x: f64, y: f64| (x - y).abs() < if m == 2 || m == 3 { 3e-2 } else { 1e-4 };
-                let (up, down) = (at(h, 0.0, 0.0, 0.0, 0.0), at(-h, 0.0, 0.0, 0.0, 0.0));
-                prop_assert!(near(middle.forwards[0], slope(up.value, down.value)), "{m} f0");
-                let second = slope(up.forwards[0], down.forwards[0]) - middle.forwards[0];
-                prop_assert!(near(middle.seconds[0], second), "{m} g00 {} {second}", middle.seconds[0]);
-                let cross = slope(up.forwards[1], down.forwards[1]);
-                prop_assert!(near(middle.seconds[1], cross), "{m} g01 {} {cross}", middle.seconds[1]);
-                let (up, down) = (at(0.0, h, 0.0, 0.0, 0.0), at(0.0, -h, 0.0, 0.0, 0.0));
-                prop_assert!(near(middle.forwards[1], slope(up.value, down.value)), "{m} f1");
-                let second = slope(up.forwards[1], down.forwards[1]) - middle.forwards[1];
-                prop_assert!(near(middle.seconds[3], second), "{m} g11 {} {second}", middle.seconds[3]);
-                let v0 = slope(at(0.0, 0.0, h, 0.0, 0.0).value, at(0.0, 0.0, -h, 0.0, 0.0).value);
-                prop_assert!(near(middle.deviations[0], v0), "{m} v0 {} {v0}", middle.deviations[0]);
-                let v1 = slope(at(0.0, 0.0, 0.0, h, 0.0).value, at(0.0, 0.0, 0.0, -h, 0.0).value);
-                prop_assert!(near(middle.deviations[1], v1), "{m} v1 {} {v1}", middle.deviations[1]);
-                let c = slope(at(0.0, 0.0, 0.0, 0.0, h).value, at(0.0, 0.0, 0.0, 0.0, -h).value);
-                prop_assert!(near(middle.correlations[1], c), "{m} rho {} {c}", middle.correlations[1]);
+                // The approximation can be below zero for options worth next to nothing, and its
+                // value then stops at zero, where it has no derivatives.
+                if m == 5 && middle.value < 1e-4 {
+                    continue;
+                }
+                // Differences over four points, by one input.
+                let slope = |input: usize, of: &dyn Fn(&Worth) -> f64| {
+                    let h = 5e-4;
+                    let one = |x: f64| {
+                        let mut by = [0.0; 5];
+                        by[input] = x;
+                        of(&at(by[0], by[1], by[2], by[3], by[4]))
+                    };
+                    (8.0 * (one(h) - one(-h)) - (one(2.0 * h) - one(-2.0 * h))) / (12.0 * h)
+                };
+                let (f0, f1) = (middle.forwards[0], middle.forwards[1]);
+                for (name, found, expected) in [
+                    ("f0", f0, slope(0, &|w| w.value)),
+                    ("f1", f1, slope(1, &|w| w.value)),
+                    ("g00", middle.seconds[0], slope(0, &|w| w.forwards[0]) - f0),
+                    ("g01", middle.seconds[1], slope(0, &|w| w.forwards[1])),
+                    ("g11", middle.seconds[3], slope(1, &|w| w.forwards[1]) - f1),
+                    ("v0", middle.deviations[0], slope(2, &|w| w.value)),
+                    ("v1", middle.deviations[1], slope(3, &|w| w.value)),
+                    ("rho", middle.correlations[1], slope(4, &|w| w.value)),
+                ] {
+                    let most = if m == 3 { 3e-3 } else { 1e-4 } + 1e-6 * expected.abs();
+                    prop_assert!((found - expected).abs() < most, "{m} {name} {found} {expected}");
+                }
             }
         }
     }

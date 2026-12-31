@@ -355,6 +355,44 @@ jumpy = random.with_volatility("ACME", oi.Heston(
 print(call.price(jumpy).npv)
 ```
 
+`fit_heston` finds the model that fits the volatilities in a market best, by strike or by delta:
+
+```python
+quoted = shares.with_volatility("ACME", {
+    date(2026, 6, 19): {80: 0.36, 90: 0.315, 100: 0.275, 110: 0.25, 120: 0.24},
+    date(2026, 12, 18): {70: 0.36, 85: 0.315, 100: 0.278, 115: 0.252, 130: 0.24},
+    date(2027, 12, 17): {60: 0.345, 80: 0.305, 100: 0.279, 120: 0.26, 150: 0.245},
+})
+fit = quoted.fit_heston("ACME")
+print(fit.model)
+print(fit.error, fit.largest_error)            # 0.001 is 0.1 percentage points
+for quote in fit.quotes[:3]:
+    print(quote)
+print(call.price(fit.market).npv, call.price(quoted).npv)
+```
+
+Different parameters can give nearly the same volatilities, most of all mean reversion and the
+volatility of variance. The report shows how far each could be off if quotes were only right
+within, say, 0.2 percentage points, and which ones cannot be told apart:
+
+```python
+print(fit.uncertainty(0.002))
+print(fit.correlations["MEAN REVERSION", "VOLATILITY OF VARIANCE"])   # near 1: only together
+print(fit.at_limits)                           # empty: no limit is in the way
+```
+
+If a parameter is uncertain, fix it or keep it in a range, so that it does not jump from one day
+to the next:
+
+```python
+steady = quoted.fit_heston("ACME", limits={"mean_reversion": 2.0, "correlation": (-0.9, 0.0)})
+print(steady.model, steady.error)
+```
+
+`weights="vega"` lets errors count about as they change prices, and a function of expiry and
+strike gives weights of your own. `jumps=True` fits short expiries better, with three more
+parameters to determine. `start=yesterday.model` saves time.
+
 Keep in mind:
 
 - European options, digital options and variance swaps are worth exactly what the model says.
