@@ -4,7 +4,8 @@
 // diffusion equations with mixed derivative terms" (2009), as applied by K. J. in 't Hout and S.
 // Foulon, "ADI finite difference schemes for option pricing in the Heston model with
 // correlation" (2010), with early exercise after S. Ikonen and J. Toivanen, "Operator splitting
-// methods for American option pricing" (2004).
+// methods for American option pricing" (2004), joined as by L. Boen and K. J. in 't Hout, "Operator
+// splitting schemes for American options under the two-asset Merton jump-diffusion model" (2019).
 
 //! Finite differences for a price and its random variance.
 

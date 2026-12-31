@@ -275,9 +275,9 @@ fn values_never_change() {
         grid.price(&american, &market).unwrap().npv.to_bits(),
     ];
     let expected = [
-        0x4019_9cc2_0b39_5ab7,
-        0x4019_8843_46a7_68aa,
-        0x4015_7572_0a79_7268,
+        0x4019_af38_06c9_a455,
+        0x4019_97b3_3d31_3979,
+        0x4015_75cc_c8a3_6a9a,
         0x4019_861a_db4f_81c4,
     ];
     assert_eq!(found, expected, "{found:#x?}");

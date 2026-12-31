@@ -516,10 +516,11 @@ pub(crate) trait Gridded {
 /// then. QuantLib's grid for barriers is 0.005 from its own closed form, and as far from
 /// the values here.
 ///
-/// Under a Heston model, values are within 0.005 of exact ones, and usually 0.001. Where the
-/// variance is often close to zero and moves much, such as $\sigma = 1$ with
-/// $\kappa\theta = 0.02$, they can be 0.02 off. American and barrier values are within 0.01 of
-/// QuantLib 1.44.1 on fine grids.
+/// Under a Heston model, values are within 0.005 of exact ones, and usually 0.001. American and
+/// barrier values are within 0.01 of QuantLib 1.44.1 on fine grids. Errors are larger if the
+/// variance is mostly close to zero, that is if $2\kappa\theta/\sigma^2$ is below about 0.2, and
+/// strongly correlated with the price. With 0.04 and a correlation of -0.9, values are up to
+/// 0.02 off after a year and 0.4 after four. Compare a finer grid for such models.
 ///
 /// With local volatility, European options at the quotes of a surface come back within
 /// 0.01 percentage points of volatility, also with cash dividends. The exception is a
@@ -1027,7 +1028,7 @@ impl<'a> Job<'a> {
     }
 
     pub(crate) fn uses_local(&self) -> bool {
-        self.strike.is_none() && self.surface.has_smile()
+        self.strike.is_none() && self.surface.has_smile() && !self.is_random()
     }
 
     /// Whether the variance is random.
@@ -1160,7 +1161,7 @@ impl<'a> Job<'a> {
             self.variances_on(&source, self.days, &strikes)?[0].sqrt()
         };
         deviation = deviation.max(1e-3);
-        if self.uses_local() {
+        if self.uses_local() || self.is_random() {
             let wings = [-2.0, 2.0].map(|x: f64| price * exp(x * deviation));
             for variance in self.variances_on(&source, self.days, &wings)? {
                 deviation = deviation.max(variance.sqrt());

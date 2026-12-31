@@ -223,16 +223,21 @@ and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
   were compared with equations 10, 17 and 18 of Heston, 2 of Albrecher and others, and 3.11 to
   3.16 of Boyarchenko and Levendorskii, whose tables 4 to 8 are a test. Heston's own form is
   wrong for some long expiries, as Albrecher and others explain.
-- [ ] Andersen's paper on simulating the Heston model was not read; only later papers that
-  describe it were. The scheme was derived again: a test checks that each step has the right mean
-  and variance and that the price grows as it should. If you have the paper, compare its
-  quadratic-exponential scheme with martingale correction with
-  [swing.rs](../crates/oxi-ito/src/swing.rs), which changes branch at a ratio of 1.5.
-- [ ] Of the papers on finite differences for the Heston model, only that by in 't Hout and
-  Foulon was read. The steps follow its equation (2.19), with its parameter of 1/3 and with
-  prices before variances. Three things are original to oxi-ito: evenly spaced square roots of
-  variances, fully implicit steps after each kink, and joining two grids. The splitting of Ikonen
-  and Toivanen is tested against values from one of their papers, as quoted by QuantLib's tests.
+- [ ] Andersen's paper on simulating the Heston model was read in its version of December 2006,
+  "Efficient simulation of the Heston stochastic volatility model". [swing.rs](../crates/oxi-ito/src/swing.rs)
+  follows propositions 5 to 7 and 9 with a border of 1.5, and a test reproduces 15 errors of long
+  steps from tables 2 to 4. Two formulas seem misprinted there: (42) leaves out the
+  probability that the variance is zero, and the summary below it leaves out the variance and the
+  factor for correlation, which (35) has. Check whether the version in the Journal of Computational
+  Finance corrects them.
+- [ ] The paper of in 't Hout and Foulon was read. Steps follow its equation (2.19) with the
+  parameter of 1/3 and the damping at the start that it recommends. That of Ikonen and Toivanen
+  covers constant volatility. Its splitting, (8) and (10), is joined to these steps as in method
+  (4.4) of L. Boen and K. J. in 't Hout, ["Operator splitting schemes for American options under
+  the two-asset Merton jump-diffusion model"](https://arxiv.org/abs/1912.06809) (2019), which was
+  read too. The paper of in 't Hout and Welfert was not. Three things are original to oxi-ito: evenly
+  spaced square roots of variances, two fully implicit steps after each kink where these papers take
+  four half steps, and joining two grids.
 - [ ] With cash dividends, a Heston model describes the price without the known value of those
   up to an option's expiry. That is how quotes by strike are read too. If your desk lets the
   price itself follow the model, its parameters differ.
