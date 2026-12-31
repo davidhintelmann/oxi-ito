@@ -342,6 +342,7 @@ Work is organised as in milestones 2 and 3: branch `milestone-4`, one pull reque
 12. The Heston model as a volatility in `Market`. European options by Fourier integration, stable for long and short expiries, with exact sensitivities.
 13. Digital options and variance swaps under Heston.
 14. Jumps in the price (Bates model), for the options of tasks 12 and 13.
+    Added on 2026-12-30: cash dividends for European and digital options under both models. The model describes the price without the known value of dividends up to expiry, and pull request 6 must do the same.
 
 **Pull request 5: calibration**
 

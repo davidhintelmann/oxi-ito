@@ -1332,7 +1332,30 @@ def heston():
     return {"as_of": today.ISO(), "spot": spot, "rate": rate, "dividend_yield": dividend,
             "cases": cases,
             "digitals": {"model": [0.1, 4.0, 0.05, 1.0, -0.5], "expiry": (today + 181).ISO(),
-                         "values": digitals}}
+                         "values": digitals},
+            "cash_dividends": heston_with_dividends(today, curve, paid)}
+
+
+def heston_with_dividends(today, curve, paid):
+    """Options on a share whose known dividends are taken off its price first (escrowed)."""
+    dividends, expiry = ((60, 2.0), (240, 3.0)), today + 365
+    worth = sum(amount * curve.discount(today + days) / paid.discount(today + days)
+                for days, amount in dividends)
+    price = ql.QuoteHandle(ql.SimpleQuote(100.0 - worth))
+    parameters = (0.07, 2.0, 0.04, 0.55, -0.8)
+    model = ql.HestonModel(ql.HestonProcess(curve, paid, price, *parameters))
+    engine = ql.AnalyticHestonEngine(
+        model, ql.AnalyticHestonEngine.AndersenPiterbarg,
+        ql.FourierIntegration.gaussLobatto(1e-12, 1e-12, 1_000_000), 1e-15)
+    values = []
+    for strike in (60.0, 90.0, 100.0, 115.0, 170.0):
+        option = ql.VanillaOption(ql.PlainVanillaPayoff(ql.Option.Call, strike),
+                                  ql.EuropeanExercise(expiry))
+        option.setPricingEngine(engine)
+        values.append({"strike": strike, "call": option.NPV()})
+    return {"model": parameters, "expiry": expiry.ISO(), "values": values,
+            "dividends": [{"date": (today + days).ISO(), "amount": amount}
+                          for days, amount in dividends]}
 
 
 def sobol():

@@ -427,4 +427,24 @@ fn fixtures() {
         let found = option.price(&market).unwrap().npv;
         close(found, number(&value["call"]), 1e-7);
     }
+
+    let case = &data["cash_dividends"];
+    let dividends = case["dividends"].as_array().unwrap().iter();
+    let dividends: Vec<_> = dividends
+        .map(|d| (date(&d["date"]), number(&d["amount"])))
+        .collect();
+    let share = Underlying::new(world.spot, "r").unwrap();
+    let share = share.with_dividend_curve("q");
+    let market = world
+        .market(heston(numbers(&case["model"])))
+        .with_underlying("S", share.with_cash_dividends(&dividends).unwrap());
+    for value in case["values"].as_array().unwrap() {
+        let found = npv(
+            &market,
+            Call,
+            number(&value["strike"]),
+            date(&case["expiry"]),
+        );
+        close(found, number(&value["call"]), 1e-10);
+    }
 }

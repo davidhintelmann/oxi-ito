@@ -181,12 +181,13 @@ option_values!(
     },
     "[`BlackScholesEngine`], or with the \
      [`FiniteDifferenceEngine`](crate::FiniteDifferenceEngine) if it was chosen or the \
-     underlying pays cash dividends"
+     underlying pays cash dividends, except under a [Heston model](crate::Heston)"
 );
 
 impl EuropeanOption {
     fn grid(&self, market: &Market) -> Result<Option<FiniteDifferenceEngine>> {
-        self.contract.grid(market)
+        let grid = self.contract.grid(market)?;
+        Ok(grid.filter(|_| !self.contract.is_modelled(market)))
     }
 }
 

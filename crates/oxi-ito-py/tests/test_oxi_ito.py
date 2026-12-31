@@ -1775,6 +1775,18 @@ def test_heston():
         oi.AmericanOption("ACME", "put", strike=100, expiry=expiry).price(market)
 
 
+def test_heston_with_cash_dividends():
+    today = date(2026, 3, 16)
+    model = heston_market()[1]
+    rates = oi.Market(today).with_flat_curve("USD", 0.0)
+    paying = rates.with_underlying(
+        "ACME", 100.0, discount_curve="USD", cash_dividends={date(2026, 6, 1): 3.0}
+    ).with_volatility("ACME", model)
+    lower = rates.with_underlying("ACME", 97.0, discount_curve="USD").with_volatility("ACME", model)
+    option = oi.EuropeanOption("ACME", "call", strike=100, expiry=date(2026, 12, 18))
+    assert option.price(paying).npv == pytest.approx(option.price(lower).npv, rel=1e-12)
+
+
 def test_jumps():
     jumps = oi.Jumps(per_year=0.5, mean=-0.1, deviation=0.15)
     market, model = heston_market(jumps)

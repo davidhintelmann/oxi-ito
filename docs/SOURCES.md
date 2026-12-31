@@ -213,10 +213,16 @@ and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
   [simulation.rs](../crates/oxi-ito/src/simulation.rs), and was only tested against finite
   differences. The papers of Kemna and Vorst and of Margrabe, and Glasserman's book, were not
   read; the formulas were derived again.
-- [ ] The formulas for the Heston model and its jumps, in
-  [heston.rs](../crates/oxi-ito/src/heston.rs), were derived again. Of the papers, only
-  summaries were read. They were tested against QuantLib, published values, an integral with 60
-  digits, and with two independent ways to value each option.
+- [ ] The factor for jumps in the Heston model, in
+  [heston.rs](../crates/oxi-ito/src/heston.rs), was derived again. Of the paper by Bates, only a
+  summary was read, because no copy that allows automated access was found. The factor was
+  tested against QuantLib and against a sum over the number of jumps. The formulas without jumps
+  were compared with equations 10, 17 and 18 of Heston, 2 of Albrecher and others, and 3.11 to
+  3.16 of Boyarchenko and Levendorskii, whose tables 4 to 8 are a test. Heston's own form is
+  wrong for some long expiries, as Albrecher and others explain.
+- [ ] With cash dividends, a Heston model describes the price without the known value of those
+  up to an option's expiry. That is how quotes by strike are read too. If your desk lets the
+  price itself follow the model, its parameters differ.
 - [ ] Under a Heston model, vega is for one shift in the square roots of both variances, and
   delta keeps the variance as it is. Both are choices of oxi-ito. Compare them with what your
   desk does.

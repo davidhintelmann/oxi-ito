@@ -167,6 +167,9 @@ impl Jumps {
 ///
 /// Give it to `Market.with_volatility`. European options, digital options and variance swaps
 /// are then worth what the model says.
+///
+/// With cash dividends, the model describes the price without the known value of those up to
+/// an option's expiry, as quotes by strike do.
 #[pyclass(frozen, eq, module = "oxi_ito")]
 #[derive(PartialEq)]
 pub(crate) struct Heston(pub(crate) oxi_ito::Heston);

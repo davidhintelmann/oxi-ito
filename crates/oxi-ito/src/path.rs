@@ -55,7 +55,7 @@ pub(crate) struct Forward {
     /// Relative change of the forward for one of the spot price.
     pub(crate) lever: f64,
     /// Ex-dates, with the relative change of the forward for one in the growth up to them.
-    paid: Vec<(Date, f64)>,
+    pub(crate) paid: Vec<(Date, f64)>,
 }
 
 impl Forward {

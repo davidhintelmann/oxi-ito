@@ -1162,6 +1162,9 @@ class Heston:
 
     Give it to `Market.with_volatility`. European options, digital options and variance swaps
     are then worth what the model says.
+
+    With cash dividends, the model describes the price without the known value of those up to
+    an option's expiry, as quotes by strike do.
     """
     def __eq__(self, value: object, /) -> bool: ...
     def __ne__(self, value: object, /) -> bool: ...

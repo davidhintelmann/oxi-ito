@@ -135,8 +135,8 @@ swap.price(market.with_quote("ESTR", "10Y", 0.0340)).npv
 
 ## Not available yet
 
-- Under a Heston model: options that depend on the path of the price, on early exercise or on
-  cash dividends, parameters that change over time, and calibration.
+- Under a Heston model: options that depend on the path of the price or on early exercise,
+  variance swaps with cash dividends, parameters that change over time, and calibration.
 - Barriers on American options.
 - Finite differences for options on several underlyings.
 - Quanto options other than European, American and barrier options.

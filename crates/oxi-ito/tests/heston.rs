@@ -155,6 +155,114 @@ fn greeks_match_differences() {
     }
 }
 
+/// The model describes the price without the known value of dividends up to expiry.
+#[test]
+fn cash_dividends_lower_the_price_of_the_model() {
+    let expiry = day(2027, 3, 19);
+    let paid = [
+        (day(2026, 5, 14), 2.0),
+        (day(2026, 11, 12), 3.0),
+        (day(2027, 5, 13), 4.0),
+    ];
+    let build = |model: Heston, spot: f64, rates: [f64; 2], as_of: Date| {
+        let [growth, own] = rates;
+        let curve = |rate| DiscountCurve::flat(as_of, rate, DayCount::Actual365Fixed).unwrap();
+        let share = Underlying::new(spot, "GROWTH").unwrap();
+        let share = share.with_dividend_curve("OWN");
+        let share = share.with_cash_dividends(&paid).unwrap();
+        Market::new(as_of)
+            .with_curve("GROWTH", curve(growth))
+            .with_curve("OWN", curve(own))
+            .with_underlying("ACME", share)
+            .with_volatility("ACME", Volatility::heston(model).unwrap())
+            .unwrap()
+    };
+    let rates = [0.04, 0.015];
+    // What the dividends are worth today, in shares that pay the dividend curve.
+    let worth: f64 = (paid[..2].iter())
+        .map(|(date, amount)| {
+            let years = f64::from(date.unix_days() - today().unix_days()) / 365.0;
+            amount * (-(rates[0] - rates[1]) * years).exp()
+        })
+        .sum();
+    for model in [heston(), bates()] {
+        let base = build(model, 100.0, rates, today());
+        let lower = market(model, 100.0 - worth, 0.04, today());
+        let mut options: Vec<(Price, Slopes)> = vec![];
+        for (kind, strike) in [(OptionKind::Call, 105.0), (OptionKind::Put, 90.0)] {
+            let one = EuropeanOption::new("ACME", kind, strike, expiry).unwrap();
+            let two = one.clone();
+            options.push((
+                Box::new(move |m| one.price(m).unwrap()),
+                Box::new(move |m| two.volatility_sensitivities(m).unwrap()),
+            ));
+            for payout in [Payout::Cash(7.0), Payout::Asset] {
+                let one = DigitalOption::new("ACME", kind, strike, expiry, payout).unwrap();
+                let two = one.clone();
+                options.push((
+                    Box::new(move |m| one.price(m).unwrap()),
+                    Box::new(move |m| two.volatility_sensitivities(m).unwrap()),
+                ));
+            }
+        }
+        for (price, by_parameter) in &options {
+            let (value, same) = (price(&base), price(&lower));
+            let near = |found: f64, expected: f64, size: f64, what: &str| {
+                assert!(
+                    (found - expected).abs() < size,
+                    "{what}: {found} {expected}"
+                );
+            };
+            near(value.npv, same.npv, 1e-10, "value");
+            near(value.delta, same.delta, 1e-12, "delta");
+            near(value.gamma, same.gamma, 1e-12, "gamma");
+            near(value.vega, same.vega, 1e-9, "vega");
+            for (a, b) in by_parameter(&base).iter().zip(by_parameter(&lower)) {
+                near(*a, b, 1e-9, "parameter");
+            }
+            let h = 1e-5;
+            let at = |by: [f64; 2]| {
+                let rates = [rates[0] + by[0], rates[1] + by[1]];
+                price(&build(model, 100.0, rates, today())).npv
+            };
+            let rho = (at([h, 0.0]) - at([-h, 0.0])) / (2.0 * h);
+            near(value.rho, rho, 1e-4, "rho");
+            let rho = (at([0.0, h]) - at([0.0, -h])) / (2.0 * h);
+            near(value.dividend_rho, rho, 1e-4, "dividend rho");
+            let on = |days| {
+                let date = today().add_days(days).unwrap();
+                price(&build(model, 100.0, rates, date)).npv
+            };
+            near(value.theta, (on(1) - on(-1)) * 182.5, 2e-3, "theta");
+        }
+        // Quotes of a curve that was built from them.
+        let quoted = |by: f64| {
+            let curve = [("2Y", 0.04 + by)];
+            let market = base.with_ois_curve(OvernightIndex::Sofr, &curve).unwrap();
+            let share = Underlying::new(100.0, "SOFR").unwrap();
+            let share = share.with_dividend_curve("OWN");
+            market.with_underlying("ACME", share.with_cash_dividends(&paid).unwrap())
+        };
+        for kind in [OptionKind::Call, OptionKind::Put] {
+            let option = EuropeanOption::new("ACME", kind, 100.0, expiry).unwrap();
+            let found = option.quote_sensitivities(&quoted(0.0), "SOFR").unwrap();
+            let h = 1e-5;
+            let at = |by: f64| option.price(&quoted(by)).unwrap().npv;
+            let expected = (at(h) - at(-h)) / (2.0 * h);
+            assert!((found[0] - expected).abs() < 1e-4, "{found:?} {expected}");
+            // What the volatility of the model at a strike gives.
+            let (forward, years) = (base.forward("ACME", expiry).unwrap(), 368.0 / 365.0);
+            let volatility = base.volatility("ACME", expiry, Some(100.0)).unwrap();
+            let discount = (-rates[0] * years).exp();
+            let same = black_price(kind, forward, 100.0, volatility, years, discount).unwrap();
+            assert!((option.price(&base).unwrap().npv - same).abs() < 1e-10);
+        }
+    }
+    let swap = VarianceSwap::new("ACME", 0.2, &[today(), expiry]).unwrap();
+    let refused = swap.price(&build(heston(), 100.0, rates, today()));
+    assert!(matches!(refused, Err(Error::Unsupported(_))));
+}
+
 /// A digital option is the limit of a spread, a put follows from the call, and the
 /// volatility given for a strike gives the price of the model.
 #[test]
@@ -319,4 +427,49 @@ fn values_never_change() {
     }
     let mixed = bits.iter().fold(0u64, |all, b| all.rotate_left(7) ^ b);
     assert_eq!((bits.len(), mixed), (100, 15_559_396_729_250_378_577));
+}
+
+/// Tables 4 to 8 of S. Boyarchenko and S. Levendorskii (2019), "Sinh-acceleration":
+/// puts at an extreme volatility of variance, rounded to ten digits.
+#[test]
+fn published_values() {
+    let near = [85.0, 90.0, 95.0, 100.0, 105.0, 110.0, 115.0];
+    let far = [90.0, 100.0, 110.0, 120.0, 130.0, 140.0, 150.0];
+    #[rustfmt::skip]
+    let tables = [
+        (0.004, near, [8.75606e-7, 0.0004112657, 0.046751956, 1.0603962422, 5.0125262734,
+            9.991210204, 14.9908003682]),
+        (0.1, near, [1.1764633175, 1.8719759966, 2.9150895284, 4.5125209091, 7.067104472,
+            10.7962013124, 15.2373482324]),
+        (1.0, near, [4.7941827931, 5.6161173264, 6.646714606, 8.0122168751, 9.9462613433,
+            12.730505446, 16.3323981366]),
+        (5.0, far, [8.9118170191, 11.3017608315, 14.4866039624, 18.9062479333, 24.8561314222,
+            32.0308080039, 39.9171298805]),
+        (15.0, far, [12.4856557684, 14.8462073848, 17.4752559196, 20.4094193312, 23.6896491628,
+            27.3577089222, 31.4493345118]),
+    ];
+    let expiry = day(2027, 3, 16);
+    for (years, strikes, values) in tables {
+        // One year in which everything happens faster is the same as `years`.
+        let model = Heston {
+            initial_variance: 0.18 * years,
+            mean_reversion: 0.30 * years,
+            long_term_variance: 0.18 * years,
+            volatility_of_variance: 2.44 * years,
+            correlation: -0.58,
+            jumps: None,
+        };
+        let market = rate_market(today(), 0.02 * years)
+            .with_underlying("ACME", Underlying::new(100.0, "USD").unwrap())
+            .with_volatility("ACME", Volatility::heston(model).unwrap())
+            .unwrap();
+        for (strike, expected) in strikes.into_iter().zip(values) {
+            let option = EuropeanOption::new("ACME", OptionKind::Put, strike, expiry).unwrap();
+            let found = option.price(&market).unwrap().npv;
+            assert!(
+                (found - expected).abs() < 2e-10,
+                "{years} {strike}: {found} {expected}"
+            );
+        }
+    }
 }

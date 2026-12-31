@@ -358,8 +358,10 @@ print(call.price(jumpy).npv)
 Keep in mind:
 
 - European options, digital options and variance swaps are worth exactly what the model says.
-  Options whose value depends on the path of the price, or on early exercise or cash dividends,
-  raise an `UnsupportedError`.
+  Options whose value depends on the path of the price or on early exercise raise an
+  `UnsupportedError`, and so do variance swaps with cash dividends.
+- With cash dividends, the model describes the price without the known value of those up to an
+  option's expiry, as volatilities by strike do.
 - Greeks belong to the model too. Delta keeps the variance as it is, so the smile moves with the
   spot price. Vega is for one shift in the square roots of both variances, as
   `with_volatility_shift` makes it.

@@ -25,6 +25,9 @@ use crate::{Error, Result};
 /// All variances are per year: a variance of 0.04 is a volatility of 20%. Use it with
 /// [`Volatility::heston`](crate::Volatility::heston).
 ///
+/// With cash dividends, the model describes the price without the known value of those up to
+/// an option's expiry, as quotes by strike do.
+///
 /// ```
 /// use oxi_ito::{Date, DayCount, DiscountCurve, EuropeanOption, Heston, Market};
 /// use oxi_ito::{OptionKind::Put, Underlying, Volatility};
