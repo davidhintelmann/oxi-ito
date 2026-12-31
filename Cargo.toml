@@ -32,6 +32,11 @@ expect_used = "deny"
 panic = "deny"
 unwrap_used = "deny"
 
+# Simulations and grids take more than ten times as long without optimisation. Checks for
+# overflow and debug assertions stay on, unlike with `--release`.
+[profile.test]
+opt-level = 3
+
 [profile.release]
 codegen-units = 1
 lto = "thin"
