@@ -463,7 +463,7 @@ fn values_never_change() {
     ];
     let expected = [
         [0x402c3cbb3d87618e, 0x3f7d3b41d735f86f, 0xc04d56e1d62f5bd4],
-        [0x402bf8c1f9afab33, 0x3f96ac59ff8ee3a2, 0x402c044ce289674c],
+        [0x402bf830aa9defa2, 0x3f97585cf28e04dd, 0x402c03ba280122c8],
         [0x403136b1af5c7345, 0x3fbed762599b4e6c, 0x40313af1db887eef],
     ];
     assert_eq!(found, expected, "{found:#x?}");

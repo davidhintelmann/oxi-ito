@@ -75,9 +75,9 @@ impl MonteCarlo {
     /// for random numbers, whose error is usually larger. `local_volatility=True` uses the
     /// local volatility that agrees with the whole surface, in `steps_per_year` steps.
     /// `Heston` models take such steps too, and need no local volatility. For both a local
-    /// volatility and `Market.with_random_variance`, give volatilities by strike with
-    /// `strikes="cubic"`: straight lines between quotes can make simulated values 0.2 too high
-    /// for a price of 100, however many steps there are.
+    /// volatility and `Market.with_random_variance`, prefer volatilities by strike with
+    /// `strikes="cubic"`: straight lines between quotes make simulated values about 0.02 too high
+    /// near quotes for a price of 100, and 0.05 with quotes as far apart as 20.
     ///
     /// `greeks=True` also finds how the value changes, which takes several times as long.
     /// The same paths are followed again after small moves of prices, volatilities and rates.

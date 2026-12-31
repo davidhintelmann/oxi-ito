@@ -303,13 +303,14 @@ impl Job<'_> {
                     parts.push(points.iter().map(|&(x, y)| (x, y * share)).collect());
                 }
             }
-            let squares = table(&parts, 0.0);
+            let Variance::Random(leap) = &mut stage.spread else {
+                continue;
+            };
+            let squares = table(&parts, 0.0, leap.expected);
             let levers: Vec<f64> = squares.values.iter().map(|x| x.sqrt()).collect();
             let leverage = Leverage::new(squares.start, squares.density.recip(), &levers);
-            if let Variance::Random(leap) = &mut stage.spread {
-                leap.expected *= leverage.at(0.0).powi(2);
-                stage.spread = Variance::Scaled(leap.clone(), leverage);
-            }
+            leap.expected *= leverage.at(0.0).powi(2);
+            stage.spread = Variance::Scaled(leap.clone(), leverage);
             start = end;
         }
         Ok(())
@@ -356,7 +357,7 @@ impl Job<'_> {
             route.stages.push(Stage {
                 day,
                 growth: next_growth / growth,
-                spread: Variance::Local(table(&slices, self.pull_size() * length)),
+                spread: Variance::Local(table(&slices, self.pull_size() * length, 1.0)),
                 drop: 0.0,
                 floor: end.1,
             });
@@ -387,8 +388,14 @@ fn evenly(events: &BTreeMap<i32, Event>, per_year: usize) -> Vec<(f64, Event)> {
     moments
 }
 
-/// Adds up variances given at uneven places, on places that are even.
-fn table(slices: &[Vec<(f64, f64)>], pull: f64) -> Table {
+/// Adds up variances given at uneven places, on places that are even. `usual` is what they are
+/// multiplied by in a step.
+///
+/// Where straight lines between quotes bend, prices stay longer: the variance is close to zero at
+/// one place, and its reciprocal, which gives the time spent there, is very large. So reciprocals
+/// are averaged, over about the length of a move in one step and over twice that. Together these
+/// spread such places without flattening a variance that merely curves.
+fn table(slices: &[Vec<(f64, f64)>], pull: f64, usual: f64) -> Table {
     const COUNT: usize = 400;
     let ends = slices
         .iter()
@@ -396,25 +403,48 @@ fn table(slices: &[Vec<(f64, f64)>], pull: f64) -> Table {
     let (start, end) = ends.fold((f64::INFINITY, f64::NEG_INFINITY), |all, own| {
         (all.0.min(own.0), all.1.max(own.1))
     });
-    let step = (end - start) / COUNT as f64;
-    let mut values = vec![0.0; COUNT + 1];
-    for slice in slices {
-        let mut k = 0;
-        for (i, value) in values.iter_mut().enumerate() {
-            let x = start + step * i as f64;
-            while k + 2 < slice.len() && slice[k + 1].0 < x {
-                k += 1;
-            }
-            let ((x0, y0), (x1, y1)) = (slice[k], slice[k + 1]);
-            *value += y0 + (y1 - y0) * ((x - x0) / (x1 - x0)).clamp(0.0, 1.0);
-        }
+    let times: Vec<Vec<(f64, f64)>> = slices.iter().map(|slice| times(slice)).collect();
+    let around = |x: f64, reach: f64| -> f64 {
+        let one = |t: &Vec<(f64, f64)>| {
+            let mean = |reach: f64| (line(t, x + reach) - line(t, x - reach)) / (2.0 * reach);
+            let (near, far) = (mean(reach), mean(2.0 * reach));
+            ((4.0 * near - far) / 3.0).max(0.5 * near).recip()
+        };
+        times.iter().map(one).sum()
+    };
+    // The usual length of a move from the middle.
+    let mut reach = 0.02;
+    for _ in 0..6 {
+        reach = (around(0.0, reach) * usual).sqrt();
     }
+    let step = (end - start) / COUNT as f64;
+    let values = (0..=COUNT).map(|i| around(start + step * i as f64, reach));
     Table {
         start,
         density: step.recip(),
-        values,
+        values: values.collect(),
         pull,
     }
+}
+
+/// Sums of reciprocals of the variance up to the middle between each two places.
+fn times(slice: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut last = (slice.first().map_or(0.0, |point| point.0), 0.0);
+    let mut all = vec![last];
+    for (k, &(x, variance)) in slice.iter().enumerate() {
+        let end = slice.get(k + 1).map_or(x, |next| 0.5 * (x + next.0));
+        last = (end, last.1 + (end - last.0) / variance);
+        all.push(last);
+    }
+    all
+}
+
+/// A straight line between points, and beyond them.
+fn line(points: &[(f64, f64)], x: f64) -> f64 {
+    let after = points.partition_point(|point| point.0 < x);
+    let k = after.min(points.len() - 1).max(1);
+    let ((x0, y0), (x1, y1)) = (points[k - 1], points[k]);
+    y0 + (y1 - y0) * (x - x0) / (x1 - x0)
 }
 
 impl Route {

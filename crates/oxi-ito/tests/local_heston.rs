@@ -312,6 +312,40 @@ fn values_never_change() {
         grid.price(&american, &market).unwrap().npv.to_bits(),
         engine.price(&american, &market).unwrap().npv.to_bits(),
     ];
-    let expected = [0x4017_1f20_2145_abe6, 0x4017_262e_d70c_19fb];
+    let expected = [0x4017_1f20_2145_abe6, 0x4016_fd30_be8b_fd36];
     assert_eq!(found, expected, "{found:#x?}");
+}
+
+/// Straight lines between quoted strikes bend, which puts part of the chances on one price.
+#[test]
+fn bends_at_quotes_are_simulated() {
+    let today = Date::new(2026, 3, 16).unwrap();
+    let smile = vec![(80.0, 0.27), (100.0, 0.23), (120.0, 0.20)];
+    let dates = [186, 368].map(|days| today.add_days(days).unwrap());
+    let surface = Volatility::by_strike(&dates.map(|date| (date, smile.clone()))).unwrap();
+    let curve = DiscountCurve::flat(today, 0.04, DayCount::Actual365Fixed).unwrap();
+    let model = Heston {
+        initial_variance: 0.05,
+        mean_reversion: 1.5,
+        long_term_variance: 0.06,
+        volatility_of_variance: 0.6,
+        correlation: -0.6,
+        jumps: None,
+    };
+    let plain = Market::new(today)
+        .with_curve("USD", curve)
+        .with_underlying("A", Underlying::new(100.0, "USD").unwrap())
+        .with_volatility("A", surface)
+        .unwrap();
+    let mixed = plain.with_random_variance("A", model, 0.6).unwrap();
+    let engine = MonteCarloEngine::default();
+    let local = engine.with_local_volatility();
+    for (strike, most) in [(85.0, 0.02), (95.0, 0.03), (100.0, 0.06), (110.0, 0.02)] {
+        let call = EuropeanOption::new("A", Call, strike, dates[1]).unwrap();
+        let exact = call.npv(&plain).unwrap();
+        for (engine, market) in [(&local, &plain), (&engine, &mixed)] {
+            let found = engine.price(&call, market).unwrap().npv;
+            assert!((found - exact).abs() < most, "{strike}: {found} {exact}");
+        }
+    }
 }
