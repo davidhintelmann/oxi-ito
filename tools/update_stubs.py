@@ -73,7 +73,7 @@ REPLACEMENTS = [
     ("cash_dividends: dict | None", "cash_dividends: dict[date, float] | None", 1),
     ("payoff: Any", "payoff: Callable[[npt.NDArray[np.float64]], npt.ArrayLike]", 2),
     ("exercise: str | SupportsGetItem[int, date] = ...",
-     "exercise: str | Sequence[date] = \"european\"", 1),
+     "exercise: str | Sequence[date] = \"european\"", 5),
     (f"bends: {NUMBERS} = ...", "bends: Sequence[float] = ()", 1),
     ("-> list:", "-> list[date]:", 1),
     ("regular: SupportsGetItem[int, bool]", "regular: Sequence[bool]", 1),

@@ -13,8 +13,8 @@ use pyo3::types::{PyDate, PyDict};
 
 use crate::baskets::{BasketOption, RainbowOption, SpreadOption};
 use crate::options::{
-    AsianOption, BarrierOption, DigitalOption, EuropeanOption, LookbackOption, PayoffOption,
-    TouchOption, read_dates,
+    AmericanOption, AsianOption, BarrierOption, BermudanOption, DigitalOption, EuropeanOption,
+    LookbackOption, PayoffOption, TouchOption, read_dates,
 };
 use crate::{Market, invalid, raise, read_date, write_date};
 
@@ -23,10 +23,11 @@ use crate::{Market, invalid, raise, read_date, write_date};
 /// Every value comes with a standard error. A seed always gives the same result, to the
 /// last bit, on every platform and for any number of threads.
 ///
-/// It takes `EuropeanOption`, `DigitalOption` and `PayoffOption` that cannot be exercised
-/// before expiry, `AsianOption`, `RainbowOption`, `SpreadOption`, `BasketOption` and
+/// It takes `EuropeanOption`, `AmericanOption`, `BermudanOption`, `DigitalOption`,
+/// `PayoffOption`, `AsianOption`, `RainbowOption`, `SpreadOption`, `BasketOption` and
 /// `PathOption`, as well as `LookbackOption`, `BarrierOption` and `TouchOption` watched daily
-/// or on given dates. Functions of your own are called once for every 1,024 paths or fewer.
+/// or on given dates. Functions of your own are called once for every 1,024 paths or fewer,
+/// and with early exercise once more for each day on which it is possible.
 #[pyclass(frozen, module = "oxi_ito")]
 pub(crate) struct MonteCarlo(oxi_ito::MonteCarloEngine);
 
@@ -57,8 +58,8 @@ macro_rules! simulated {
     };
 }
 
-simulated!(EuropeanOption DigitalOption PayoffOption AsianOption LookbackOption BarrierOption
-    TouchOption RainbowOption SpreadOption BasketOption PathOption);
+simulated!(EuropeanOption AmericanOption BermudanOption DigitalOption PayoffOption AsianOption
+    LookbackOption BarrierOption TouchOption RainbowOption SpreadOption BasketOption PathOption);
 
 #[pymethods]
 impl MonteCarlo {
@@ -77,9 +78,16 @@ impl MonteCarlo {
     /// The same paths are followed again after small moves of prices, volatilities and rates.
     /// Payoffs that jump, such as those with barriers and all of `PathOption`, need larger
     /// moves, and their Greeks are less exact: look at `greek_errors`.
+    ///
+    /// Options with early exercise first take `exercise_paths` more paths, which show when to
+    /// exercise. An option that can be exercised at any time has about `steps_per_year` days
+    /// a year to do so, which makes it worth slightly less than with every day.
+    /// `upper_bound=True` also finds a value that the option cannot exceed. That
+    /// takes seconds with many days, and very long with functions of your own.
     #[new]
     #[pyo3(signature = (*, paths=65536, seed=42, standard_error=None, method="sobol",
-        local_volatility=false, steps_per_year=50, greeks=false))]
+        local_volatility=false, steps_per_year=50, greeks=false,
+        exercise_paths=32768, upper_bound=false))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         paths: usize,
@@ -89,6 +97,8 @@ impl MonteCarlo {
         local_volatility: bool,
         steps_per_year: usize,
         greeks: bool,
+        exercise_paths: usize,
+        upper_bound: bool,
     ) -> PyResult<Self> {
         let engine = oxi_ito::MonteCarloEngine::default().with_seed(seed);
         let mut engine = match standard_error {
@@ -96,6 +106,7 @@ impl MonteCarlo {
             None => engine.with_paths(paths),
         }
         .and_then(|e| e.with_steps_per_year(steps_per_year))
+        .and_then(|e| e.with_exercise_paths(exercise_paths))
         .map_err(raise)?;
         match method {
             "sobol" => {}
@@ -111,6 +122,9 @@ impl MonteCarlo {
         }
         if greeks {
             engine = engine.with_greeks();
+        }
+        if upper_bound {
+            engine = engine.with_upper_bound();
         }
         Ok(Self(engine))
     }
@@ -149,7 +163,7 @@ impl MonteCarlo {
         self.0.uses_local_volatility()
     }
 
-    /// Steps per year with local volatility.
+    /// Steps per year with local volatility, and days per year for exercise at any time.
     #[getter]
     fn steps_per_year(&self) -> usize {
         self.0.steps_per_year()
@@ -159,6 +173,18 @@ impl MonteCarlo {
     #[getter]
     fn greeks(&self) -> bool {
         self.0.has_greeks()
+    }
+
+    /// Number of paths that show when to exercise.
+    #[getter]
+    fn exercise_paths(&self) -> usize {
+        self.0.exercise_paths()
+    }
+
+    /// Whether it finds an upper bound for options with early exercise.
+    #[getter]
+    fn upper_bound(&self) -> bool {
+        self.0.has_upper_bound()
     }
 
     /// Value an option in a market.
@@ -176,7 +202,8 @@ impl MonteCarlo {
         let error = self.0.accuracy();
         format!(
             "MonteCarlo(paths={}, seed={}, standard_error={}, method='{}', \
-             local_volatility={}, steps_per_year={}, greeks={})",
+             local_volatility={}, steps_per_year={}, greeks={}, \
+             exercise_paths={}, upper_bound={})",
             self.0.paths(),
             self.0.seed(),
             error.map_or("None".to_owned(), |e| e.to_string()),
@@ -184,6 +211,8 @@ impl MonteCarlo {
             truth(self.0.uses_local_volatility()),
             self.0.steps_per_year(),
             truth(self.0.has_greeks()),
+            self.0.exercise_paths(),
+            truth(self.0.has_upper_bound()),
         )
     }
 }
@@ -198,7 +227,8 @@ pub(crate) struct SimulatedValue(oxi_ito::SimulatedValue);
 
 #[pymethods]
 impl SimulatedValue {
-    /// Net present value.
+    /// Net present value. With early exercise, that is for exercise by the rule that was
+    /// found, which is worth slightly less than the best one.
     #[getter]
     fn npv(&self) -> f64 {
         self.0.npv
@@ -228,6 +258,20 @@ impl SimulatedValue {
     #[getter]
     fn greek_errors(&self) -> Option<SimulatedGreeks> {
         self.0.greek_errors.clone().map(SimulatedGreeks)
+    }
+
+    /// A value that the option cannot exceed, apart from `upper_bound_error`, however well it
+    /// is exercised. For options sold, it cannot be lower. `None` without early exercise, or
+    /// unless asked for.
+    #[getter]
+    fn upper_bound(&self) -> Option<f64> {
+        self.0.upper_bound
+    }
+
+    /// The standard error of the upper bound, or `None`.
+    #[getter]
+    fn upper_bound_error(&self) -> Option<f64> {
+        self.0.upper_bound_error
     }
 
     fn __repr__(&self) -> String {

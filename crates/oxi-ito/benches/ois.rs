@@ -8,10 +8,10 @@ use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use oxi_ito::{
-    AmericanOption, AsianEngine, AsianOption, Barrier, BarrierOption, BasketOption, Bond, Date,
-    DeltaConvention, DeltaSmile, EuropeanOption, FiniteDifferenceEngine, Instrument, Knock,
-    LookbackOption, Market, MonteCarloEngine, OptionKind, OvernightIndex::Estr, OvernightSwap,
-    PricingEngine, RainbowOption, Scenarios, Schedule, SpreadEngine, SpreadOption,
+    AmericanOption, AsianEngine, AsianOption, Barrier, BarrierOption, BasketOption, BermudanOption,
+    Bond, Date, DeltaConvention, DeltaSmile, EuropeanOption, FiniteDifferenceEngine, Instrument,
+    Knock, LookbackOption, Market, MonteCarloEngine, OptionKind, OvernightIndex::Estr,
+    OvernightSwap, PricingEngine, RainbowOption, Scenarios, Schedule, SpreadEngine, SpreadOption,
     TermIndex::Euribor6M, TermSwap, Underlying, VarianceSwap, Volatility, black_price,
     black_volatility, ladder, price_many, scenarios,
 };
@@ -288,6 +288,14 @@ fn benches(c: &mut Criterion) {
                 .price(black_box(&average), &by_delta)
                 .unwrap()
         })
+    });
+    let early = BermudanOption::new("ACME", OptionKind::Put, 105.0, &watch).unwrap();
+    c.bench_function("simulate a Bermudan option with 12 dates", |b| {
+        b.iter(|| simulation.price(black_box(&early), &by_delta).unwrap())
+    });
+    c.bench_function("the same with an upper bound", |b| {
+        let bounded = simulation.with_upper_bound();
+        b.iter(|| bounded.price(black_box(&early), &by_delta).unwrap())
     });
     let price = black_price(OptionKind::Call, 100.0, 105.0, 0.2, 1.0, 0.98).unwrap();
     c.bench_function("Black's formula", |b| {

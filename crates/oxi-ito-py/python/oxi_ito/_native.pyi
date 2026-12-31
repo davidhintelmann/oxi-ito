@@ -329,15 +329,22 @@ class BasketOption:
     100, it is within 0.0005 for standard deviations up to 60% at expiry. It needs the
     correlation of every pair, from `Market.with_correlations`.
     """
-    def __new__(cls, /, weights: dict[str, float], kind: str, *, strike: SupportsFloat | SupportsIndex, expiry: date, quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None, volatility_strikes: Mapping[str, float] | None = None) -> BasketOption:
+    def __new__(cls, /, weights: dict[str, float], kind: str, *, strike: SupportsFloat | SupportsIndex, expiry: date, exercise: str | Sequence[date] = "european", quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None, volatility_strikes: Mapping[str, float] | None = None) -> BasketOption:
         """
         Create an option.
 
         `weights` holds the weight of each underlying by name. Weights and the strike can
         be negative. Volatilities are read at the forward of each underlying unless
-        `volatility_strikes` gives a strike for each, by name.
+        `volatility_strikes` gives a strike for each, by name. `exercise` is that of
+        `RainbowOption`.
         """
     def __repr__(self, /) -> str: ...
+    @property
+    def exercise(self, /) -> str | list[date]:
+        """
+        "european", "american", or the dates on which it can be exercised as well as
+        at expiry.
+        """
     @property
     def expiry(self, /) -> date:
         """
@@ -1547,12 +1554,13 @@ class MonteCarlo:
     Every value comes with a standard error. A seed always gives the same result, to the
     last bit, on every platform and for any number of threads.
 
-    It takes `EuropeanOption`, `DigitalOption` and `PayoffOption` that cannot be exercised
-    before expiry, `AsianOption`, `RainbowOption`, `SpreadOption`, `BasketOption` and
+    It takes `EuropeanOption`, `AmericanOption`, `BermudanOption`, `DigitalOption`,
+    `PayoffOption`, `AsianOption`, `RainbowOption`, `SpreadOption`, `BasketOption` and
     `PathOption`, as well as `LookbackOption`, `BarrierOption` and `TouchOption` watched daily
-    or on given dates. Functions of your own are called once for every 1,024 paths or fewer.
+    or on given dates. Functions of your own are called once for every 1,024 paths or fewer,
+    and with early exercise once more for each day on which it is possible.
     """
-    def __new__(cls, /, *, paths: SupportsIndex = 65536, seed: SupportsIndex = 42, standard_error: SupportsFloat | SupportsIndex | None = None, method: str = "sobol", local_volatility: bool = False, steps_per_year: SupportsIndex = 50, greeks: bool = False) -> MonteCarlo:
+    def __new__(cls, /, *, paths: SupportsIndex = 65536, seed: SupportsIndex = 42, standard_error: SupportsFloat | SupportsIndex | None = None, method: str = "sobol", local_volatility: bool = False, steps_per_year: SupportsIndex = 50, greeks: bool = False, exercise_paths: SupportsIndex = 32768, upper_bound: bool = False) -> MonteCarlo:
         """
         Choose how to simulate.
 
@@ -1569,8 +1577,19 @@ class MonteCarlo:
         The same paths are followed again after small moves of prices, volatilities and rates.
         Payoffs that jump, such as those with barriers and all of `PathOption`, need larger
         moves, and their Greeks are less exact: look at `greek_errors`.
+
+        Options with early exercise first take `exercise_paths` more paths, which show when to
+        exercise. An option that can be exercised at any time has about `steps_per_year` days
+        a year to do so, which makes it worth slightly less than with every day.
+        `upper_bound=True` also finds a value that the option cannot exceed. That
+        takes seconds with many days, and very long with functions of your own.
         """
     def __repr__(self, /) -> str: ...
+    @property
+    def exercise_paths(self, /) -> int:
+        """
+        Number of paths that show when to exercise.
+        """
     @property
     def greeks(self, /) -> bool:
         """
@@ -1591,7 +1610,7 @@ class MonteCarlo:
         """
         Number of paths, or the most there can be with `standard_error`.
         """
-    def price(self, /, option: EuropeanOption | DigitalOption | PayoffOption | AsianOption | LookbackOption | BarrierOption | TouchOption | RainbowOption | SpreadOption | BasketOption | PathOption, market: Market) -> SimulatedValue:
+    def price(self, /, option: EuropeanOption | AmericanOption | BermudanOption | DigitalOption | PayoffOption | AsianOption | LookbackOption | BarrierOption | TouchOption | RainbowOption | SpreadOption | BasketOption | PathOption, market: Market) -> SimulatedValue:
         """
         Value an option in a market.
         """
@@ -1608,7 +1627,12 @@ class MonteCarlo:
     @property
     def steps_per_year(self, /) -> int:
         """
-        Steps per year with local volatility.
+        Steps per year with local volatility, and days per year for exercise at any time.
+        """
+    @property
+    def upper_bound(self, /) -> bool:
+        """
+        Whether it finds an upper bound for options with early exercise.
         """
 
 @final
@@ -1843,7 +1867,7 @@ class RainbowOption:
     The value is Stulz's closed form. It needs the correlation of the two, from
     `Market.with_correlation`. `of_many` takes more underlyings, for `MonteCarlo`.
     """
-    def __new__(cls, /, first: str, second: str, kind: str, *, pick: str, strike: SupportsFloat | SupportsIndex, expiry: date, quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None, volatility_strikes: Mapping[str, float] | None = None) -> RainbowOption:
+    def __new__(cls, /, first: str, second: str, kind: str, *, pick: str, strike: SupportsFloat | SupportsIndex, expiry: date, exercise: str | Sequence[date] = "european", quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None, volatility_strikes: Mapping[str, float] | None = None) -> RainbowOption:
         """
         Create an option.
 
@@ -1851,8 +1875,17 @@ class RainbowOption:
         The strike can be zero. Volatilities are read at the strike unless
         `volatility_strikes` gives one for each underlying, by name. Other arguments are
         those of `EuropeanOption`.
+
+        `exercise` is "european", "american" or a list of dates on which it can be
+        exercised as well as at expiry. Early exercise needs `MonteCarlo`.
         """
     def __repr__(self, /) -> str: ...
+    @property
+    def exercise(self, /) -> str | list[date]:
+        """
+        "european", "american", or the dates on which it can be exercised as well as
+        at expiry.
+        """
     @property
     def expiry(self, /) -> date:
         """
@@ -1864,7 +1897,7 @@ class RainbowOption:
         "call" or "put".
         """
     @staticmethod
-    def of_many(underlyings: Sequence[str], kind: str, *, pick: str, strike: SupportsFloat | SupportsIndex, expiry: date, quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None, volatility_strikes: Mapping[str, float] | None = None) -> RainbowOption:
+    def of_many(underlyings: Sequence[str], kind: str, *, pick: str, strike: SupportsFloat | SupportsIndex, expiry: date, exercise: str | Sequence[date] = "european", quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None, volatility_strikes: Mapping[str, float] | None = None) -> RainbowOption:
         """
         Create an option on two or more underlyings.
 
@@ -2042,7 +2075,8 @@ class SimulatedValue:
     @property
     def npv(self, /) -> float:
         """
-        Net present value.
+        Net present value. With early exercise, that is for exercise by the rule that was
+        found, which is worth slightly less than the best one.
         """
     @property
     def paths(self, /) -> int:
@@ -2056,6 +2090,18 @@ class SimulatedValue:
         less than twice this 19 times out of 20 with random numbers, and about 9 times out of
         10 with Sobol points, whose error is much smaller but is estimated from 16 rounds.
         """
+    @property
+    def upper_bound(self, /) -> float | None:
+        """
+        A value that the option cannot exceed, apart from `upper_bound_error`, however well it
+        is exercised. For options sold, it cannot be lower. `None` without early exercise, or
+        unless asked for.
+        """
+    @property
+    def upper_bound_error(self, /) -> float | None:
+        """
+        The standard error of the upper bound, or `None`.
+        """
 
 @final
 class SpreadOption:
@@ -2065,12 +2111,13 @@ class SpreadOption:
     A call pays the first price less the second and the strike, if that is above zero. It
     needs the correlation of the two, from `Market.with_correlation`.
     """
-    def __new__(cls, /, first: str, second: str, kind: str, *, strike: SupportsFloat | SupportsIndex, expiry: date, method: str = "choi", quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None, volatility_strikes: Mapping[str, float] | None = None) -> SpreadOption:
+    def __new__(cls, /, first: str, second: str, kind: str, *, strike: SupportsFloat | SupportsIndex, expiry: date, exercise: str | Sequence[date] = "european", method: str = "choi", quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None, volatility_strikes: Mapping[str, float] | None = None) -> SpreadOption:
         """
         Create an option.
 
         The strike can be zero or negative. Volatilities are read at the forward of each
-        underlying unless `volatility_strikes` gives a strike for each, by name.
+        underlying unless `volatility_strikes` gives a strike for each, by name. `exercise`
+        is that of `RainbowOption`.
 
         `method` is "choi", "bjerksund-stensland" or "kirk". All are approximations
         unless the strike is zero. "choi" integrates over the prices and is by far the most
@@ -2078,6 +2125,12 @@ class SpreadOption:
         common for energy, and "bjerksund-stensland" is usually closer.
         """
     def __repr__(self, /) -> str: ...
+    @property
+    def exercise(self, /) -> str | list[date]:
+        """
+        "european", "american", or the dates on which it can be exercised as well as
+        at expiry.
+        """
     @property
     def expiry(self, /) -> date:
         """

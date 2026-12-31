@@ -22,7 +22,8 @@
 //! volatility by expiry, strike or delta. Options can also depend on several underlyings,
 //! or be paid in another currency at a fixed rate. A [`FiniteDifferenceEngine`] adds cash
 //! dividends, local volatility and payoffs of your own, and a [`MonteCarloEngine`] values
-//! options by simulation, with the same result on every platform.
+//! options by simulation, also those on several underlyings that can be exercised early, with
+//! the same result on every platform.
 //!
 //! # Usage
 //!
@@ -82,6 +83,7 @@ mod digital;
 mod early_exercise;
 mod engine;
 mod error;
+mod exercise;
 mod finite_difference;
 mod follow;
 mod fx;

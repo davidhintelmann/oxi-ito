@@ -62,6 +62,8 @@ links to each source and to the code.
 | Average strikes by the geometric average | `AnalyticDiscreteGeometricAverageStrikeAsianEngine` takes the first date of the average for today, so dividends up to then are left out | Dividends count from today, as in Margrabe's formula | `average_strikes_match_quantlib` |
 | Barrier and lookback prices watched on given dates | At each step of a simulation | The dates you list, by simulation or finite differences | `barriers_match_finite_differences`, `extremes_match_finite_differences` |
 | Greeks by simulation | None | From the same paths after small moves, each with a standard error | `greeks_match_other_methods` |
+| Simulated options with early exercise | A regression whose functions and degree you choose | Functions follow from the option. A control removes most of the chance in the value, and an upper bound shows what a better rule could add | `bounds_hold_the_published_values`, `exercise_on_some_dates_matches_a_grid` in early_exercise.rs |
+| Exercise at any time, by simulation | On each step of the paths | Also on the last day before each cash dividend and on its ex-date | `exercise_at_any_time_is_nearly_continuous` in early_exercise.rs |
 | Smiles in simulated baskets | One volatility for each process, or local volatility with cash dividends left out | Local volatility for every underlying, with cash dividends | `baskets_with_local_volatility_keep_each_smile` |
 | Scrambled Sobol points | Burley's hash-based scrambling, or none | Random matrices and shifts; the points before scrambling are the same | `all_dimensions_match_quantlib` |
 | Lookback options if the forward equals the spot price | NaN, from a division by zero | A formula without that division | `lookbacks_agree_where_formulas_meet` |

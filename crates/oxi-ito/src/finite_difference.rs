@@ -358,6 +358,28 @@ pub(crate) enum Rights {
     Always,
 }
 
+impl Rights {
+    /// On some dates, as well as on the expiry date.
+    pub(crate) fn on(dates: &[Date], expiry: Date) -> Result<Self> {
+        let (dates, last) = crate::bermudan::check_dates(dates)?;
+        if last > expiry {
+            return Err(Error::invalid(format!(
+                "exercise date {last} is after the expiry date {expiry}"
+            )));
+        }
+        Ok(Self::On(dates))
+    }
+
+    /// The dates before expiry, or `None` for every day.
+    pub(crate) fn dates(&self) -> Option<&[Date]> {
+        match self {
+            Self::AtExpiry => Some(&[]),
+            Self::On(dates) => Some(dates),
+            Self::Always => None,
+        }
+    }
+}
+
 /// An option that can be valued on a grid.
 pub(crate) trait Gridded {
     /// The option as a sum of parts.

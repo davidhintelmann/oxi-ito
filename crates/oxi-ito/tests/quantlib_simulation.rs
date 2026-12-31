@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Ported from QuantLib v1.44.1 (test-suite/asianoptions.cpp, test-suite/basketoption.cpp).
+// Ported from QuantLib v1.44.1 (test-suite/asianoptions.cpp, test-suite/basketoption.cpp,
+// test-suite/mclongstaffschwartzengine.cpp).
+// Copyright (C) 2006 Klaus Spanderen
+// Copyright (C) 2007 StatPro Italia srl
+// Copyright (C) 2015 Thema Consulting SA
 // Copyright (C) 2003, 2004 Ferdinando Ametrano
 // Copyright (C) 2005, 2007, 2008, 2017 StatPro Italia srl
 // Copyright (C) 2009, 2011 Master IMAFA - Polytech'Nice Sophia - Université de Nice Sophia Antipolis
@@ -14,14 +18,15 @@
 //! QuantLib's tests of simulated options, with its published values and tolerances.
 //!
 //! Left out: averages of 500 and 1,000 prices, which fall on the same days more than once;
-//! Heston; and American baskets. The last two belong to later parts of milestone 4. Other
-//! cases read their expected values from fixtures/simulated.json.
+//! exercise probabilities, which oxi-ito does not report; and Heston, which belongs to a later
+//! part of milestone 4. Other cases read their expected values from fixtures/simulated.json.
 #![allow(clippy::disallowed_methods, clippy::unwrap_used)]
 
 use oxi_ito::OptionKind::{Call, Put};
 use oxi_ito::{
-    AsianOption, Date, DayCount, DiscountCurve, Market, MonteCarloEngine, PricingEngine,
-    RainbowOption, Tenor, TimeUnit, Underlying, Volatility,
+    AmericanOption, AsianOption, BasketOption, Date, DayCount, DiscountCurve, Market,
+    MonteCarloEngine, OptionKind, PricingEngine, RainbowOption, Tenor, TimeUnit, Underlying,
+    Volatility,
 };
 
 fn today() -> Date {
@@ -284,4 +289,163 @@ fn best_and_worst_of_three_match_quantlib() {
         let error = value.npv - case["npv"].as_f64().unwrap();
         assert!(error.abs() < limit, "{value:?} {case}");
     }
+}
+
+/// Kind, strike, spot price, dividend yield, rate, years, volatility, value and tolerance as a
+/// share of the spot price.
+type OneAsset = (OptionKind, f64, f64, f64, f64, f64, f64, f64, f64);
+
+const ONE_ASSET: [OneAsset; 30] = [
+    (Put, 100.0, 80.0, 0.0, 0.06, 0.5, 0.4, 21.6059, 1e-2),
+    (Put, 100.0, 85.0, 0.0, 0.06, 0.5, 0.4, 18.0374, 1e-2),
+    (Put, 100.0, 90.0, 0.0, 0.06, 0.5, 0.4, 14.9187, 1e-2),
+    (Put, 100.0, 95.0, 0.0, 0.06, 0.5, 0.4, 12.2314, 1e-2),
+    (Put, 100.0, 100.0, 0.0, 0.06, 0.5, 0.4, 9.9458, 1e-2),
+    (Put, 100.0, 105.0, 0.0, 0.06, 0.5, 0.4, 8.0281, 1e-2),
+    (Put, 100.0, 110.0, 0.0, 0.06, 0.5, 0.4, 6.4352, 1e-2),
+    (Put, 100.0, 115.0, 0.0, 0.06, 0.5, 0.4, 5.1265, 1e-2),
+    (Put, 100.0, 120.0, 0.0, 0.06, 0.5, 0.4, 4.0611, 1e-2),
+    (Put, 40.0, 36.0, 0.0, 0.06, 1.0, 0.2, 4.478, 1e-2),
+    (Put, 40.0, 36.0, 0.0, 0.06, 2.0, 0.2, 4.84, 1e-2),
+    (Put, 40.0, 36.0, 0.0, 0.06, 1.0, 0.4, 7.101, 1e-2),
+    (Put, 40.0, 36.0, 0.0, 0.06, 2.0, 0.4, 8.508, 1e-2),
+    (Put, 40.0, 38.0, 0.0, 0.06, 1.0, 0.2, 3.25, 1e-2),
+    (Put, 40.0, 38.0, 0.0, 0.06, 2.0, 0.2, 3.745, 1e-2),
+    (Put, 40.0, 38.0, 0.0, 0.06, 1.0, 0.4, 6.148, 1e-2),
+    (Put, 40.0, 38.0, 0.0, 0.06, 2.0, 0.4, 7.67, 1e-2),
+    (Put, 40.0, 40.0, 0.0, 0.06, 1.0, 0.2, 2.314, 1e-2),
+    (Put, 40.0, 40.0, 0.0, 0.06, 2.0, 0.2, 2.885, 1e-2),
+    (Put, 40.0, 40.0, 0.0, 0.06, 1.0, 0.4, 5.312, 1e-2),
+    (Put, 40.0, 40.0, 0.0, 0.06, 2.0, 0.4, 6.92, 1e-2),
+    (Put, 40.0, 42.0, 0.0, 0.06, 1.0, 0.2, 1.617, 1e-2),
+    (Put, 40.0, 42.0, 0.0, 0.06, 2.0, 0.2, 2.212, 1e-2),
+    (Put, 40.0, 42.0, 0.0, 0.06, 1.0, 0.4, 4.582, 1e-2),
+    (Put, 40.0, 42.0, 0.0, 0.06, 2.0, 0.4, 6.248, 1e-2),
+    (Put, 40.0, 44.0, 0.0, 0.06, 1.0, 0.2, 1.11, 1e-2),
+    (Put, 40.0, 44.0, 0.0, 0.06, 2.0, 0.2, 1.69, 1e-2),
+    (Put, 40.0, 44.0, 0.0, 0.06, 1.0, 0.4, 3.948, 1e-2),
+    (Put, 40.0, 44.0, 0.0, 0.06, 2.0, 0.4, 5.647, 1e-2),
+    (Put, 100.0, 80.0, 0.0, 0.06, 0.5, 0.4, 21.6059, 1e-2),
+];
+
+#[test]
+fn american_options_on_one_underlying() {
+    for (kind, strike, spot, q, r, years, volatility, expected, tolerance) in ONE_ASSET {
+        let market = market(&[("S", spot, volatility)], r, q);
+        let expiry = later((years * 360.0_f64).round() as i32);
+        let option = AmericanOption::new("S", kind, strike, expiry).unwrap();
+        let found = simulate(&option, &market);
+        let error = (found - expected).abs() / spot;
+        assert!(
+            error < tolerance,
+            "{strike} {spot} {years}: {found} {expected}"
+        );
+    }
+}
+
+/// Months of 30 days, strike, correlation and value, from Barraquand and Martineau (1995). A
+/// put that is worth what exercise pays now is exercised now.
+#[test]
+fn american_best_of_three() {
+    let shares = [("A", 40.0, 0.2), ("B", 40.0, 0.3), ("C", 40.0, 0.5)];
+    let market = market(&shares, 0.05, 0.0);
+    for (months, strike, rho, expected) in [
+        (1, 35.0, 0.0, 0.00),
+        (1, 40.0, 0.0, 0.23),
+        (1, 45.0, 0.0, 5.00),
+        (4, 40.0, 0.0, 0.44),
+        (4, 45.0, 0.0, 5.00),
+        (7, 45.0, 0.0, 5.00),
+        (7, 40.0, 0.5, 1.19),
+    ] {
+        let pairs = [("A", "B", rho), ("A", "C", rho), ("B", "C", rho)];
+        let market = market.with_correlations(&pairs).unwrap();
+        let expiry = later(30 * months);
+        let option = RainbowOption::of_many(&["A", "B", "C"], Put, true, strike, expiry).unwrap();
+        let found = simulate(&option.exercisable_at_any_time(), &market);
+        assert!(
+            (found - expected).abs() < 0.01 * 40.0,
+            "{months} {strike}: {found}"
+        );
+    }
+}
+
+/// From Tavella, "Quantitative Methods in Derivatives Pricing" (2002).
+#[test]
+fn american_best_of_three_by_tavella() {
+    let shares = [("A", 100.0, 0.2), ("B", 100.0, 0.2), ("C", 100.0, 0.2)];
+    let market = market(&shares, 0.05, 0.1)
+        .with_correlations(&[("A", "B", -0.25), ("A", "C", 0.25), ("B", "C", 0.3)])
+        .unwrap();
+    let option = RainbowOption::of_many(&["A", "B", "C"], Call, true, 100.0, later(1080)).unwrap();
+    let found = simulate(&option.exercisable_at_any_time(), &market);
+    assert!((found - 18.082).abs() < 0.01 * 100.0, "{found}");
+}
+
+/// From Glasserman, "Monte Carlo Methods in Financial Engineering" (2004), page 462. QuantLib
+/// allows 2.34 of its standard errors, which are about 0.1 with 4,096 paths.
+#[test]
+fn american_best_of_two_by_glasserman() {
+    for (spot, expected) in [(90.0, 8.08), (100.0, 13.90), (110.0, 21.34)] {
+        let market = market(&[("A", spot, 0.2), ("B", spot, 0.2)], 0.05, 0.1)
+            .with_correlations(&[("A", "B", 0.0)])
+            .unwrap();
+        let option = RainbowOption::of_many(&["A", "B"], Call, true, 100.0, later(1080)).unwrap();
+        // The published values are for exercise on nine dates and now.
+        let dates: Vec<Date> = (0..=9).map(|i| later(120 * i)).collect();
+        let option = option.exercisable_on(&dates).unwrap();
+        let found = simulate(&option, &market);
+        assert!(
+            (found - expected).abs() < 0.06,
+            "{spot}: {found} {expected}"
+        );
+    }
+}
+
+#[test]
+fn american_puts_match_finite_differences() {
+    for strike in [36.0, 40.0] {
+        for volatility in [0.2, 0.3, 0.4] {
+            let market = market(&[("S", 36.0, volatility)], 0.06, 0.0);
+            let option = AmericanOption::new("S", Put, strike, later(360)).unwrap();
+            let expected = option.price(&market).unwrap().npv;
+            let found = simulate(&option, &market);
+            // QuantLib asks for a standard error of 0.02 and allows 2.34 of them.
+            assert!((found - expected).abs() < 2.34 * 0.02, "{found} {expected}");
+        }
+    }
+}
+
+/// A spread of three prices with a negative strike.
+#[test]
+fn american_basket_of_three() {
+    let flat = |rate| DiscountCurve::flat(today(), rate, DayCount::Actual365Fixed).unwrap();
+    let mut market = Market::new(today()).with_curve("r", flat(0.1));
+    for (name, spot, q, volatility) in [
+        ("A", 100.0, 0.02, 0.4),
+        ("B", 25.0, 0.035, 0.5),
+        ("C", 90.0, 0.08, 0.25),
+    ] {
+        let share = Underlying::new(spot, "r")
+            .unwrap()
+            .with_dividend_curve(name);
+        market = market
+            .with_curve(name, flat(q))
+            .with_underlying(name, share)
+            .with_volatility(name, Volatility::flat(volatility).unwrap())
+            .unwrap();
+    }
+    let market = market
+        .with_correlations(&[("A", "B", 0.2), ("A", "C", 0.6), ("B", "C", -0.3)])
+        .unwrap();
+    // Nine months from 28 October 2024 have 273 days.
+    let weights = [("A", 1.0), ("B", -2.0), ("C", -1.0)];
+    let option = BasketOption::new(&weights, Put, -30.0, later(273)).unwrap();
+    let engine = MonteCarloEngine::default();
+    let value = engine
+        .price(&option.exercisable_at_any_time(), &market)
+        .unwrap();
+    // QuantLib allows 0.01 for its grid. The exercise rule and its days take a little more.
+    let limit = 0.01 + 0.03 + 3.0 * value.standard_error;
+    assert!((value.npv - 15.1858).abs() < limit, "{value:?}");
 }

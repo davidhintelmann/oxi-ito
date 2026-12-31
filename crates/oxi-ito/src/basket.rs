@@ -11,6 +11,7 @@ use crate::contract::{Contract, check_level};
 use crate::curve::View;
 use crate::engine::gradient;
 use crate::error::finite;
+use crate::finite_difference::Rights;
 use crate::follow::{follow_curve, follow_quotes};
 use crate::joint::{self, Joint, Spread, Worth};
 use crate::path::{Forward, Moves, Point};
@@ -74,6 +75,7 @@ pub(crate) struct Terms {
     pub(crate) discount_curve: Option<String>,
     /// Strikes of the volatilities, if they were given.
     volatility_strikes: Option<Vec<f64>>,
+    rights: Rights,
 }
 
 /// An option on several underlyings at one date.
@@ -88,6 +90,11 @@ trait Several {
 
     /// What one unit pays at these prices.
     fn amount(&self, prices: &[f64]) -> f64;
+
+    /// Whether the order of the prices matters, rather than which underlying has which.
+    fn sorts(&self) -> bool {
+        false
+    }
 }
 
 /// Pays on several prices at expiry.
@@ -97,14 +104,23 @@ impl<O: Several + Send + Sync> Payoff for OnSeveral<'_, O> {
     fn pay(&self, seen: &Seen, paid: &mut [f64]) -> Result<()> {
         let last = seen.days() - 1;
         let all: Vec<&[f64]> = (0..seen.prices.len()).map(|i| seen.on(i, last)).collect();
+        paid.copy_from_slice(&self.amounts(&all)?);
+        Ok(())
+    }
+
+    fn amounts(&self, all: &[&[f64]]) -> Result<Vec<f64>> {
         let mut prices = vec![0.0; all.len()];
-        for (path, x) in paid.iter_mut().enumerate() {
-            for (price, own) in prices.iter_mut().zip(&all) {
+        let one = |path: usize| {
+            for (price, own) in prices.iter_mut().zip(all) {
                 *price = own[path];
             }
-            *x = self.0.amount(&prices);
-        }
-        Ok(())
+            self.0.amount(&prices)
+        };
+        Ok((0..all[0].len()).map(one).collect())
+    }
+
+    fn sorts(&self) -> bool {
+        self.0.sorts()
     }
 }
 
@@ -134,6 +150,7 @@ impl Terms {
             quantity: 1.0,
             discount_curve: None,
             volatility_strikes: None,
+            rights: Rights::AtExpiry,
         })
     }
 
@@ -179,11 +196,15 @@ impl Terms {
         Ok(contracts)
     }
 
-    /// The curve for discounting and the day of payment.
-    pub(crate) fn payment(&self, market: &Market) -> Result<Option<(String, Date)>> {
-        let mut end = self.expiry;
+    /// The curve for discounting and the day of payment for exercise on a date.
+    pub(crate) fn payment(
+        &self,
+        market: &Market,
+        exercised: Date,
+    ) -> Result<Option<(String, Date)>> {
+        let mut end = exercised;
         for name in &self.names {
-            end = end.max(market.underlying(name)?.settlement(self.expiry)?);
+            end = end.max(market.underlying(name)?.settlement(exercised)?);
         }
         Ok(Some((self.curve(market)?.to_owned(), end)))
     }
@@ -199,6 +220,11 @@ impl Terms {
 /// Everything the functions below need, or nothing after expiry.
 fn prepare(option: &impl Several, market: &Market) -> Result<Option<Setting>> {
     let terms = option.terms();
+    if terms.rights != Rights::AtExpiry {
+        return Err(Error::Unsupported(
+            "early exercise on several underlyings needs the MonteCarloEngine".to_owned(),
+        ));
+    }
     let curve = terms.curve(market)?;
     let as_of = market.as_of();
     if terms.expiry < as_of {
@@ -400,6 +426,25 @@ macro_rules! several_methods {
                 Ok(self)
             }
 
+            /// Lets it be exercised on any day up to expiry. Only the
+            /// [`MonteCarloEngine`](crate::MonteCarloEngine) can then value it.
+            pub fn exercisable_at_any_time(mut self) -> Self {
+                self.terms.rights = Rights::Always;
+                self
+            }
+
+            /// Lets it be exercised on these dates, as well as on its expiry date. Only the
+            /// [`MonteCarloEngine`](crate::MonteCarloEngine) can then value it.
+            pub fn exercisable_on(mut self, dates: &[Date]) -> Result<Self> {
+                self.terms.rights = Rights::on(dates, self.terms.expiry)?;
+                Ok(self)
+            }
+
+            /// Dates on which it can be exercised before expiry, or `None` for every day.
+            pub fn exercise_dates(&self) -> Option<&[Date]> {
+                self.terms.rights.dates()
+            }
+
             /// Names of the underlyings.
             pub fn underlyings(&self) -> &[String] {
                 &self.terms.names
@@ -482,8 +527,12 @@ macro_rules! several_methods {
                 self.terms.correlations(market)
             }
 
-            fn payment(&self, market: &Market) -> Result<Option<(String, Date)>> {
-                self.terms.payment(market)
+            fn payment(&self, market: &Market, exercised: Date) -> Result<Option<(String, Date)>> {
+                self.terms.payment(market, exercised)
+            }
+
+            fn rights(&self) -> Rights {
+                self.terms.rights.clone()
             }
 
             fn payoff<'a>(&'a self, _: &'a Market) -> Result<(Vec<i32>, Box<dyn Payoff + 'a>)> {
@@ -635,6 +684,10 @@ impl Several for RainbowOption {
         let best = |a: f64, b: f64| if self.is_best { a.max(b) } else { a.min(b) };
         let price = prices.iter().copied().reduce(best).unwrap_or(0.0);
         (self.kind.sign() * (price - self.strike)).max(0.0)
+    }
+
+    fn sorts(&self) -> bool {
+        true
     }
 }
 

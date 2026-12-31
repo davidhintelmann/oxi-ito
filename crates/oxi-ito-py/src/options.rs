@@ -1007,9 +1007,46 @@ impl oxi_ito::CustomPayoff for PayoffFunction {
 
 /// When an option can be exercised: "european", "american" or dates.
 #[derive(FromPyObject)]
-enum ExerciseInput<'py> {
+pub(crate) enum ExerciseInput<'py> {
     Style(String),
     Dates(Vec<Bound<'py, PyDate>>),
+}
+
+impl Default for ExerciseInput<'_> {
+    fn default() -> Self {
+        Self::Style("european".to_owned())
+    }
+}
+
+/// Sets when an option can be exercised.
+macro_rules! with_exercise {
+    ($option:expr, $exercise:expr) => {{
+        let option = $option;
+        match $exercise {
+            ExerciseInput::Style(style) => match style.as_str() {
+                "european" => option,
+                "american" => option.exercisable_at_any_time(),
+                _ => {
+                    return Err(invalid(format!(
+                        "exercise must be \"european\", \"american\" or dates, got {style:?}"
+                    )));
+                }
+            },
+            ExerciseInput::Dates(dates) => {
+                option.exercisable_on(&read_dates(&dates)?).map_err(raise)?
+            }
+        }
+    }};
+}
+pub(crate) use with_exercise;
+
+/// Says when an option can be exercised.
+pub(crate) fn show_exercise(dates: Option<&[oxi_ito::Date]>) -> String {
+    match dates {
+        None => "american".to_owned(),
+        Some([]) => "european".to_owned(),
+        Some(dates) => format!("{} dates", dates.len()),
+    }
 }
 
 option_class! {
@@ -1030,7 +1067,7 @@ PayoffOption {
     /// arguments are those of `EuropeanOption`.
     #[new]
     #[pyo3(signature = (
-        underlying, payoff, *, expiry, exercise=ExerciseInput::Style("european".to_owned()),
+        underlying, payoff, *, expiry, exercise=ExerciseInput::default(),
         bends=Vec::new(), quantity=1.0, discount_curve=None, finite_differences=None
     ), text_signature = "(underlying, payoff, *, expiry, exercise='european', bends=(), quantity=1.0, discount_curve=None, finite_differences=None)")]
     #[allow(clippy::too_many_arguments)]
@@ -1050,20 +1087,7 @@ PayoffOption {
         let payoff = Arc::new(PayoffFunction(payoff.unbind()));
         let option = oxi_ito::PayoffOption::new(underlying, payoff, read_date(expiry)?);
         let option = option.with_bends(&bends).map_err(raise)?;
-        let option = match exercise {
-            ExerciseInput::Style(style) => match style.as_str() {
-                "european" => option,
-                "american" => option.exercisable_at_any_time(),
-                _ => {
-                    return Err(invalid(format!(
-                        "exercise must be \"european\", \"american\" or dates, got {style:?}"
-                    )));
-                }
-            },
-            ExerciseInput::Dates(dates) => {
-                option.exercisable_on(&read_dates(&dates)?).map_err(raise)?
-            }
-        };
+        let option = with_exercise!(option, exercise);
         Ok(Self(with_terms!(option, quantity, discount_curve, finite_differences)))
     }
 
@@ -1081,11 +1105,7 @@ PayoffOption {
 
     fn __repr__(&self) -> String {
         let o = &self.0;
-        let exercise = match o.exercise_dates() {
-            None => "american".to_owned(),
-            Some([]) => "european".to_owned(),
-            Some(dates) => format!("{} dates", dates.len()),
-        };
+        let exercise = show_exercise(o.exercise_dates());
         format!(
             "PayoffOption({}, expiry={}, exercise={exercise}, quantity={})",
             o.underlying(), o.expiry(), o.quantity(),

@@ -11,8 +11,8 @@ code is differentiable, so quote sensitivities need no bumping.
 CHF and CAD, EURIBOR swaps, bonds, deposits, forward rate agreements and futures, on
 several curves at once, and European, American, Bermudan, digital, barrier, Asian and
 lookback options and variance swaps on shares and currencies, with cash dividends, local
-volatility, payoffs of your own and simulation. Options can depend on several underlyings and on
-whole paths of prices, or be paid in another currency at a fixed rate. See
+volatility, payoffs of your own and simulation. Options can depend on several underlyings, with
+early exercise, and on whole paths of prices, or be paid in another currency at a fixed rate. See
 [the plan](docs/PLAN.md) for what comes next and [known differences from QuantLib](docs/DIVERGENCES.md).
 [Sources](docs/SOURCES.md) lists where calendars and conventions come from.
 

@@ -1,0 +1,75 @@
+{
+ "quantlib_version": "1.44.1",
+ "script": "tools/generate_fixtures.py",
+ "data": {
+  "as_of": "2026-03-16",
+  "dates": [
+   "2026-05-28",
+   "2026-08-09",
+   "2026-10-21",
+   "2027-01-02",
+   "2027-03-16"
+  ],
+  "rate": 0.05,
+  "spots": [
+   100.0,
+   95.0
+  ],
+  "dividend_yields": [
+   0.06,
+   0.03
+  ],
+  "volatilities": [
+   0.25,
+   0.35
+  ],
+  "correlation": 0.3,
+  "cases": [
+   {
+    "name": "best",
+    "kind": "call",
+    "strike": 100.0,
+    "dates": 17.233663254895294,
+    "dates_error": 0.00230131840032044,
+    "american": 17.266091459318396,
+    "american_error": 0.004480642887269681
+   },
+   {
+    "name": "best",
+    "kind": "put",
+    "strike": 110.0,
+    "dates": 11.750686126640002,
+    "dates_error": 0.0008784910411581137,
+    "american": 12.602093339429368,
+    "american_error": 0.1062901850503355
+   },
+   {
+    "name": "worst",
+    "kind": "put",
+    "strike": 100.0,
+    "dates": 18.954711527202164,
+    "dates_error": 0.002642076461896181,
+    "american": 19.019520616796477,
+    "american_error": 0.006665953138011105
+   },
+   {
+    "name": "spread",
+    "kind": "put",
+    "strike": 5.0,
+    "dates": 14.743755012933464,
+    "dates_error": 0.0016480497608970524,
+    "american": 14.744964251250066,
+    "american_error": 0.0015548823468929385
+   },
+   {
+    "name": "average",
+    "kind": "put",
+    "strike": 100.0,
+    "dates": 10.25476237288389,
+    "dates_error": 0.0009839913675566692,
+    "american": 10.290954101684518,
+    "american_error": 0.0030285359116746235
+   }
+  ]
+ }
+}

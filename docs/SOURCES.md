@@ -184,6 +184,9 @@ and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
 | Simulation | [simulation.rs](../crates/oxi-ito/src/simulation.rs) | A. B. Owen, "Monte Carlo variance of scrambled net quadrature" (1997); T. F. Chan and others, "Algorithms for computing the sample variance" (1983) |
 | Control for averages | [claim.rs](../crates/oxi-ito/src/claim.rs) | A. G. Z. Kemna and A. C. F. Vorst, "A pricing method for options based on average asset values", Journal of Banking and Finance 14 (1990), with W. Margrabe, "The value of an option to exchange one asset for another", Journal of Finance 33 (1978), for average strikes |
 | Simulated Greeks | [simulation.rs](../crates/oxi-ito/src/simulation.rs) | P. Glasserman, "Monte Carlo Methods in Financial Engineering" (2003), chapter 7. The size of the moves is original to oxi-ito |
+| Simulated early exercise | [exercise.rs](../crates/oxi-ito/src/exercise.rs) | F. A. Longstaff and E. S. Schwartz, ["Valuing American options by simulation: a simple least-squares approach"](https://ideas.repec.org/a/oup/rfinst/v14y2001i1p113-47.html), Review of Financial Studies 14 (2001). The functions in the regression and the control are original to oxi-ito |
+| Upper bound for early exercise | [simulation.rs](../crates/oxi-ito/src/simulation.rs) | L. Andersen and M. Broadie, ["Primal-dual simulation algorithm for pricing multidimensional American options"](https://business.columbia.edu/sites/default/files-efs/pubfiles/1234/1234.pdf), Management Science 50 (2004). Its table 2 is a test |
+| Greeks with early exercise | [simulation.rs](../crates/oxi-ito/src/simulation.rs) | V. Piterbarg, ["Computing deltas of callable Libor exotics in forward Libor models"](https://ideas.repec.org/a/rsk/journ0/2160553.html), Journal of Computational Finance: deltas follow from the best time of exercise and the deltas of what is paid then |
 | Brownian bridge | [bridge.rs](../crates/oxi-ito/src/bridge.rs) | R. E. Caflisch, W. Morokoff and A. Owen, "Valuation of mortgage-backed securities using Brownian bridges" (1997) |
 | Steps with local volatility | [route.rs](../crates/oxi-ito/src/route.rs) | P. E. Kloeden and E. Platen, "Numerical Solution of Stochastic Differential Equations" (1992), section 15.1 |
 | Early exercise on a grid | [grid.rs](../crates/oxi-ito/src/grid.rs) | C. Reisinger and J. H. Witte, ["On the use of policy iteration as an easy way of pricing American options"](https://arxiv.org/abs/1012.4976), SIAM Journal on Financial Mathematics 3 (2012) |
@@ -207,6 +210,11 @@ and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
   [simulation.rs](../crates/oxi-ito/src/simulation.rs), and was only tested against finite
   differences. The papers of Kemna and Vorst and of Margrabe, and Glasserman's book, were not
   read; the formulas were derived again.
+- [ ] The functions in the regression for early exercise and the use of prices on the day of
+  exercise as a control are choices of oxi-ito, in
+  [exercise.rs](../crates/oxi-ito/src/exercise.rs). They were tested against finite differences,
+  QuantLib and published values for up to five underlyings. Of Andersen and Broadie's paper,
+  only the pages on bounds and results for shares were read, and of the others only summaries.
 - [ ] A correlation of two underlyings with local volatility holds for each step. Prices at
   expiry are then slightly less correlated than that. Compare it with what your desk does.
 - [ ] Options on several underlyings read one volatility for each: at the forward for baskets

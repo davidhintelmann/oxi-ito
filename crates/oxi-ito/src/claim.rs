@@ -13,8 +13,9 @@ use crate::contract::Contract;
 use crate::finite_difference::{Gridded, Part, Rights};
 use crate::route::Route;
 use crate::{
-    AsianOption, BarrierOption, DigitalOption, Error, EuropeanOption, Knock, LookbackOption,
-    Market, OptionKind, PayoffOption, Payout, Result, TouchOption,
+    AmericanOption, AsianOption, BarrierOption, BermudanOption, DigitalOption, Error,
+    EuropeanOption, Knock, LookbackOption, Market, OptionKind, PayoffOption, Payout, Result,
+    TouchOption,
 };
 
 /// Prices that a payoff looks at, on some paths.
@@ -57,6 +58,19 @@ pub(crate) trait Payoff: Send + Sync {
     }
 
     fn pay(&self, seen: &Seen, paid: &mut [f64]) -> Result<()>;
+
+    /// What exercise pays on each path at these prices of every underlying, for an option that
+    /// can be exercised early.
+    fn amounts(&self, _prices: &[&[f64]]) -> Result<Vec<f64>> {
+        Err(Error::Unsupported(
+            "this option cannot be exercised early".to_owned(),
+        ))
+    }
+
+    /// Whether the order of the prices matters, rather than which underlying has which.
+    fn sorts(&self) -> bool {
+        false
+    }
 }
 
 /// The logarithm of a price or an average: a constant, and a factor for the draw of each stage.
@@ -133,9 +147,13 @@ pub(crate) trait Simulated {
         Ok(vec![1.0])
     }
 
-    /// The curve for discounting and the day of payment, if the first underlying does not
-    /// decide them.
-    fn payment(&self, _: &Market) -> Result<Option<(String, Date)>> {
+    fn rights(&self) -> Rights {
+        Rights::AtExpiry
+    }
+
+    /// The curve for discounting and the day of payment for exercise on a date, if the first
+    /// underlying does not decide them.
+    fn payment(&self, _: &Market, _exercised: Date) -> Result<Option<(String, Date)>> {
         Ok(None)
     }
 
@@ -160,8 +178,20 @@ impl Payoff for AtExpiry {
     }
 
     fn pay(&self, seen: &Seen, paid: &mut [f64]) -> Result<()> {
+        self.add(seen.last(), paid)
+    }
+
+    fn amounts(&self, prices: &[&[f64]]) -> Result<Vec<f64>> {
+        let mut paid = vec![0.0; prices[0].len()];
+        self.add(prices[0], &mut paid)?;
+        Ok(paid)
+    }
+}
+
+impl AtExpiry {
+    fn add(&self, prices: &[f64], paid: &mut [f64]) -> Result<()> {
         for part in &self.parts {
-            for (total, x) in paid.iter_mut().zip(part.payoff.amounts(seen.last())?) {
+            for (total, x) in paid.iter_mut().zip(part.payoff.amounts(prices)?) {
                 *total += part.sign * x;
             }
         }
@@ -184,14 +214,11 @@ macro_rules! at_expiry {
                 Gridded::parts(self)
             }
 
+            fn rights(&self) -> Rights {
+                Gridded::rights(self)
+            }
+
             fn payoff<'a>(&'a self, _: &'a Market) -> Result<(Vec<i32>, Box<dyn Payoff + 'a>)> {
-                if self.rights() != Rights::AtExpiry {
-                    return Err(Error::Unsupported(
-                        "options with early exercise cannot be simulated yet; use the \
-                         FiniteDifferenceEngine"
-                            .to_owned(),
-                    ));
-                }
                 let parts = Gridded::parts(self);
                 Ok((Vec::new(), Box::new(AtExpiry { parts, jumps: $jumps })))
             }
@@ -199,7 +226,8 @@ macro_rules! at_expiry {
     )*};
 }
 
-at_expiry!(EuropeanOption false DigitalOption true PayoffOption true);
+at_expiry!(EuropeanOption false AmericanOption false BermudanOption false DigitalOption true
+    PayoffOption true);
 
 /// Days from the market date to a date.
 fn days_to(market: &Market, date: Date) -> i32 {
