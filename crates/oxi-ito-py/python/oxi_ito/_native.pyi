@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import date
 from typing import Any, Final, SupportsFloat, SupportsIndex, final
 
-__all__ = ["__version__", "AmericanOption", "Arbitrage", "AsianOption", "BarrierOption", "BasketOption", "BasketValue", "BermudanOption", "Bond", "BondRisk", "BondValue", "Calendar", "Deposit", "DepositValue", "DigitalOption", "EuropeanOption", "FiniteDifferences", "FloatingRateBond", "Fra", "FraValue", "FutureValue", "FxPair", "Heston", "Index", "Jumps", "LookbackOption", "Market", "MonteCarlo", "OptionValue", "OvernightSwap", "PathOption", "PayoffOption", "QuantoRisk", "RainbowOption", "RateFuture", "Schedule", "SimulatedGreeks", "SimulatedValue", "SpreadOption", "SwapValue", "TermSwap", "TermSwapValue", "TouchOption", "VarianceSwap", "black_price", "black_volatility", "ladder", "price_many", "scenarios", "year_fraction"]
+__all__ = ["__version__", "AmericanOption", "Arbitrage", "AsianOption", "BarrierOption", "BasketOption", "BasketValue", "BermudanOption", "Bond", "BondRisk", "BondValue", "Calendar", "Deposit", "DepositValue", "DigitalOption", "EuropeanOption", "FiniteDifferences", "FittedQuote", "FloatingRateBond", "Fra", "FraValue", "FutureValue", "FxPair", "Heston", "HestonFit", "Index", "Jumps", "LookbackOption", "Market", "MonteCarlo", "OptionValue", "OvernightSwap", "PathOption", "PayoffOption", "QuantoRisk", "RainbowOption", "RateFuture", "Schedule", "SimulatedGreeks", "SimulatedValue", "SpreadOption", "SwapValue", "TermSwap", "TermSwapValue", "TouchOption", "VarianceSwap", "black_price", "black_volatility", "ladder", "price_many", "scenarios", "year_fraction"]
 
 __version__: Final[str]
 
@@ -978,6 +978,38 @@ class FiniteDifferences:
         """
 
 @final
+class FittedQuote:
+    """
+    One volatility that a `Heston` model was fitted to.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def expiry(self, /) -> date:
+        """
+        The expiry date.
+        """
+    @property
+    def fitted(self, /) -> float:
+        """
+        The volatility of the model.
+        """
+    @property
+    def quoted(self, /) -> float:
+        """
+        The volatility in the market.
+        """
+    @property
+    def strike(self, /) -> float:
+        """
+        The strike.
+        """
+    @property
+    def weight(self, /) -> float:
+        """
+        How much the quote counted. Weights are one on average.
+        """
+
+@final
 class FloatingRateBond:
     """
     A bond whose coupons follow a published rate, plus a spread.
@@ -1202,6 +1234,74 @@ class Heston:
         """
 
 @final
+class HestonFit:
+    """
+    The `Heston` model that fits quoted volatilities best, and how well.
+
+    Look at more than the parameters: `error` and `quotes` say how well they fit, and
+    `uncertainty` and `correlations` how well the quotes determine them.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def at_limits(self, /) -> list[str]:
+        """
+        Names of parameters that ended at one of their limits, without being fixed. Others
+        might then fit better beyond it.
+        """
+    @property
+    def converged(self, /) -> bool:
+        """
+        Whether no better parameters were found nearby. Otherwise the search gave up, and
+        `start=fit.model` can continue it.
+        """
+    @property
+    def correlations(self, /) -> dict[tuple[str, str], float]:
+        """
+        Correlations of the parameters under such errors, by pairs of names. Close to 1 or
+        -1, two of them can hardly be told apart: the quotes only determine a combination.
+        """
+    @property
+    def error(self, /) -> float:
+        """
+        The root of the average squared error of volatilities, with their weights: 0.001 is
+        0.1 percentage points.
+        """
+    @property
+    def evaluations(self, /) -> int:
+        """
+        How often all volatilities were computed, from all starts together.
+        """
+    @property
+    def largest_error(self, /) -> float:
+        """
+        The largest error of a volatility that counted.
+        """
+    @property
+    def market(self, /) -> Market:
+        """
+        The market with that model as the volatility of the underlying.
+        """
+    @property
+    def model(self, /) -> Heston:
+        """
+        The model that fits best.
+        """
+    @property
+    def quotes(self, /) -> list[FittedQuote]:
+        """
+        Every volatility, as it was quoted and as the model has it.
+        """
+    def uncertainty(self, /, noise: SupportsFloat | SupportsIndex | None = None) -> dict[str, float]:
+        """
+        Standard deviation of each parameter if quotes had independent errors with a standard
+        deviation of `noise`, which is `error` unless given.
+
+        Large values mean that quite different parameters fit the quotes about as well. They
+        are infinite for parameters without any effect, and zero for those that are fixed or
+        that a limit holds. They hold for small errors, around the result.
+        """
+
+@final
 class Index:
     """
     A published interest rate.
@@ -1414,6 +1514,25 @@ class Market:
 
         Accepts anything NumPy can turn into a datetime64 array, including a
         pandas DatetimeIndex. Times of day are dropped.
+        """
+    def fit_heston(self, /, underlying: str, *, jumps: bool = False, weights: str | Callable[[date, float], float] | None = None, limits: Mapping[str, float | tuple[float, float]] | None = None, start: Heston | None = None, strikes: Mapping[date, Sequence[float]] | None = None) -> HestonFit:
+        """
+        Find the `Heston` model that fits the volatility of an underlying best.
+
+        Quotes by strike or by delta are fitted where they were given. For any other
+        volatility, or to choose yourself, give `strikes` by expiry date. With `jumps`, the
+        model also has `Jumps`.
+
+        `weights` says how much each quote counts: "equal", "vega" for errors that count
+        about as they change prices, or a function of expiry and strike that returns a
+        number, where zero leaves a quote out.
+
+        `limits` keeps parameters in a range, or fixes them: `{"correlation": (-0.9, 0),
+        "mean_reversion": 2.0}`. Names are those of `Heston` or of its quotes. The search
+        begins with several guesses unless you give a `start`, such as the model of
+        yesterday, which is faster.
+
+        The result holds the model, the market with it, and a report of the fit.
         """
     def forward(self, /, underlying: str, date: date) -> float:
         """

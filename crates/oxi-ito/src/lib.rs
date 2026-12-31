@@ -21,7 +21,8 @@
 //! Asian and lookback options and variance swaps on shares, indices and currencies, with
 //! volatility by expiry, strike or delta. Options can also depend on several underlyings,
 //! or be paid in another currency at a fixed rate. A [`Heston`] model gives European and
-//! digital options and variance swaps a random variance, and [`Jumps`]. A
+//! digital options and variance swaps a random variance, and [`Jumps`]; a
+//! [`HestonCalibration`] fits it to quotes. A
 //! [`FiniteDifferenceEngine`] adds cash
 //! dividends, local volatility and payoffs of your own, and a [`MonteCarloEngine`] values
 //! options by simulation, also those on several underlyings that can be exercised early, with
@@ -75,6 +76,7 @@ mod black;
 mod bond;
 mod bootstrap;
 mod bridge;
+mod calibration;
 mod claim;
 mod complex;
 mod contract;
@@ -94,6 +96,7 @@ mod grid;
 mod heston;
 mod index;
 mod joint;
+mod least_squares;
 mod lookback;
 mod market;
 mod money_market;
@@ -128,6 +131,7 @@ pub use batch::{Instrument, Scenarios, ladder, price_many, scenarios};
 pub use bermudan::BermudanOption;
 pub use black::{OptionKind, black_price, black_volatility};
 pub use bond::{Bond, BondRisk, BondValue, Compounding, FloatingRateBond};
+pub use calibration::{FitWeights, FittedQuote, HestonCalibration, HestonFit};
 pub use currency::Currency;
 pub use curve::{CustomCurve, DiscountCurve};
 pub use digital::{DigitalEngine, DigitalOption, Payout};
@@ -189,6 +193,8 @@ const _: () = {
     shared::<LookbackOption>();
     shared::<VarianceSwap>();
     shared::<Heston>();
+    shared::<HestonCalibration>();
+    shared::<HestonFit>();
     shared::<FiniteDifferenceEngine>();
     shared::<MonteCarloEngine>();
     shared::<SimulatedValue>();

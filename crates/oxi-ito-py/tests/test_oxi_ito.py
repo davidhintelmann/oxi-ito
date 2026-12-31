@@ -1809,3 +1809,66 @@ def test_jumps():
         oi.Jumps(per_year=0.5, mean=-0.1, deviation=-0.15)
     with pytest.raises(oi.InvalidInputError, match="correlation"):
         market.with_volatility_quote("ACME", "CORRELATION", 1.5)
+
+
+def test_fit_heston():
+    today = date(2026, 3, 16)
+    model = oi.Heston(
+        initial_variance=0.05,
+        mean_reversion=1.7,
+        long_term_variance=0.07,
+        volatility_of_variance=0.6,
+        correlation=-0.65,
+    )
+    shares = (
+        oi.Market(today)
+        .with_flat_curve("USD", 0.04)
+        .with_underlying("ACME", 100.0, discount_curve="USD")
+        .with_volatility("ACME", model)
+    )
+    strikes = {
+        date(2026, 6, 19): [80.0, 90.0, 100.0, 110.0],
+        date(2027, 3, 19): [70.0, 90.0, 110.0, 130.0],
+        date(2028, 3, 17): [60.0, 100.0, 140.0],
+    }
+    quoted = shares.with_volatility(
+        "ACME",
+        {day: {k: shares.volatility("ACME", day, k) for k in row} for day, row in strikes.items()},
+    )
+    fit = quoted.fit_heston("ACME")
+    assert fit.converged and fit.error < 1e-9 and fit.largest_error < 1e-8
+    assert fit.model.mean_reversion == pytest.approx(1.7, abs=1e-5)
+    assert fit.market.heston("ACME") == fit.model
+    assert repr(fit).startswith("HestonFit(model=Heston(initial_variance=0.0")
+    first = fit.quotes[0]
+    assert (first.expiry, first.strike, first.weight) == (date(2026, 6, 19), 80.0, 1.0)
+    assert first.fitted == pytest.approx(first.quoted, abs=1e-8)
+    assert "FittedQuote(2026-06-19, strike=80" in repr(first)
+    assert shares.fit_heston("ACME", strikes=strikes, start=model).evaluations < 5
+
+    spread = fit.uncertainty(0.001)
+    assert spread.keys() == shares.volatility_quotes("ACME").keys()
+    assert spread["MEAN REVERSION"] > 10 * spread["LONG-TERM VARIANCE"]
+    assert fit.uncertainty()["CORRELATION"] < 1e-5
+    assert len(fit.correlations) == 10
+    assert fit.correlations["MEAN REVERSION", "VOLATILITY OF VARIANCE"] > 0.5
+
+    fixed = quoted.fit_heston(
+        "ACME", weights="vega", limits={"mean_reversion": 3, "correlation": (-0.4, 0.0)}
+    )
+    assert (fixed.model.mean_reversion, fixed.model.correlation) == (3.0, -0.4)
+    assert fixed.at_limits == ["CORRELATION"] and fixed.error > 1e-4
+    near = quoted.fit_heston("ACME", weights=lambda day, k: float(abs(k - 100) < 25))
+    assert [q.strike for q in near.quotes if q.weight == 0] == [70.0, 130.0, 60.0, 140.0]
+    assert quoted.fit_heston("ACME", jumps=True, start=model).model.jumps is not None
+
+    with pytest.raises(oi.InvalidInputError, match="no strikes"):
+        shares.fit_heston("ACME")
+    with pytest.raises(oi.InvalidInputError, match="no parameter"):
+        quoted.fit_heston("ACME", limits={"kappa": 1.0})
+    with pytest.raises(TypeError, match="pair of numbers"):
+        quoted.fit_heston("ACME", limits={"correlation": "low"})
+    with pytest.raises(oi.InvalidInputError, match="weights"):
+        quoted.fit_heston("ACME", weights="gamma")
+    with pytest.raises(ZeroDivisionError):
+        quoted.fit_heston("ACME", weights=lambda day, k: 1 / 0)

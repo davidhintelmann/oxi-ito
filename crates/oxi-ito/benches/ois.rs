@@ -10,9 +10,9 @@ use criterion::{Criterion, criterion_group, criterion_main};
 use oxi_ito::{
     AmericanOption, AsianEngine, AsianOption, Barrier, BarrierOption, BasketOption, BermudanOption,
     Bond, Date, DeltaConvention, DeltaSmile, EuropeanOption, FiniteDifferenceEngine, Heston,
-    Instrument, Jumps, Knock, LookbackOption, Market, MonteCarloEngine, OptionKind,
-    OvernightIndex::Estr, OvernightSwap, PricingEngine, RainbowOption, Scenarios, Schedule,
-    SpreadEngine, SpreadOption, TermIndex::Euribor6M, TermSwap, Underlying, VarianceSwap,
+    HestonCalibration, Instrument, Jumps, Knock, LookbackOption, Market, MonteCarloEngine,
+    OptionKind, OvernightIndex::Estr, OvernightSwap, PricingEngine, RainbowOption, Scenarios,
+    Schedule, SpreadEngine, SpreadOption, TermIndex::Euribor6M, TermSwap, Underlying, VarianceSwap,
     Volatility, black_price, black_volatility, ladder, price_many, scenarios,
 };
 
@@ -326,6 +326,31 @@ fn benches(c: &mut Criterion) {
         deviation: 0.15,
     });
     let bates = under(model);
+    let points: Vec<(Date, Vec<f64>)> = [30, 90, 180, 365, 730]
+        .map(|days| {
+            (
+                today.add_days(days).unwrap(),
+                (0..10).map(|i| 70.0 + 7.0 * f64::from(i)).collect(),
+            )
+        })
+        .to_vec();
+    for (name, market, calibration) in [
+        (
+            "Heston: fit to 50 quotes",
+            &heston,
+            HestonCalibration::new(),
+        ),
+        (
+            "Heston with jumps: fit to 50 quotes",
+            &bates,
+            HestonCalibration::new().with_jumps(),
+        ),
+    ] {
+        let calibration = calibration.with_strikes(&points);
+        c.bench_function(name, |b| {
+            b.iter(|| calibration.fit(black_box(market), "ACME").unwrap().error())
+        });
+    }
     c.bench_function("Heston with jumps: price and Greeks", |b| {
         b.iter(|| option.price(black_box(&bates)).unwrap())
     });

@@ -97,7 +97,7 @@ pub(crate) const LABELS: [&str; ALL] = [
 
 /// Number of parameters, and of those that do not concern jumps.
 pub(crate) const ALL: usize = 8;
-const CALM: usize = 5;
+pub(crate) const CALM: usize = 5;
 
 impl Heston {
     /// The parameters in order, without those of jumps if there are none.

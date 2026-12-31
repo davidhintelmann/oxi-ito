@@ -36,7 +36,7 @@ impl oxi_ito::CustomVolatility for Function {
     }
 }
 
-fn pairs<'py, T>(table: &Bound<'py, PyDict>) -> PyResult<Vec<(Date, T)>>
+pub(crate) fn pairs<'py, T>(table: &Bound<'py, PyDict>) -> PyResult<Vec<(Date, T)>>
 where
     T: FromPyObjectOwned<'py>,
 {
@@ -235,7 +235,7 @@ impl Heston {
         self.0.jumps.map(Jumps)
     }
 
-    fn __repr__(&self) -> String {
+    pub(crate) fn __repr__(&self) -> String {
         let m = &self.0;
         let jumps = self.jumps().map(|j| format!(", jumps={}", j.__repr__()));
         format!(
