@@ -1409,6 +1409,59 @@ def heston_paths():
             "cases": cases}
 
 
+def local_heston():
+    """Options under Heston models scaled to a surface with one volatility."""
+    today = ql.Date(16, 3, 2026)
+    ql.Settings.instance().evaluationDate = today
+    a365 = ql.Actual365Fixed()
+    curve, paid = (ql.YieldTermStructureHandle(ql.FlatForward(today, r, a365))
+                   for r in (0.04, 0.01))
+    price = ql.QuoteHandle(ql.SimpleQuote(100.0))
+    volatility = 0.25
+    expiry = today + 365
+    local = ql.LocalConstantVol(today, volatility, a365)
+    black = ql.BlackVolTermStructureHandle(
+        ql.BlackConstantVol(today, ql.NullCalendar(), volatility, a365))
+    formula = ql.AnalyticEuropeanEngine(ql.BlackScholesMertonProcess(price, paid, curve, black))
+    # Settings of QuantLib's own tests, on a grid of 201 prices and 401 variances.
+    settings = ql.HestonSLVFokkerPlanckFdmParams(
+        201, 401, 500, 30, 2.0, 0, 2, 0.1, 1e-4, 10000, 1e-5, 1e-5, 2.5e-6, 1.0, 0.1, 0.9, 1e-5,
+        ql.FdmHestonGreensFct.ZeroCorrelation, ql.FdmSquareRootFwdOp.Log,
+        ql.FdmSchemeDesc.ModifiedCraigSneyd())
+    cases = []
+    for name, parameters, mixing in (("equity", (0.05, 1.7, 0.07, 0.6, -0.65), 1.0),
+                                     ("currency", (0.06, 2.0, 0.06, 0.5, 0.2), 0.8)):
+        model = ql.HestonModel(ql.HestonProcess(curve, paid, price, *parameters))
+        leverage = ql.HestonSLVFDMModel(local, model, expiry + 1, settings, False,
+                                        ql.DateVector(), mixing).leverageFunction()
+        grid = (200, 200, 100, 0, ql.FdmSchemeDesc.ModifiedCraigSneyd(), leverage, mixing)
+        # How far QuantLib is from the surface it started from.
+        option = ql.VanillaOption(ql.PlainVanillaPayoff(ql.Option.Call, 100.0),
+                                  ql.EuropeanExercise(expiry))
+        option.setPricingEngine(formula)
+        exact = option.NPV()
+        option.setPricingEngine(ql.FdHestonVanillaEngine(model, *grid))
+        missed = option.NPV() - exact
+        american = []
+        for strike in (90.0, 110.0):
+            option = ql.VanillaOption(ql.PlainVanillaPayoff(ql.Option.Put, strike),
+                                      ql.AmericanExercise(today, expiry))
+            option.setPricingEngine(ql.FdHestonVanillaEngine(model, *grid))
+            american.append({"strike": strike, "npv": option.NPV()})
+        barriers = []
+        for side, kind, level in (("up", ql.Barrier.UpOut, 130.0),
+                                  ("down", ql.Barrier.DownOut, 85.0)):
+            option = ql.BarrierOption(kind, level, 0.0,
+                                      ql.PlainVanillaPayoff(ql.Option.Call, 100.0),
+                                      ql.EuropeanExercise(expiry))
+            option.setPricingEngine(ql.FdHestonBarrierEngine(model, *grid))
+            barriers.append({"side": side, "level": level, "npv": option.NPV()})
+        cases.append({"name": name, "model": parameters, "mixing": mixing, "missed": missed,
+                      "american": american, "barriers": barriers})
+    return {"as_of": today.ISO(), "expiry": expiry.ISO(), "rate": 0.04, "dividend_yield": 0.01,
+            "spot": 100.0, "volatility": volatility, "cases": cases}
+
+
 def calibration():
     """Quotes of options on the DAX from the tests of QuantLib, and its fits of both models."""
     today = ql.Date(5, 7, 2002)
@@ -1615,7 +1668,7 @@ def main():
                   indexes, overnight, curves, money_market, bonds, european_options,
                   volatility_surfaces, digital_and_barrier_options, american_options,
                   finite_differences, averages_and_extremes, several_underlyings, simulated,
-                  early_exercise, heston, heston_paths, calibration, sobol):
+                  early_exercise, heston, heston_paths, local_heston, calibration, sobol):
         path = OUT / f"{build.__name__}.json"
         data = {"quantlib_version": ql.__version__, "script": "tools/generate_fixtures.py",
                 "data": build()}

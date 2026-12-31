@@ -70,6 +70,8 @@ pub struct Volatility {
     quotes: Arc<[f64]>,
     day_count: DayCount,
     extrapolate: bool,
+    /// A model without jumps of how volatility moves, and how much of that to use.
+    blend: Option<(Heston, f64)>,
 }
 
 /// What a volatility may depend on besides its own quotes.
@@ -117,6 +119,7 @@ impl Volatility {
             quotes: quotes.into(),
             day_count: DayCount::Actual365Fixed,
             extrapolate: false,
+            blend: None,
         }
     }
 
@@ -235,6 +238,72 @@ impl Volatility {
     /// The model, if it is one of [`heston`](Self::heston).
     pub fn heston_model(&self) -> Option<Heston> {
         self.is_model().then(|| Heston::from_quotes(&self.quotes))
+    }
+
+    /// Lets volatility move at random as in a Heston model, scaled so that European options stay
+    /// worth what this surface says (stochastic local volatility).
+    ///
+    /// The price then has the volatility $L(S, t) \sqrt{v}$, where $v$ is the variance of the
+    /// model and the leverage $L$ is found from the surface. `mixing` is the share of the
+    /// model's volatility of variance to use. With 0, all moves of volatility come from the
+    /// price, which is local volatility. With 1 and a model fitted to the surface, nearly all of
+    /// them come from the model. Barrier options and touches depend on it most, and their
+    /// quotes are what it is usually chosen by.
+    ///
+    /// Options that depend on more than the price at expiry use this: American, Bermudan and
+    /// barrier options by [finite differences](crate::FiniteDifferenceEngine), and all by
+    /// [simulation](crate::MonteCarloEngine). The model needs a variance above zero today and no
+    /// jumps. Sensitivities to volatilities hold its parameters.
+    ///
+    /// ```
+    /// use oxi_ito::{Date, Heston, Volatility};
+    ///
+    /// let smile = vec![(80.0, 0.27), (100.0, 0.22), (120.0, 0.19)];
+    /// let model = Heston {
+    ///     initial_variance: 0.05,
+    ///     mean_reversion: 1.5,
+    ///     long_term_variance: 0.05,
+    ///     volatility_of_variance: 0.6,
+    ///     correlation: -0.6,
+    ///     jumps: None,
+    /// };
+    /// let volatility = Volatility::by_strike(&[(Date::new(2027, 3, 19)?, smile)])?
+    ///     .with_random_variance(model, 0.5)?;
+    /// assert_eq!(volatility.random_variance(), Some((model, 0.5)));
+    /// # Ok::<(), oxi_ito::Error>(())
+    /// ```
+    pub fn with_random_variance(mut self, model: Heston, mixing: f64) -> Result<Self> {
+        if self.is_model() {
+            return Err(Error::invalid(
+                "a Heston model already has a random variance; give volatilities instead",
+            ));
+        }
+        if !(0.0..=1.0).contains(&mixing) {
+            return Err(Error::invalid(format!(
+                "mixing must be between 0 and 1, got {mixing}"
+            )));
+        }
+        heston::check(&model.quotes())?;
+        if model.jumps.is_some() {
+            return Err(Error::Unsupported(
+                "jumps cannot be combined with volatilities of a surface; fit a model without \
+                 jumps"
+                    .to_owned(),
+            ));
+        }
+        if model.initial_variance <= 0.0 {
+            return Err(Error::invalid(
+                "the variance of the model must be above zero today",
+            ));
+        }
+        self.blend = Some((model, mixing));
+        Ok(self)
+    }
+
+    /// The model and the share of its volatility of variance given to
+    /// [`with_random_variance`](Self::with_random_variance).
+    pub fn random_variance(&self) -> Option<(Heston, f64)> {
+        self.blend
     }
 
     /// Joins the strikes of [`by_strike`](Self::by_strike) by a smooth curve.
@@ -391,6 +460,12 @@ impl Volatility {
     /// Whether this is a model of the price, rather than volatilities.
     pub(crate) fn is_model(&self) -> bool {
         matches!(self.shape, Shape::Heston)
+    }
+
+    /// Whether a model says how the price moves, so that no formula for one volatility applies to
+    /// options that depend on more than the price at expiry.
+    pub(crate) fn says_how(&self) -> bool {
+        self.is_model() || self.blend.is_some()
     }
 
     /// One of the expiries for which volatilities were given.
@@ -566,9 +641,10 @@ impl Volatility {
         Ok(Slice::Between([rows, last], times))
     }
 
-    /// Whether volatility depends on the strike.
+    /// Whether volatility depends on the strike. With a random variance, options are quoted as if
+    /// it did.
     pub(crate) fn has_smile(&self) -> bool {
-        !matches!(self.shape, Shape::Flat | Shape::Term(_))
+        self.blend.is_some() || !matches!(self.shape, Shape::Flat | Shape::Term(_))
     }
 }
 

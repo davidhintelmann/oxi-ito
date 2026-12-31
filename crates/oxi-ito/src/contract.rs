@@ -87,7 +87,7 @@ pub(crate) trait Formula {
 
 /// An error for contracts that need more than the distribution of the price at expiry.
 pub(crate) fn refuse_model(market: &Market, name: &str, what: &str) -> Result<()> {
-    if market.volatility_surface(name)?.is_model() {
+    if market.volatility_surface(name)?.says_how() {
         return Err(Error::Unsupported(format!(
             "{name:?} has the volatility of a Heston model, under which {what}"
         )));
@@ -248,7 +248,7 @@ impl Contract {
         if self.engine.is_some() {
             return Ok(self.engine);
         }
-        if self.watched.is_some() || self.model(market).is_some() {
+        if self.watched.is_some() || self.model(market).is_some() || self.is_blended(market) {
             return Ok(Some(FiniteDifferenceEngine::default()));
         }
         let paid = self.pays_cash(market, market.underlying(&self.underlying)?);
@@ -381,9 +381,22 @@ impl Contract {
         Ok(total)
     }
 
-    /// Whether the option is valued by a model although there are cash dividends.
+    /// Whether a surface and a model together say how the price moves.
+    fn is_blended(&self, market: &Market) -> bool {
+        let surface = market.volatility_surface(&self.underlying);
+        surface.is_ok_and(|s| s.says_how() && !s.is_model())
+    }
+
+    /// Whether an option that only depends on the price at expiry has its value from a model,
+    /// although there are cash dividends, or from a surface to which a model adds nothing here.
     pub(crate) fn is_modelled(&self, market: &Market) -> bool {
-        self.engine.is_none() && self.watched.is_none() && self.model(market).is_some()
+        let is_quoted = || {
+            let underlying = market.underlying(&self.underlying);
+            self.is_blended(market) && underlying.is_ok_and(|u| !self.pays_cash(market, u))
+        };
+        self.engine.is_none()
+            && self.watched.is_none()
+            && (self.model(market).is_some() || is_quoted())
     }
 
     /// Value under a model, before the discount factor to the day on which the spot price

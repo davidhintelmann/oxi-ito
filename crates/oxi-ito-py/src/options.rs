@@ -54,7 +54,7 @@ pub(crate) fn read_kind(kind: &str) -> PyResult<OptionKind> {
 /// Give one to an option as `finite_differences`. Options that have no other method, such
 /// as `BermudanOption` and `PayoffOption`, and all options on an underlying with cash
 /// dividends, use the default settings by themselves. So do options with barriers or early
-/// exercise under a `Heston` model.
+/// exercise under a `Heston` model or after `Market.with_random_variance`.
 ///
 /// `local_volatility=True` uses the local volatility that agrees with the whole
 /// volatility surface, found by Dupire's formula, instead of the one volatility of the

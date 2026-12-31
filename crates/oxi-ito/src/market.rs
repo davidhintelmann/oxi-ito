@@ -18,7 +18,7 @@ use crate::plan::Clock;
 use crate::smile::Solved;
 use crate::volatility::{Query, Slice};
 use crate::{
-    CurveInput, CurveSpec, DeltaConvention, DiscountCurve, Error, OisCurve, OptionKind,
+    CurveInput, CurveSpec, DeltaConvention, DiscountCurve, Error, Heston, OisCurve, OptionKind,
     OvernightIndex, RateIndex, Result, TermCurve, TermIndex, Underlying, Volatility,
 };
 
@@ -424,6 +424,18 @@ impl Market {
     pub fn with_volatility_quotes(&self, underlying: &str, quotes: &[f64]) -> Result<Self> {
         let old = self.volatility_surface(underlying)?;
         self.with_volatility(underlying, old.clone().with_quotes(quotes)?)
+    }
+
+    /// Lets the volatility of an underlying move at random as in a model, scaled to the
+    /// volatilities given for it. See [`Volatility::with_random_variance`].
+    pub fn with_random_variance(
+        &self,
+        underlying: &str,
+        model: Heston,
+        mixing: f64,
+    ) -> Result<Self> {
+        let old = self.volatility_surface(underlying)?;
+        self.with_volatility(underlying, old.clone().with_random_variance(model, mixing)?)
     }
 
     /// Adds the same amount to every volatility given for an underlying. See [`Volatility::with_shift`].

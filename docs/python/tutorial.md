@@ -428,6 +428,38 @@ Keep in mind:
   a year and up to 0.05 after four. Compare a finer grid then. Simulated deltas with early exercise
   can be 0.02 off in such models.
 
+### Match every quote and still let volatility move
+
+A model with five parameters misses some quotes, while local volatility matches all of them but
+lets volatility move only with the price. `with_random_variance` joins both (stochastic local
+volatility). European options keep the value that the quotes give them, and the model says how
+volatility moves:
+
+```python
+quoted = shares.with_volatility("ACME", {
+    date(2026, 6, 19): {80: 0.36, 90: 0.315, 100: 0.275, 110: 0.25, 120: 0.24},
+    date(2026, 12, 18): {70: 0.36, 85: 0.315, 100: 0.278, 115: 0.252, 130: 0.24},
+    date(2027, 12, 17): {60: 0.345, 80: 0.305, 100: 0.279, 120: 0.26, 150: 0.245},
+}, strikes="cubic")
+model = quoted.fit_heston("ACME").model
+mixed = quoted.with_random_variance("ACME", model, mixing=0.6)
+print(call.price(mixed).npv, call.price(quoted).npv)      # the same
+
+for mixing in (0.0, 0.5, 1.0):
+    trial = quoted.with_random_variance("ACME", model, mixing=mixing)
+    print(mixing, knocked.price(trial).npv)
+```
+
+`mixing` is the share of the model's volatility of variance to use. 0 is local volatility, and 1
+takes nearly all moves of volatility from the model. European options do not depend on it, so
+choose it by the quotes of barrier options or touches.
+
+Options with barriers or early exercise use finite differences by themselves. `MonteCarlo` takes
+all others. Its steps add an error of about 0.01 for a price of 100, which more `steps_per_year`
+reduce. Use `strikes="cubic"` with it, as here: straight lines bend at every quote, which simulated
+steps cannot follow, and values can then be 0.2 too high. The error is also much larger if the model hardly fits the quotes and its variance is mostly
+close to zero. To check, simulate a European option and compare it with its price.
+
 ## Price other kinds of options
 
 American options can be exercised on any day, as most options on single shares can.
@@ -659,7 +691,8 @@ Keep in mind:
   ten times more accurate and about ten times slower.
 - Local volatility needs quotes without arbitrage, and is an error otherwise. See
   `with_arbitrage_removed` above. Use `strikes="cubic"`, because straight lines bend at every
-  quote, and a sharp bend can put prices there a point of volatility off.
+  quote, and a sharp bend can put prices there a point of volatility off. In simulation, even
+  slight bends can make values 0.2 too high for a price of 100, and more steps do not help.
 - With cash dividends, volatilities by strike are read as options are quoted: by Black's
   formula on the forward. One volatility for all strikes is that of the share price
   itself, which gives slightly higher option values.

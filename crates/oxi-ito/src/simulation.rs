@@ -53,6 +53,19 @@ const MOST: usize = 1 << 30;
 /// variance has a random number of its own for each step and underlying. A correlation of two
 /// underlyings is that of their prices.
 ///
+/// If a [random variance is scaled](crate::Volatility::with_random_variance) to a surface, the
+/// leverage comes from chances on a grid, and each step follows it along the way, which is
+/// accurate to second order in the leverage. European options are typically within 0.01 of
+/// what the surface says for a price of 100 with 50 steps a year. Errors are much larger if the
+/// model hardly fits the surface and its variance is mostly close to zero. To check, simulate a
+/// European option and compare it with its price.
+///
+/// Use [`with_cubic_strikes`](crate::Volatility::with_cubic_strikes) for local volatility and
+/// random variances on a surface by strike. Straight lines bend at each quote, where the local
+/// volatility falls to nearly zero at one price. Steps jump over it, so that simulated options
+/// can be worth 0.2 too much for a price of 100, however many steps there are. Finite differences
+/// do not have this error.
+///
 /// An arithmetic average is compared with the geometric average on the same path, whose value
 /// is known, so that only their difference is left to chance (Kemna and Vorst 1990). That
 /// needs volatility that does not depend on the price, and no cash dividends if the average is
@@ -72,7 +85,8 @@ const MOST: usize = 1 << 30;
 /// each path. For payoffs that jump, which are digital, barrier and touch options and every
 /// [`PathOption`], they use 5% of the standard deviation at expiry. Second derivatives use 10%
 /// of it, or 20% if the payoff jumps, which adds a bias of about one percent. Deltas and gammas
-/// keep the volatility of the strike or, with local volatility, that at each price and time.
+/// keep the volatility of the strike or, with local volatility or a leverage, that at each price and
+/// time.
 /// There is no theta and no derivative by correlation: value the option in another market with
 /// the same seed for those.
 ///

@@ -74,6 +74,7 @@ oxi-ito uses its own names. Two ideas differ most:
 | `ql.FdHestonVanillaEngine(model, 200, 200, 80)`, `ql.FdHestonBarrierEngine(...)` | `AmericanOption(...).price(market)`, `BarrierOption(...).price(market)`; `finite_differences=FiniteDifferences(steps=200, prices=200)` for another grid |
 | `ql.MCEuropeanHestonEngine(process, "PseudoRandom", timeStepsPerYear=n, ...)`, `ql.MCDiscreteArithmeticAPHestonEngine(...)` | `MonteCarlo(steps_per_year=n).price(option, market)`, for every option that `MonteCarlo` takes |
 | `model.calibrate(helpers, ql.LevenbergMarquardt(), ql.EndCriteria(...))` with a `ql.HestonModelHelper` for each quote | `market.fit_heston("ACME")`, with `jumps=True` for `ql.BatesModel`; the quotes are those in the market |
+| `ql.HestonSLVFDMModel(local, model, end, params, mixingFactor=m).leverageFunction()`, `ql.HestonSLVMCModel(...)`, given to `ql.FdHestonBarrierEngine` | `market.with_random_variance("ACME", model, mixing=m)`; every option then uses it |
 | `helper.calibrationError()` | `fit.quotes`, `fit.error` |
 | `ql.HestonBlackVolSurface(handle)` | `market.volatility("ACME", expiry, strike)` |
 | `ql.BlackDeltaCalculator(...).strikeFromDelta(d)`, `.deltaFromStrike(k)` | `market.strike_for_delta("EURUSD", "put", 0.25, expiry)`, `option.quoted_delta(market)` |

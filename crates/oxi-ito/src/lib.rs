@@ -22,7 +22,8 @@
 //! volatility by expiry, strike or delta. Options can also depend on several underlyings,
 //! or be paid in another currency at a fixed rate. A [`Heston`] model gives prices a
 //! random variance and, for European and digital options and variance swaps, [`Jumps`]; a
-//! [`HestonCalibration`] fits it to quotes. A
+//! [`HestonCalibration`] fits it to quotes, or [`Market::with_random_variance`] scales it to
+//! them. A
 //! [`FiniteDifferenceEngine`] adds cash
 //! dividends, local volatility and payoffs of your own, and a [`MonteCarloEngine`] values
 //! options by simulation, also those on several underlyings that can be exercised early, with

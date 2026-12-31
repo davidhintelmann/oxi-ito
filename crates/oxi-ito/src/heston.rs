@@ -30,6 +30,9 @@ use crate::{Error, Result};
 /// [finite differences](crate::FiniteDifferenceEngine), and averages, extremes, whole paths and
 /// several underlyings by [simulation](crate::MonteCarloEngine). These two do not take jumps.
 ///
+/// Where a model alone does not match quotes closely enough,
+/// [`Volatility::with_random_variance`](crate::Volatility::with_random_variance) scales it to them.
+///
 /// With cash dividends, the model describes the price without the known value of those up to
 /// an option's expiry, as quotes by strike do.
 ///
