@@ -8,7 +8,8 @@ and `RateFuture` are priced against it, as are options (`EuropeanOption`,
 `AsianOption`, `LookbackOption`, `PayoffOption`), options on several underlyings
 (`RainbowOption`, `SpreadOption`, `BasketOption`) and `VarianceSwap`. `MonteCarlo` values
 most options by simulation, including `PathOption`, whose payoff is your own, and options on
-several underlyings that can be exercised early. Rates and volatilities are decimals: 0.03
+several underlyings that can be exercised early. `Heston` describes a price with random
+variance and, with `Jumps`, sudden moves. Rates and volatilities are decimals: 0.03
 is 3%.
 
 oxi-ito is a port of QuantLib and is not affiliated with it.
@@ -44,7 +45,9 @@ from ._native import (
     FraValue,
     FutureValue,
     FxPair,
+    Heston,
     Index,
+    Jumps,
     LookbackOption,
     Market,
     MonteCarlo,
@@ -96,8 +99,10 @@ __all__ = [
     "FraValue",
     "FutureValue",
     "FxPair",
+    "Heston",
     "Index",
     "InvalidInputError",
+    "Jumps",
     "LookbackOption",
     "Market",
     "MissingDataError",

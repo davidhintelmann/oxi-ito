@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import date
 from typing import Any, Final, SupportsFloat, SupportsIndex, final
 
-__all__ = ["__version__", "AmericanOption", "Arbitrage", "AsianOption", "BarrierOption", "BasketOption", "BasketValue", "BermudanOption", "Bond", "BondRisk", "BondValue", "Calendar", "Deposit", "DepositValue", "DigitalOption", "EuropeanOption", "FiniteDifferences", "FloatingRateBond", "Fra", "FraValue", "FutureValue", "FxPair", "Index", "LookbackOption", "Market", "MonteCarlo", "OptionValue", "OvernightSwap", "PathOption", "PayoffOption", "QuantoRisk", "RainbowOption", "RateFuture", "Schedule", "SimulatedGreeks", "SimulatedValue", "SpreadOption", "SwapValue", "TermSwap", "TermSwapValue", "TouchOption", "VarianceSwap", "black_price", "black_volatility", "ladder", "price_many", "scenarios", "year_fraction"]
+__all__ = ["__version__", "AmericanOption", "Arbitrage", "AsianOption", "BarrierOption", "BasketOption", "BasketValue", "BermudanOption", "Bond", "BondRisk", "BondValue", "Calendar", "Deposit", "DepositValue", "DigitalOption", "EuropeanOption", "FiniteDifferences", "FloatingRateBond", "Fra", "FraValue", "FutureValue", "FxPair", "Heston", "Index", "Jumps", "LookbackOption", "Market", "MonteCarlo", "OptionValue", "OvernightSwap", "PathOption", "PayoffOption", "QuantoRisk", "RainbowOption", "RateFuture", "Schedule", "SimulatedGreeks", "SimulatedValue", "SpreadOption", "SwapValue", "TermSwap", "TermSwapValue", "TouchOption", "VarianceSwap", "black_price", "black_volatility", "ladder", "price_many", "scenarios", "year_fraction"]
 
 __version__: Final[str]
 
@@ -1150,6 +1150,58 @@ class FxPair:
         """
 
 @final
+class Heston:
+    """
+    The model of Heston, in which the variance of a price moves at random. With `jumps`, it
+    is the model of Bates.
+
+    The variance starts at `initial_variance` and returns to `long_term_variance` at the
+    speed `mean_reversion`, per year. It moves by `volatility_of_variance`, with a
+    `correlation` to the price that is negative for most shares. All variances are per year:
+    0.04 is a volatility of 20%.
+
+    Give it to `Market.with_volatility`. European options, digital options and variance swaps
+    are then worth what the model says.
+
+    With cash dividends, the model describes the price without the known value of those up to
+    an option's expiry, as quotes by strike do.
+    """
+    def __eq__(self, value: object, /) -> bool: ...
+    def __ne__(self, value: object, /) -> bool: ...
+    def __new__(cls, /, *, initial_variance: SupportsFloat | SupportsIndex, mean_reversion: SupportsFloat | SupportsIndex, long_term_variance: SupportsFloat | SupportsIndex, volatility_of_variance: SupportsFloat | SupportsIndex, correlation: SupportsFloat | SupportsIndex, jumps: Jumps | None = None) -> Heston: ...
+    def __repr__(self, /) -> str: ...
+    @property
+    def correlation(self, /) -> float:
+        """
+        Correlation of the price and its variance.
+        """
+    @property
+    def initial_variance(self, /) -> float:
+        """
+        Variance now.
+        """
+    @property
+    def jumps(self, /) -> Jumps | None:
+        """
+        Jumps of the price, or None.
+        """
+    @property
+    def long_term_variance(self, /) -> float:
+        """
+        The level to which variance returns.
+        """
+    @property
+    def mean_reversion(self, /) -> float:
+        """
+        How fast variance returns to its long-term level, per year.
+        """
+    @property
+    def volatility_of_variance(self, /) -> float:
+        """
+        How much variance moves.
+        """
+
+@final
 class Index:
     """
     A published interest rate.
@@ -1202,6 +1254,36 @@ class Index:
     def value_date(self, /, fixing_date: date) -> date:
         """
         Start of the loan whose rate is fixed on `fixing_date`.
+        """
+
+@final
+class Jumps:
+    """
+    Jumps of a price at random times, for a `Heston` model.
+
+    `per_year` is how many to expect in a year. The logarithm of the price after a jump over
+    that before is normally distributed, with a `mean` such as -0.1 and a standard
+    `deviation`. Between jumps the price grows by less or more, so that they do not change
+    its forward.
+    """
+    def __eq__(self, value: object, /) -> bool: ...
+    def __ne__(self, value: object, /) -> bool: ...
+    def __new__(cls, /, per_year: SupportsFloat | SupportsIndex, mean: SupportsFloat | SupportsIndex, deviation: SupportsFloat | SupportsIndex) -> Jumps: ...
+    def __repr__(self, /) -> str: ...
+    @property
+    def deviation(self, /) -> float:
+        """
+        Standard deviation of that logarithm.
+        """
+    @property
+    def mean(self, /) -> float:
+        """
+        Average logarithm of the price after a jump over that before.
+        """
+    @property
+    def per_year(self, /) -> float:
+        """
+        How many jumps to expect in a year.
         """
 
 @final
@@ -1338,6 +1420,10 @@ class Market:
         The price agreed today for an underlying to be delivered on a date. For a
         currency option, that is the spot date of its expiry.
         """
+    def heston(self, /, underlying: str) -> Heston | None:
+        """
+        The `Heston` model of an underlying, or None if its volatility is no model.
+        """
     def quotes(self, /, curve: str) -> dict[str, float]:
         """
         Quotes of a curve, by label, in the order they were given.
@@ -1383,7 +1469,8 @@ class Market:
         Volatility quotes of an underlying, by label, in the order they were given.
 
         Labels are "VOL" for a single volatility, or the expiry date, followed by the
-        strike or by "ATM", "25RR" or "25BF". A function has no quotes.
+        strike or by "ATM", "25RR" or "25BF". Those of a `Heston` model are the names of its
+        parameters, such as "MEAN REVERSION". A function has no quotes.
         """
     def with_arbitrage_removed(self, /, underlying: str) -> Market:
         """
@@ -1514,13 +1601,14 @@ class Market:
         Volatilities by strike are then read as options are quoted, by Black's formula
         on the forward. One volatility for all strikes is that of the price itself.
         """
-    def with_volatility(self, /, underlying: str, volatility: float | dict[date, float] | dict[date, dict[float, float]] | Callable[[float, float], float], *, strikes: str = "linear", day_count: str = "ACT/365F", extrapolate: bool = False) -> Market:
+    def with_volatility(self, /, underlying: str, volatility: float | dict[date, float] | dict[date, dict[float, float]] | Heston | Callable[[float, float], float], *, strikes: str = "linear", day_count: str = "ACT/365F", extrapolate: bool = False) -> Market:
         """
         Add or change the volatility of an underlying.
 
         `volatility` is one number, where 0.2 is 20%; a dictionary of volatilities by
         expiry date; a dictionary of such dictionaries by strike for each expiry date;
-        or a function of the years to expiry and the strike.
+        a function of the years to expiry and the strike; or a `Heston` model, whose
+        parameters are then its quotes.
 
         Between expiries, total variance is linear in time. The first volatility also
         applies before its expiry, and the last one after it if `extrapolate` is true.
@@ -1543,7 +1631,8 @@ class Market:
         Add the same amount to every volatility given for an underlying.
 
         Between quotes, volatility changes by nearly the same amount.
-        Smiles by delta keep their risk reversals and butterflies.
+        Smiles by delta keep their risk reversals and butterflies. In a `Heston` model, the
+        square roots of both variances change.
         """
 
 @final

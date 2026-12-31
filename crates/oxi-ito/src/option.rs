@@ -13,6 +13,7 @@ use crate::contract::{
 };
 use crate::engine::PricingEngine;
 use crate::finite_difference::{Gridded, Part, Profile, implied_volatility};
+use crate::heston::Law;
 use crate::quanto::quanto_methods;
 use crate::{
     DeltaConvention, Error, FiniteDifferenceEngine, Market, OptionKind, Result, black_volatility,
@@ -157,34 +158,40 @@ option_values!(
     EuropeanOption,
     grid,
     |x: &EuropeanOption, market: &Market| BlackScholesEngine.price(x, market),
-    |x: &EuropeanOption, market: &Market| Ok(BlackScholesEngine.price(x, market)?.npv),
+    |x: &EuropeanOption, market: &Market| {
+        if x.contract.model(market).is_some() {
+            return x.contract.npv(x, market);
+        }
+        Ok(BlackScholesEngine.price(x, market)?.npv)
+    },
     |x: &EuropeanOption, market: &Market, curve: &str| {
         if x.contract.expiry < market.as_of() {
             return Ok(vec![0.0; market.quote_count(curve)?]);
         }
-        if x.contract.quanto.is_some() {
+        if x.contract.quanto.is_some() || x.contract.model(market).is_some() {
             return x.contract.quote_sensitivities(x, market, curve);
         }
         (x.contract).follow_curve(&x.exposure(market)?, x.strike, market, curve)
     },
     |x: &EuropeanOption, market: &Market| {
-        if x.contract.quanto.is_some() {
+        if x.contract.quanto.is_some() || x.contract.model(market).is_some() {
             return x.contract.volatility_sensitivities(x, market);
         }
         (x.contract).follow_volatility(x.strike, market, || x.exposure(market))
     },
     "[`BlackScholesEngine`], or with the \
      [`FiniteDifferenceEngine`](crate::FiniteDifferenceEngine) if it was chosen or the \
-     underlying pays cash dividends"
+     underlying pays cash dividends, except under a [Heston model](crate::Heston)"
 );
 
 impl EuropeanOption {
     fn grid(&self, market: &Market) -> Result<Option<FiniteDifferenceEngine>> {
-        self.contract.grid(market)
+        let grid = self.contract.grid(market)?;
+        Ok(grid.filter(|_| !self.contract.is_modelled(market)))
     }
 }
 
-/// Used if the option is paid in another currency.
+/// Used if the option is paid in another currency, or under a model.
 impl Formula for EuropeanOption {
     fn volatility_strike(&self, _: f64) -> f64 {
         self.strike
@@ -200,6 +207,14 @@ impl Formula for EuropeanOption {
             terms.deviation,
             discount,
         ))
+    }
+
+    fn has_law(&self) -> bool {
+        true
+    }
+
+    fn under<T: Real>(&self, forward: T, law: &Law<T>) -> Option<T> {
+        Some(law.option(self.kind.sign(), forward, self.strike))
     }
 }
 
@@ -224,7 +239,9 @@ pub struct OptionValue {
     /// Net present value.
     pub npv: f64,
     /// With respect to the spot price. Like the other Greeks, it takes the
-    /// volatility at the option's strike as given, even if a smile would move.
+    /// volatility at the option's strike as given, even if a smile would move. Under a
+    /// [Heston model](crate::Heston) it takes the variance as given, so that the smile
+    /// moves with the price.
     pub delta: f64,
     /// Of delta, with respect to the spot price.
     pub gamma: f64,
@@ -296,7 +313,7 @@ impl PricingEngine<EuropeanOption> for BlackScholesEngine {
         if expiry < market.as_of() {
             return Ok(OptionValue::default());
         }
-        if option.contract.quanto.is_some() {
+        if option.contract.quanto.is_some() || option.contract.model(market).is_some() {
             return option.contract.price(option, market);
         }
         let underlying = market.underlying(&option.contract.underlying)?;

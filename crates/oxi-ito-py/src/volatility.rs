@@ -12,11 +12,12 @@ use pyo3::types::{PyDate, PyDict};
 use crate::{Market, invalid, raise, read, read_date, write_date};
 
 /// One volatility, or one for each expiry, or for each expiry and strike, or a
-/// function.
+/// function or a model.
 #[derive(FromPyObject)]
 pub(crate) enum VolatilityInput<'py> {
     Flat(f64),
     Table(Bound<'py, PyDict>),
+    Model(PyRef<'py, Heston>),
     Custom(Bound<'py, PyAny>),
 }
 
@@ -75,10 +76,12 @@ impl VolatilityInput<'_> {
                     Volatility::by_expiry(&pairs(table)?)
                 }
             }
+            Self::Model(model) => Volatility::heston(model.0),
             Self::Custom(function) => {
                 if !function.is_callable() {
                     return Err(invalid(
-                        "volatility must be a number, a dictionary or a function".to_owned(),
+                        "volatility must be a number, a dictionary, a function or a Heston model"
+                            .to_owned(),
                     ));
                 }
                 let function = Function(function.clone().unbind());
@@ -91,6 +94,160 @@ impl VolatilityInput<'_> {
         } else {
             Ok(volatility)
         }
+    }
+}
+
+/// Jumps of a price at random times, for a `Heston` model.
+///
+/// `per_year` is how many to expect in a year. The logarithm of the price after a jump over
+/// that before is normally distributed, with a `mean` such as -0.1 and a standard
+/// `deviation`. Between jumps the price grows by less or more, so that they do not change
+/// its forward.
+#[pyclass(frozen, eq, from_py_object, module = "oxi_ito")]
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Jumps(oxi_ito::Jumps);
+
+#[pymethods]
+impl Jumps {
+    #[new]
+    #[pyo3(signature = (per_year, mean, deviation))]
+    fn new(per_year: f64, mean: f64, deviation: f64) -> PyResult<Self> {
+        let jumps = oxi_ito::Jumps {
+            per_year,
+            mean,
+            deviation,
+        };
+        // Checked together with a model that is right.
+        let model = oxi_ito::Heston {
+            initial_variance: 0.04,
+            mean_reversion: 1.0,
+            long_term_variance: 0.04,
+            volatility_of_variance: 0.3,
+            correlation: 0.0,
+            jumps: Some(jumps),
+        };
+        Volatility::heston(model).map_err(raise)?;
+        Ok(Self(jumps))
+    }
+
+    /// How many jumps to expect in a year.
+    #[getter]
+    fn per_year(&self) -> f64 {
+        self.0.per_year
+    }
+
+    /// Average logarithm of the price after a jump over that before.
+    #[getter]
+    fn mean(&self) -> f64 {
+        self.0.mean
+    }
+
+    /// Standard deviation of that logarithm.
+    #[getter]
+    fn deviation(&self) -> f64 {
+        self.0.deviation
+    }
+
+    fn __repr__(&self) -> String {
+        let j = &self.0;
+        format!(
+            "Jumps(per_year={}, mean={}, deviation={})",
+            j.per_year, j.mean, j.deviation
+        )
+    }
+}
+
+/// The model of Heston, in which the variance of a price moves at random. With `jumps`, it
+/// is the model of Bates.
+///
+/// The variance starts at `initial_variance` and returns to `long_term_variance` at the
+/// speed `mean_reversion`, per year. It moves by `volatility_of_variance`, with a
+/// `correlation` to the price that is negative for most shares. All variances are per year:
+/// 0.04 is a volatility of 20%.
+///
+/// Give it to `Market.with_volatility`. European options, digital options and variance swaps
+/// are then worth what the model says.
+///
+/// With cash dividends, the model describes the price without the known value of those up to
+/// an option's expiry, as quotes by strike do.
+#[pyclass(frozen, eq, module = "oxi_ito")]
+#[derive(PartialEq)]
+pub(crate) struct Heston(pub(crate) oxi_ito::Heston);
+
+#[pymethods]
+impl Heston {
+    #[new]
+    #[pyo3(signature = (*, initial_variance, mean_reversion, long_term_variance,
+        volatility_of_variance, correlation, jumps=None))]
+    fn new(
+        initial_variance: f64,
+        mean_reversion: f64,
+        long_term_variance: f64,
+        volatility_of_variance: f64,
+        correlation: f64,
+        jumps: Option<Jumps>,
+    ) -> PyResult<Self> {
+        let model = oxi_ito::Heston {
+            initial_variance,
+            mean_reversion,
+            long_term_variance,
+            volatility_of_variance,
+            correlation,
+            jumps: jumps.map(|j| j.0),
+        };
+        Volatility::heston(model).map_err(raise)?;
+        Ok(Self(model))
+    }
+
+    /// Variance now.
+    #[getter]
+    fn initial_variance(&self) -> f64 {
+        self.0.initial_variance
+    }
+
+    /// How fast variance returns to its long-term level, per year.
+    #[getter]
+    fn mean_reversion(&self) -> f64 {
+        self.0.mean_reversion
+    }
+
+    /// The level to which variance returns.
+    #[getter]
+    fn long_term_variance(&self) -> f64 {
+        self.0.long_term_variance
+    }
+
+    /// How much variance moves.
+    #[getter]
+    fn volatility_of_variance(&self) -> f64 {
+        self.0.volatility_of_variance
+    }
+
+    /// Correlation of the price and its variance.
+    #[getter]
+    fn correlation(&self) -> f64 {
+        self.0.correlation
+    }
+
+    /// Jumps of the price, or None.
+    #[getter]
+    fn jumps(&self) -> Option<Jumps> {
+        self.0.jumps.map(Jumps)
+    }
+
+    fn __repr__(&self) -> String {
+        let m = &self.0;
+        let jumps = self.jumps().map(|j| format!(", jumps={}", j.__repr__()));
+        format!(
+            "Heston(initial_variance={}, mean_reversion={}, long_term_variance={}, \
+             volatility_of_variance={}, correlation={}{})",
+            m.initial_variance,
+            m.mean_reversion,
+            m.long_term_variance,
+            m.volatility_of_variance,
+            m.correlation,
+            jumps.unwrap_or_default()
+        )
     }
 }
 

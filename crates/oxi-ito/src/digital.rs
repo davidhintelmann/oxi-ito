@@ -11,6 +11,7 @@ use oxi_ito_time::Date;
 use crate::contract::{Contract, Formula, Terms, check_level, option_methods};
 use crate::error::finite;
 use crate::finite_difference::{Gridded, Part, Profile};
+use crate::heston::Law;
 use crate::{Market, OptionKind, OptionValue, PricingEngine, Result};
 
 /// What a digital or a touch option pays.
@@ -168,6 +169,19 @@ impl Formula for DigitalOption {
         };
         Ok(unit * discount)
     }
+
+    fn has_law(&self) -> bool {
+        true
+    }
+
+    fn under<T: Real>(&self, forward: T, law: &Law<T>) -> Option<T> {
+        let sign = self.kind.sign();
+        let chance = law.chance(sign, forward, self.strike);
+        Some(match self.payout {
+            Payout::Cash(amount) => chance * amount,
+            Payout::Asset => chance * self.strike + law.option(sign, forward, self.strike) * sign,
+        })
+    }
 }
 
 /// Values digital options in closed form.
@@ -189,6 +203,8 @@ impl Formula for DigitalOption {
 /// - The slope $\sigma'(K)$ is taken between strikes 0.01% to either side. On a
 ///   quoted strike where straight lines meet, that is the average of both slopes.
 /// - Greeks take the volatility and its slope at the strike as given.
+/// - Under a [Heston model](crate::Heston), the probability of a payment is that of the
+///   model, and Greeks take the variance as given.
 /// - On the expiry date itself the option pays if the spot price is beyond the
 ///   strike.
 ///

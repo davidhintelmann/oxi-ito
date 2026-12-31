@@ -244,6 +244,35 @@ fn deviation(target: f64, x: f64) -> Option<f64> {
     None
 }
 
+/// The normal distribution over its density.
+pub(crate) fn mills(x: f64) -> f64 {
+    if x > -25.0 {
+        return normal_cdf(x) / normal_density(x);
+    }
+    let y = (x * x).recip();
+    (1.0 - y * (1.0 - 3.0 * y * (1.0 - 5.0 * y * (1.0 - 7.0 * y * (1.0 - 9.0 * y))))) / -x
+}
+
+/// The same as [`deviation`] for the logarithm of `target`, which can be too small for a
+/// floating-point number.
+pub(crate) fn deviation_from_log(goal: f64, x: f64) -> Option<f64> {
+    if goal > -500.0 {
+        return deviation(exp(goal), x);
+    }
+    let mut s = -x / (-2.0 * goal).sqrt();
+    for _ in 0..50 {
+        let (h, t) = (x / s, 0.5 * s);
+        let gap = mills(h + t) - mills(h - t);
+        let found = ln(gap) - 0.5 * (h * h + t * t) - 0.5 * ln(2.0 * PI);
+        let next = s + (goal - found) * gap;
+        if (next - s).abs() <= 1e-12 * s {
+            return Some(next);
+        }
+        s = next;
+    }
+    None
+}
+
 /// Derivatives of Black's formula for one option, before scaling by quantity.
 pub(crate) struct Slopes {
     pub(crate) value: f64,

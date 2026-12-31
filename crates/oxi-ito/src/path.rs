@@ -13,6 +13,7 @@ use crate::contract::Contract;
 use crate::curve::View;
 use crate::engine::gradient;
 use crate::finite_difference::no_quotes;
+use crate::heston::{self, expected_variance};
 use crate::underlying::Dividends;
 use crate::{Error, Market, OptionValue, Result, Underlying};
 
@@ -44,6 +45,8 @@ pub(crate) struct Outlook {
     pub(crate) vega: f64,
     pub(crate) theta: f64,
     pub(crate) points: Vec<Point>,
+    /// Derivatives with respect to the variance that a model expects up to some dates.
+    pub(crate) expected: Vec<(Date, f64)>,
 }
 
 /// A forward and the cash dividends that lower it.
@@ -52,7 +55,7 @@ pub(crate) struct Forward {
     /// Relative change of the forward for one of the spot price.
     pub(crate) lever: f64,
     /// Ex-dates, with the relative change of the forward for one in the growth up to them.
-    paid: Vec<(Date, f64)>,
+    pub(crate) paid: Vec<(Date, f64)>,
 }
 
 impl Forward {
@@ -225,11 +228,22 @@ pub(crate) fn price(path: &impl Path, market: &Market) -> Result<OptionValue> {
         mut vega,
         mut theta,
         points,
+        expected,
     } = set.outlook;
     let moves = Moves::new(market, name, &points)?;
     let delta = direct + moves.carry;
     theta += moves.theta;
     vega += moves.vega;
+    if !expected.is_empty() {
+        let quotes = market.volatility_surface(name)?.values();
+        let quotes = heston::shift(quotes, Dual::<2>::variable(0.0, 0));
+        for (date, scale) in expected {
+            let years = Dual::variable(market.volatility_years(name, date), 1);
+            let [shift, aging] = (expected_variance(&quotes, years) * scale).slopes();
+            vega += shift;
+            theta -= aging;
+        }
+    }
     let curve = market.curve(contract.curve_name(market, underlying)?)?;
     let years = market.volatility_years(name, contract.expiry);
     if years > 0.0 {
@@ -330,6 +344,10 @@ pub(crate) fn volatility_sensitivities(path: &impl Path, market: &Market) -> Res
             for group in groups.iter().filter(|g| g[0].date > market.as_of()) {
                 let forward = || Ok(market.option_forward(name, group[0].date)?.into());
                 total += weighted(market, name, group, &quotes, &forward, &kept)?;
+            }
+            for &(date, scale) in &set.outlook.expected {
+                let years = market.volatility_years(name, date).into();
+                total += expected_variance(&quotes, years) * scale;
             }
             result.extend((total * set.scale).slopes());
         }

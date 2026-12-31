@@ -1723,3 +1723,89 @@ def test_baskets_with_early_exercise():
     for wrong in ("bermudan", [], [date(2030, 1, 1)]):
         with pytest.raises(oi.InvalidInputError):
             options(exercise=wrong)
+
+
+def heston_market(jumps=None):
+    model = oi.Heston(
+        initial_variance=0.04,
+        mean_reversion=4.0,
+        long_term_variance=0.25,
+        volatility_of_variance=1.0,
+        correlation=-0.5,
+        jumps=jumps,
+    )
+    return (
+        oi.Market(date(2002, 7, 5))
+        .with_flat_curve("USD", 0.01)
+        .with_underlying("ACME", spot=100.0, discount_curve="USD", dividend_yield=0.02)
+        .with_volatility("ACME", model)
+    ), model
+
+
+def test_heston():
+    market, model = heston_market()
+    expiry = date(2003, 7, 5)
+    # Reference prices published by Alan Lewis.
+    option = oi.EuropeanOption("ACME", "call", strike=100, expiry=expiry)
+    value = option.price(market)
+    assert value.npv == pytest.approx(16.070154917028834, rel=1e-12)
+    assert market.heston("ACME") == model
+    assert market.with_volatility("ACME", 0.2).heston("ACME") is None
+    volatility = market.volatility("ACME", expiry, 100)
+    flat = market.with_volatility("ACME", volatility)
+    assert option.price(flat).npv == pytest.approx(value.npv, rel=1e-11)
+
+    quotes = market.volatility_quotes("ACME")
+    assert quotes["MEAN REVERSION"] == 4.0
+    slopes = option.volatility_sensitivities(market)
+    assert slopes.keys() == quotes.keys()
+    up = market.with_volatility_quote("ACME", "CORRELATION", -0.5 + 1e-5)
+    down = market.with_volatility_quote("ACME", "CORRELATION", -0.5 - 1e-5)
+    change = (option.price(up).npv - option.price(down).npv) / 2e-5
+    assert slopes["CORRELATION"] == pytest.approx(change, rel=1e-5)
+
+    # Digital options are the slope of ordinary ones.
+    digital = oi.DigitalOption("ACME", "call", strike=100, expiry=expiry, payout=1.0)
+    around = [
+        oi.EuropeanOption("ACME", "call", strike=k, expiry=expiry).price(market).npv
+        for k in (99.999, 100.001)
+    ]
+    assert digital.price(market).npv == pytest.approx((around[0] - around[1]) / 0.002, abs=1e-7)
+    with pytest.raises(oi.UnsupportedError, match="Heston"):
+        oi.AmericanOption("ACME", "put", strike=100, expiry=expiry).price(market)
+
+
+def test_heston_with_cash_dividends():
+    today = date(2026, 3, 16)
+    model = heston_market()[1]
+    rates = oi.Market(today).with_flat_curve("USD", 0.0)
+    paying = rates.with_underlying(
+        "ACME", 100.0, discount_curve="USD", cash_dividends={date(2026, 6, 1): 3.0}
+    ).with_volatility("ACME", model)
+    lower = rates.with_underlying("ACME", 97.0, discount_curve="USD").with_volatility("ACME", model)
+    option = oi.EuropeanOption("ACME", "call", strike=100, expiry=date(2026, 12, 18))
+    assert option.price(paying).npv == pytest.approx(option.price(lower).npv, rel=1e-12)
+
+
+def test_jumps():
+    jumps = oi.Jumps(per_year=0.5, mean=-0.1, deviation=0.15)
+    market, model = heston_market(jumps)
+    assert (jumps.per_year, jumps.mean, jumps.deviation) == (0.5, -0.1, 0.15)
+    assert model.jumps == jumps and heston_market()[1].jumps is None
+    assert repr(model) == (
+        "Heston(initial_variance=0.04, mean_reversion=4, long_term_variance=0.25, "
+        "volatility_of_variance=1, correlation=-0.5, "
+        "jumps=Jumps(per_year=0.5, mean=-0.1, deviation=0.15))"
+    )
+    assert "JUMPS PER YEAR" in market.volatility_quotes("ACME")
+    dates = oi.Calendar("NYSE").business_days(date(2002, 7, 5), date(2003, 7, 3))
+    swap = oi.VarianceSwap("ACME", strike=0.4, dates=dates)
+    years = (dates[-1] - dates[0]).days / 365
+    expected = 0.25 * years - 0.21 * (1 - np.exp(-4 * years)) / 4 + 0.5 * years * 0.0325
+    assert swap.fair_strike(market) ** 2 == pytest.approx(expected * 252 / (len(dates) - 1))
+    with pytest.raises(oi.InvalidInputError, match="twice"):
+        oi.VarianceSwap("ACME", strike=0.4, dates=dates, jumps=(-0.2, 0.1)).price(market)
+    with pytest.raises(oi.InvalidInputError, match="jump deviation"):
+        oi.Jumps(per_year=0.5, mean=-0.1, deviation=-0.15)
+    with pytest.raises(oi.InvalidInputError, match="correlation"):
+        market.with_volatility_quote("ACME", "CORRELATION", 1.5)

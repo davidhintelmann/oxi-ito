@@ -10,8 +10,9 @@ use oxi_ito_math::gauss_legendre;
 use oxi_ito_time::Date;
 
 use crate::average::black_slopes;
-use crate::contract::{Contract, check_level};
+use crate::contract::{Contract, check_level, refuse_model};
 use crate::error::finite;
+use crate::heston::expected_variance;
 use crate::path::{self, Forward, Outlook, Path, Point, growth, path_methods};
 use crate::{Error, Market, OptionValue, PricingEngine, Result};
 
@@ -356,6 +357,9 @@ fn capped(known: &Outlook, mut rest: Outlook, limit: f64, spread: f64, calms: f6
         p.carry *= keep;
         p.variance *= keep;
     }
+    for (_, scale) in &mut rest.expected {
+        *scale *= keep;
+    }
     rest
 }
 
@@ -367,6 +371,25 @@ impl VarianceSwap {
         let paid: Vec<_> = underlying
             .cash_dividends_between(market.as_of(), date)
             .collect();
+        let surface = market.volatility_surface(name)?;
+        if surface.is_model() {
+            if !paid.is_empty() {
+                refuse_model(
+                    market,
+                    name,
+                    "cash dividends before expiry have no closed form",
+                )?;
+            }
+            if self.jumps.is_some() && surface.heston_model().is_some_and(|m| m.jumps.is_some()) {
+                return Err(Error::invalid(format!(
+                    "jumps are given twice: for the swap and in the model of {name:?}"
+                )));
+            }
+            let years = market.volatility_years(name, date);
+            to.value += scale * expected_variance(surface.values(), years);
+            to.expected.push((date, scale));
+            return Ok(());
+        }
         let has_smile = market.volatility_surface(name)?.has_smile();
         if !paid.is_empty() && !has_smile {
             // The volatility is that of the price between ex-dates.
@@ -529,6 +552,8 @@ impl Claim<'_> {
 /// - Prices do not jump, unless [`with_jumps`](VarianceSwap::with_jumps) says so. A crash
 ///   by $J$ in the logarithm realises $J^2 - 2(e^J - 1 - J)$ more variance than the options
 ///   pay for.
+/// - Under a [Heston model](crate::Heston), the expected variance is that of the model,
+///   with the squares of its jumps. The volatility of variance for a cap is still its own.
 /// - The squares of expected returns are left out. They matter little for daily prices, but
 ///   add up for monthly ones.
 /// - The far wings of the smile count. They come from the way
