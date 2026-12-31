@@ -2,7 +2,8 @@
 // Independent implementation, from K. Levenberg, "A method for the solution of certain
 // non-linear problems in least squares" (1944), D. Marquardt, "An algorithm for least-squares
 // estimation of nonlinear parameters" (1963), and H. B. Nielsen, "Damping parameter in
-// Marquardt's method" (1999). Limits on the parameters are original to oxi-ito.
+// Marquardt's method" (1999). Scales that never shrink are an idea of J. J. Moré, "The
+// Levenberg-Marquardt algorithm: implementation and theory" (1978). Limits on the parameters are original to oxi-ito.
 
 //! Parameters for which the sum of squared errors is smallest, within limits.
 
@@ -284,6 +285,29 @@ mod tests {
                 vec![2.0 * r10 * b, 0.0, 0.0, -2.0 * r10 * b],
             ],
         })
+    }
+
+    /// Equations (10) of Levenberg (1944), with his weights a, b, c as squared scales and 1/w as
+    /// the damping. His inequality (8) says that errors on straight lines then fall.
+    #[test]
+    fn steps_solve_the_equations_of_levenberg() {
+        let errors = powell(&[3.0, -1.0, 0.5, 1.0]).unwrap();
+        let scales = [2.0, 10.0, 7.0, 3.0];
+        for damping in [1e-3, 0.7, 50.0] {
+            let found = step(&errors, &[0.0; 4], &[0, 1, 2, 3], &scales, damping);
+            for i in 0..4 {
+                let products = (errors.slopes.iter())
+                    .map(|r| r[i] * r.iter().zip(&found).map(|(s, x)| s * x).sum::<f64>());
+                let left = products.sum::<f64>() + damping * scales[i] * scales[i] * found[i];
+                assert!((left + errors.gradient(i)).abs() < 1e-10, "{damping} {i}");
+            }
+            let line = |(r, e): (&Vec<f64>, &f64)| {
+                let moved = r.iter().zip(&found).map(|(s, x)| s * x).sum::<f64>();
+                (e + moved) * (e + moved)
+            };
+            let after: f64 = errors.slopes.iter().zip(&errors.values).map(line).sum();
+            assert!(0.5 * after < errors.cost());
+        }
     }
 
     #[test]
