@@ -311,7 +311,7 @@ What needs Monte Carlo waits for milestone 4: lookbacks watched on dates of your
 - The scope grew from five pull requests to seven. If 0.3 is needed sooner, it can be released after pull request 4, with 5 and 6 following in 0.4.
 - FX quoting conventions differ by pair and expiry. Each one needs a published source, listed in `docs/SOURCES.md`.
 
-### Milestone 4 task list (0.4)
+### Milestone 4 (done, released as 0.4.0)
 
 Goal: price by simulation what has no formula, with an error estimate and the same result on any number of threads, and price and calibrate the Heston model, with jumps and with local volatility on top.
 
@@ -396,6 +396,70 @@ Results: every scenario takes the same random numbers, so differences between sc
 - Regression can miss the best exercise rule on many underlyings. The upper bound of task 11 is the control.
 
 **Checked at the start** (2026-12-30): QuantLib 1.44.1 is still the latest release. libitofin has had no push since 23 November.
+
+### Milestone 5 task list (0.5)
+
+Goal: price options on interest rates (caps, floors and swaptions, including Bermudan ones) from quoted volatilities, SABR smiles and the Hull-White model.
+
+Work is organised as before: branch `milestone-5`, one pull request for each group, fixtures before code.
+
+**Pull request 1: caps and floors**
+
+1. Bachelier's formula, its implied volatility, and Black's formula with shifted rates, so that rates can be negative.
+2. Volatilities of the rate of one period in `Market`: normal, lognormal or shifted, by date and strike.
+3. Caps, floors and collars on EURIBOR and on overnight rates averaged over each period, with Greeks, the value of each period, implied volatility, and exact sensitivities to curve and volatility quotes.
+
+**Pull request 2: volatilities from quoted caps**
+
+4. Volatilities of single periods solved from quotes for whole caps, by expiry and strike, with sensitivities to the quotes.
+
+**Pull request 3: European swaptions**
+
+5. Volatilities by expiry, swap length and strike in `Market`.
+6. Swaptions on overnight and EURIBOR swaps, settled by delivery or in cash, with Greeks, implied volatility and exact sensitivities.
+
+**Pull request 4: SABR**
+
+7. The formulas of Hagan and others for normal and lognormal volatilities, with shifted rates.
+8. Calibration to quoted smiles, with the solver of milestone 4 and its report of the fit. SABR smiles in the volatilities of tasks 2 and 5.
+
+**Pull request 5: Hull-White**
+
+9. The model with one factor, fitted exactly to the curve: bonds, caps, floors and European swaptions in closed form.
+10. Calibration to swaptions or caps, with a volatility that can change over time.
+
+**Pull request 6: Bermudan swaptions**
+
+11. Bermudan swaptions under Hull-White, with Greeks, checked against QuantLib and by simulation.
+
+**Pull request 7: scenarios and release**
+
+12. `scenarios` and `ladder` with volatilities of rates. Tutorial, the QuantLib lookup page, benchmarks, then release 0.5.0 after your approval.
+
+**Done when**
+
+- Ported QuantLib tests for caps and floors, swaptions, cap volatilities, SABR, Hull-White and Bermudan swaptions pass at QuantLib's own tolerances. Cases outside this milestone are listed as skipped, with the reason.
+- Closed forms match QuantLib within 1e-12 of the notional on the same curve.
+- Quoted caps and swaptions are repriced from the volatilities solved or fitted to them, exactly or within the error that the report states.
+- A Bermudan swaption with one exercise date has the value of the European one, and with more dates never less than the best of those.
+- Sensitivities to quotes match central differences within 1e-6 relative.
+- Benchmarks of milestones 1 to 4 are no more than 10% slower than in 0.4.0.
+
+**Decisions to make**
+
+1. **Callable bonds under Hull-White, in group 6?** Recommended: yes. They were left out of 0.2 for lack of a model, and need little more than a Bermudan swaption does.
+2. **Constant maturity swaps, whose rate is that of a swap?** Recommended: not in 0.5. They need a further adjustment that depends on the whole smile.
+3. **A second factor (G2++)?** Recommended: not in 0.5. One factor is the usual choice for Bermudan swaptions, and a second doubles the work of group 5 and slows group 6.
+
+None of these affects groups 1 to 4.
+
+**Risks**
+
+- Quotes for caps on overnight rates follow conventions that are not published in one place. Each can be chosen, and the defaults are documented.
+- SABR's formula allows arbitrage at low strikes and long expiries. The report must show where.
+- One factor moves all rates together, so a Hull-White model cannot fit all swaptions at once. Calibration is to those that matter for one trade.
+
+**Checked at the start** (2026-12-31): QuantLib 1.44.1 is still the latest release. libitofin has had no push since 23 November.
 
 ## 10. CI and releases
 
