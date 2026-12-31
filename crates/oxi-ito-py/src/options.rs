@@ -376,7 +376,11 @@ impl PayoutValue {
     }
 }
 
-fn read_barrier(lower: Option<f64>, upper: Option<f64>, watched: &str) -> PyResult<Barrier> {
+fn read_barrier(
+    lower: Option<f64>,
+    upper: Option<f64>,
+    watched: &WatchedInput<'_>,
+) -> PyResult<Barrier> {
     let barrier = match (lower, upper) {
         (Some(lower), Some(upper)) => Barrier::outside(lower, upper),
         (Some(level), None) => Barrier::below(level),
@@ -391,19 +395,57 @@ fn read_barrier(lower: Option<f64>, upper: Option<f64>, watched: &str) -> PyResu
     })
 }
 
+/// When prices are watched: "continuously", "daily" or dates.
+#[derive(FromPyObject)]
+enum WatchedInput<'py> {
+    Style(String),
+    Dates(Vec<Bound<'py, PyDate>>),
+}
+
+/// The same for the way back.
+#[derive(IntoPyObject)]
+enum WatchedValue<'py> {
+    Style(&'static str),
+    Dates(Vec<Bound<'py, PyDate>>),
+}
+
 /// Reads whether prices are watched only once each weekday.
-fn read_watched(watched: &str) -> PyResult<bool> {
+fn read_watched(watched: &WatchedInput<'_>) -> PyResult<bool> {
     match watched {
-        "continuously" => Ok(false),
-        "daily" => Ok(true),
-        _ => Err(invalid(format!(
-            "watched must be \"continuously\" or \"daily\", got {watched:?}"
-        ))),
+        WatchedInput::Dates(_) => Ok(false),
+        WatchedInput::Style(style) => match style.as_str() {
+            "continuously" => Ok(false),
+            "daily" => Ok(true),
+            _ => Err(invalid(format!(
+                "watched must be \"continuously\", \"daily\" or dates, got {style:?}"
+            ))),
+        },
     }
 }
 
-fn write_watched(daily: bool) -> &'static str {
-    if daily { "daily" } else { "continuously" }
+fn write_watched<'py>(
+    py: Python<'py>,
+    daily: bool,
+    dates: Option<&[Date]>,
+) -> PyResult<WatchedValue<'py>> {
+    Ok(match dates {
+        Some(dates) => {
+            let dates = dates.iter().map(|&d| write_date(py, d));
+            WatchedValue::Dates(dates.collect::<PyResult<_>>()?)
+        }
+        None if daily => WatchedValue::Style("daily"),
+        None => WatchedValue::Style("continuously"),
+    })
+}
+
+/// Sets the dates on which prices are watched, if some are given.
+macro_rules! with_watched {
+    ($option:expr, $watched:expr) => {
+        match &$watched {
+            WatchedInput::Dates(dates) => $option.watched_on(&read_dates(dates)?).map_err(raise)?,
+            WatchedInput::Style(_) => $option,
+        }
+    };
 }
 
 /// Reads whether something is paid at expiry rather than on a touch.
@@ -617,14 +659,16 @@ BarrierOption {
     /// pays it at once with `rebate_paid="touch"` and at expiry with "expiry"; a knock-in
     /// always pays it at expiry.
     ///
-    /// Barriers are watched "continuously" or "daily". Daily means once each weekday, and
-    /// values are then approximate.
+    /// Barriers are watched "continuously", "daily" or on a list of dates. Daily means once
+    /// each weekday, and values are then approximate. Dates before the market date do not
+    /// count, and today counts only if it is on the list. A list is valued by finite
+    /// differences.
     #[new]
     #[pyo3(signature = (
         underlying, kind, knock, *, strike, expiry, lower=None, upper=None, rebate=0.0,
-        rebate_paid="touch", watched="continuously", quantity=1.0, discount_curve=None,
+        rebate_paid="touch", watched=WatchedInput::Style("continuously".to_owned()), quantity=1.0, discount_curve=None,
         finite_differences=None, paid_in=None, fx=None, fx_rate=1.0
-    ))]
+    ), text_signature = "(underlying, kind, knock, *, strike, expiry, lower=None, upper=None, rebate=0.0, rebate_paid='touch', watched='continuously', quantity=1.0, discount_curve=None, finite_differences=None, paid_in=None, fx=None, fx_rate=1.0)")]
     #[allow(clippy::too_many_arguments)]
     fn new(
         underlying: &str,
@@ -636,7 +680,7 @@ BarrierOption {
         upper: Option<f64>,
         rebate: f64,
         rebate_paid: &str,
-        watched: &str,
+        watched: WatchedInput<'_>,
         quantity: f64,
         discount_curve: Option<String>,
         finite_differences: Option<Bound<'_, FiniteDifferences>>,
@@ -646,7 +690,7 @@ BarrierOption {
     ) -> PyResult<Self> {
         let (kind, expiry) = (read_kind(kind)?, read_date(expiry)?);
         let knock = knock.parse().map_err(raise)?;
-        let barrier = read_barrier(lower, upper, watched)?;
+        let barrier = read_barrier(lower, upper, &watched)?;
         let option = oxi_ito::BarrierOption::new(underlying, kind, strike, expiry, knock, barrier)
             .and_then(|o| o.with_rebate(rebate))
             .map_err(raise)?;
@@ -655,6 +699,7 @@ BarrierOption {
         } else {
             option
         };
+        let option = with_watched!(option, watched);
         let option = with_terms!(option, quantity, discount_curve, finite_differences);
         Ok(Self(with_payout!(option, paid_in, fx, fx_rate)))
     }
@@ -714,10 +759,10 @@ BarrierOption {
         write_paid(self.0.is_rebate_at_expiry())
     }
 
-    /// "continuously" or "daily".
+    /// "continuously", "daily" or the dates.
     #[getter]
-    fn watched(&self) -> &'static str {
-        write_watched(self.0.barrier().is_watched_daily())
+    fn watched<'py>(&self, py: Python<'py>) -> PyResult<WatchedValue<'py>> {
+        write_watched(py, self.0.barrier().is_watched_daily(), self.0.watch_dates())
     }
 
     /// Value the option in a market, in closed form unless it needs or has finite
@@ -757,12 +802,14 @@ TouchOption {
     /// `paid` is "touch" for payment when a barrier is touched, which is usual for
     /// "one_touch", or "expiry". A "no_touch" option pays at expiry.
     ///
-    /// Barriers are watched "continuously" or "daily". Daily means once each weekday, and
-    /// values are then approximate.
+    /// Barriers are watched "continuously", "daily" or on a list of dates. Daily means once
+    /// each weekday, and values are then approximate. Dates before the market date do not
+    /// count, and today counts only if it is on the list. A list is valued by finite
+    /// differences.
     #[new]
     #[pyo3(signature = (
         underlying, pays_on, *, expiry, lower=None, upper=None, payout=PayoutValue::Cash(1.0),
-        paid=None, watched="continuously", quantity=1.0, discount_curve=None, finite_differences=None
+        paid=None, watched=WatchedInput::Style("continuously".to_owned()), quantity=1.0, discount_curve=None, finite_differences=None
     ), text_signature = "(underlying, pays_on, *, expiry, lower=None, upper=None, payout=1.0, paid=None, watched='continuously', quantity=1.0, discount_curve=None, finite_differences=None)")]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -773,13 +820,13 @@ TouchOption {
         upper: Option<f64>,
         payout: PayoutValue,
         paid: Option<&str>,
-        watched: &str,
+        watched: WatchedInput<'_>,
         quantity: f64,
         discount_curve: Option<String>,
         finite_differences: Option<Bound<'_, FiniteDifferences>>,
     ) -> PyResult<Self> {
         let (expiry, payout) = (read_date(expiry)?, payout.read()?);
-        let barrier = read_barrier(lower, upper, watched)?;
+        let barrier = read_barrier(lower, upper, &watched)?;
         let at_expiry = paid.map(|p| read_at_expiry("paid", p)).transpose()?;
         let option = match pays_on {
             "one_touch" => oxi_ito::TouchOption::one_touch(underlying, barrier, expiry, payout),
@@ -797,6 +844,7 @@ TouchOption {
         if at_expiry == Some(true) {
             option = option.paid_at_expiry();
         }
+        let option = with_watched!(option, watched);
         Ok(Self(with_terms!(option, quantity, discount_curve, finite_differences)))
     }
 
@@ -830,10 +878,10 @@ TouchOption {
         write_paid(self.0.is_paid_at_expiry())
     }
 
-    /// "continuously" or "daily".
+    /// "continuously", "daily" or the dates.
     #[getter]
-    fn watched(&self) -> &'static str {
-        write_watched(self.0.barrier().is_watched_daily())
+    fn watched<'py>(&self, py: Python<'py>) -> PyResult<WatchedValue<'py>> {
+        write_watched(py, self.0.barrier().is_watched_daily(), self.0.watch_dates())
     }
 
     /// Value the option in a market, in closed form unless it needs or has finite
@@ -855,7 +903,7 @@ TouchOption {
 }
 
 /// Reads dates, in any order.
-fn read_dates(dates: &[Bound<'_, PyDate>]) -> PyResult<Vec<Date>> {
+pub(crate) fn read_dates(dates: &[Bound<'_, PyDate>]) -> PyResult<Vec<Date>> {
     dates.iter().map(read_date).collect()
 }
 
@@ -1049,6 +1097,9 @@ PayoffOption {
 option_class! {
 /// An option on the average price over given dates, paid at expiry.
 ///
+/// Without a strike, the average is the strike of the price at expiry, and only `MonteCarlo`
+/// can value the option.
+///
 /// Prices on dates before the market date come from `Market.with_past_prices`. Today's
 /// price is the spot price, unless it is among them.
 ///
@@ -1071,16 +1122,16 @@ AsianOption {
     /// dividends if the average is geometric or volatility is the same at all strikes.
     #[new]
     #[pyo3(signature = (
-        underlying, kind, *, strike, expiry, dates, average="arithmetic", method="choi",
+        underlying, kind, *, expiry, dates, strike=None, average="arithmetic", method="choi",
         quantity=1.0, discount_curve=None, finite_differences=None
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         underlying: &str,
         kind: &str,
-        strike: f64,
         expiry: &Bound<'_, PyDate>,
         dates: Vec<Bound<'_, PyDate>>,
+        strike: Option<f64>,
         average: &str,
         method: &str,
         quantity: f64,
@@ -1088,7 +1139,12 @@ AsianOption {
         finite_differences: Option<Bound<'_, FiniteDifferences>>,
     ) -> PyResult<Self> {
         let (kind, expiry, dates) = (read_kind(kind)?, read_date(expiry)?, read_dates(&dates)?);
-        let option = oxi_ito::AsianOption::new(underlying, kind, strike, expiry, &dates);
+        let option = match strike {
+            Some(strike) => {
+                oxi_ito::AsianOption::new(underlying, kind, strike, expiry, &dates)
+            }
+            None => oxi_ito::AsianOption::floating(underlying, kind, expiry, &dates),
+        };
         let option = option.map_err(raise)?;
         let option = match average {
             "arithmetic" => option,
@@ -1117,9 +1173,9 @@ AsianOption {
         self.0.kind().to_string()
     }
 
-    /// The strike.
+    /// The strike, or `None` if it is the average.
     #[getter]
-    fn strike(&self) -> f64 {
+    fn strike(&self) -> Option<f64> {
         self.0.strike()
     }
 
@@ -1147,9 +1203,10 @@ AsianOption {
 
     fn __repr__(&self) -> String {
         let o = &self.0;
+        let strike = o.strike().map_or_else(|| "None".to_owned(), |x| x.to_string());
         format!(
-            "AsianOption({} {}, strike={}, expiry={}, {} average of {} dates, quantity={})",
-            o.underlying(), o.kind(), o.strike(), o.expiry(), self.average(), o.dates().len(),
+            "AsianOption({} {}, strike={strike}, expiry={}, {} average of {} dates, quantity={})",
+            o.underlying(), o.kind(), o.expiry(), self.average(), o.dates().len(),
             o.quantity(),
         )
     }
@@ -1175,13 +1232,17 @@ LookbackOption {
     /// the highest for a floating put and a fixed call. Without it, prices count from now
     /// on.
     ///
-    /// Prices are watched "continuously" or "daily". Daily means once each weekday. Values
-    /// in closed form are then approximate, and those by finite differences are not.
+    /// Prices are watched "continuously", "daily" or on a list of dates. Daily means once
+    /// each weekday. Values in closed form are then approximate, and those by finite
+    /// differences are not. A list is valued by finite differences. If the strike floats,
+    /// that needs a price that already counts, and `expiry` on the list. `MonteCarlo` needs
+    /// neither.
     #[new]
     #[pyo3(signature = (
-        underlying, kind, *, expiry, strike=None, extreme=None, watched="continuously",
-        quantity=1.0, discount_curve=None, finite_differences=None
-    ))]
+        underlying, kind, *, expiry, strike=None, extreme=None,
+        watched=WatchedInput::Style("continuously".to_owned()), quantity=1.0,
+        discount_curve=None, finite_differences=None
+    ), text_signature = "(underlying, kind, *, expiry, strike=None, extreme=None, watched='continuously', quantity=1.0, discount_curve=None, finite_differences=None)")]
     #[allow(clippy::too_many_arguments)]
     fn new(
         underlying: &str,
@@ -1189,7 +1250,7 @@ LookbackOption {
         expiry: &Bound<'_, PyDate>,
         strike: Option<f64>,
         extreme: Option<f64>,
-        watched: &str,
+        watched: WatchedInput<'_>,
         quantity: f64,
         discount_curve: Option<String>,
         finite_differences: Option<Bound<'_, FiniteDifferences>>,
@@ -1203,9 +1264,10 @@ LookbackOption {
         if let Some(price) = extreme {
             option = option.with_extreme(price).map_err(raise)?;
         }
-        if read_watched(watched)? {
+        if read_watched(&watched)? {
             option = option.watched_daily();
         }
+        let option = with_watched!(option, watched);
         Ok(Self(with_terms!(option, quantity, discount_curve, finite_differences)))
     }
 
@@ -1227,10 +1289,10 @@ LookbackOption {
         self.0.extreme()
     }
 
-    /// "continuously" or "daily".
+    /// "continuously", "daily" or the dates.
     #[getter]
-    fn watched(&self) -> &'static str {
-        write_watched(self.0.is_watched_daily())
+    fn watched<'py>(&self, py: Python<'py>) -> PyResult<WatchedValue<'py>> {
+        write_watched(py, self.0.is_watched_daily(), self.0.watch_dates())
     }
 
     /// Value the option in a market.

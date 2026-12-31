@@ -6,13 +6,13 @@
 //! The moves of one underlying from step to step of a simulation.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use oxi_ito_math::{exp, exp_all, ln};
 
 use crate::Result;
-use crate::finite_difference::Job;
-use crate::grid::Spread;
+use crate::finite_difference::{Job, Known, Source};
+use crate::grid::{Event, Spread};
 
 /// How the price gets from one moment to the next.
 ///
@@ -63,127 +63,187 @@ impl Table {
 /// All stages up to expiry.
 #[derive(Debug, Clone)]
 pub(crate) struct Route {
-    spot: f64,
+    /// The varying part today, and the known part.
+    pub(crate) spot: f64,
+    pub(crate) start: f64,
     pub(crate) stages: Vec<Stage>,
     /// Time at the end of each stage, for the [`Bridge`](crate::bridge::Bridge).
     pub(crate) times: Vec<f64>,
-    /// Discount factor to expiry, from the day on which the spot price is paid.
-    pub(crate) discount: f64,
     /// Forward of the varying part at the end of each stage.
-    forwards: Vec<f64>,
+    pub(crate) forwards: Vec<f64>,
+}
+
+/// Days on which stages have to end, and whether they need steps in between.
+#[derive(Debug, Clone)]
+pub(crate) struct Timetable {
+    /// All dividends, dates to look at and expiry.
+    days: BTreeSet<i32>,
+    /// About how many stages there are in a year, if any price has local volatility.
+    per_year: Option<usize>,
+}
+
+impl Timetable {
+    /// For prices that move together, and so have the same stages.
+    pub(crate) fn new(jobs: &[Job], watched: &[i32], per_year: usize) -> Result<Self> {
+        let mut days: BTreeSet<i32> = watched.iter().copied().filter(|&d| d > 0).collect();
+        for job in jobs {
+            days.extend(job.events()?.into_keys());
+        }
+        let is_local = jobs.iter().any(Job::uses_local);
+        Ok(Self {
+            days,
+            per_year: is_local.then_some(per_year),
+        })
+    }
 }
 
 impl Job<'_> {
-    /// Stages with ends at all days in `watched`, at dividends and at expiry. Local
-    /// volatility gets about `per_year` stages for each year.
-    pub(crate) fn route(&self, watched: &[i32], per_year: usize) -> Result<Route> {
-        let source = self.plain();
+    /// Stages up to expiry in a market given by `source`.
+    pub(crate) fn route(&self, source: &Source<f64>, table: &Timetable) -> Result<Route> {
         let whole = f64::from(self.days);
+        let known = self.known(source)?;
+        let mut route = Route {
+            spot: known.rest,
+            start: self.split(&known, 1.0, 0.0, true).1,
+            stages: Vec::new(),
+            times: Vec::new(),
+            forwards: Vec::new(),
+        };
+        if self.days <= 0 {
+            return Ok(route);
+        }
         let mut events = self.events()?;
-        for &day in watched.iter().filter(|&&d| d > 0 && d < self.days) {
+        for &day in &table.days {
             events.entry(day).or_default();
         }
-        let known = self.known(&source)?;
-        let discount = self.discount(&source, 2, whole)?;
-        let mut stages = Vec::new();
-        let mut forwards = Vec::new();
-        if !self.uses_local() {
-            let strike = self.strike.unwrap_or(self.underlying.spot());
-            let seen = RefCell::new(BTreeMap::new());
-            let on = |day: f64| {
-                Ok::<f64, crate::Error>(self.variances(&source, day, &[strike], &seen)?[0])
-            };
-            let total = on(whole)?;
-            let along = if total > 0.0 {
-                self.pull_size() / total.sqrt()
-            } else {
-                0.0
-            };
-            let (mut variance, mut growth) = (0.0, 1.0);
-            for (&day, event) in &events {
-                let day = f64::from(day);
-                // At a single strike of a smile, variance grows evenly.
-                let next = if self.surface.has_smile() {
-                    total * (day / whole)
-                } else {
-                    on(day)?
-                };
-                let next_growth = self.growth(&source, day)?;
-                let step = (next - variance).max(0.0);
-                stages.push(Stage {
-                    day,
-                    growth: next_growth / growth * exp(-along * step),
-                    spread: Variance::Same(step),
-                    drop: if self.known.is_empty() {
-                        event.drop
-                    } else {
-                        0.0
-                    },
-                    floor: self.split(&known, next_growth, day, true).1,
-                });
-                (variance, growth) = (next, next_growth);
+        let moments = match table.per_year {
+            Some(_) => self.moments(&events, 4),
+            None => events.iter().map(|(&d, &e)| (f64::from(d), e)).collect(),
+        };
+        // Local volatility changes fastest at the start, so stages are shorter there.
+        let count = table.per_year.map_or(f64::INFINITY, |per_year| {
+            (per_year as f64 * whole / 365.0).ceil().max(8.0)
+        });
+        let goal = |day: f64| (day / whole).sqrt() * count;
+        let mut ends = Vec::new();
+        let mut begun = 0.0;
+        for (i, &(day, _)) in moments.iter().enumerate() {
+            let is_event = day == day.floor() && events.contains_key(&(day as i32));
+            let next = moments.get(i + 1).map_or(f64::INFINITY, |m| goal(m.0));
+            if is_event || next - goal(begun) > 1.0 {
+                ends.push(i);
+                begun = day;
             }
+        }
+        if self.uses_local() {
+            self.local_stages(source, &moments, &ends, &events, &known, &mut route)?;
         } else {
-            let mesh = self.mesh(&events)?.0.refined();
-            let moments = self.moments(&events, 4);
-            let steps = self.steps(&source, &mesh, &moments, &RefCell::new(BTreeMap::new()))?;
-            // Local volatility changes fastest at the start, so stages are shorter there.
-            let count = (per_year as f64 * whole / 365.0).ceil().max(8.0);
-            let goal = |day: f64| (day / whole).sqrt() * count;
-            let mut start = 0;
-            let mut growth = 1.0;
-            for (i, &(day, _)) in moments.iter().enumerate() {
-                let begun = if start == 0 {
-                    0.0
-                } else {
-                    moments[start - 1].0
-                };
-                let is_event = day == day.floor() && events.contains_key(&(day as i32));
-                let next = moments.get(i + 1).map_or(f64::INFINITY, |m| goal(m.0));
-                if !is_event && next - goal(begun) <= 1.0 {
-                    continue;
-                }
-                let next_growth = self.growth(&source, day)?;
-                let end = self.split(&known, next_growth, day, true);
-                let mut slices = Vec::with_capacity(i + 1 - start);
-                for (step, &(at, _)) in steps[start..=i].iter().zip(&moments[start..=i]) {
-                    let Spread::Nodes(halves) = &step.spread else {
-                        continue;
-                    };
-                    let (forward, floor) = self.split(&known, self.growth(&source, at)?, at, false);
-                    // Nodes at the edges have no volatility.
-                    let inner = 1..mesh.len() - 1;
-                    let rests = inner.map(|k| (mesh.prices[k] - floor, halves[k]));
-                    let good = rests.filter(|&(rest, half)| rest > 0.0 && half > 0.0);
-                    let points =
-                        good.map(|(rest, half)| (ln(rest / forward), 2.0 * half / (rest * rest)));
-                    slices.push(points.collect::<Vec<_>>());
-                }
-                let length = ((day - begun) / whole).sqrt();
-                stages.push(Stage {
-                    day,
-                    growth: next_growth / growth,
-                    spread: Variance::Local(table(&slices, self.pull_size() * length)),
-                    drop: 0.0,
-                    floor: end.1,
-                });
-                growth = next_growth;
-                start = i + 1;
-            }
+            self.plain_stages(source, &moments, &ends, &known, &mut route)?;
         }
         let mut forward = known.rest;
-        for stage in &stages {
+        for stage in &route.stages {
             forward *= stage.growth;
-            forwards.push(forward);
+            route.forwards.push(forward);
         }
-        let times = stages.iter().map(|s| s.day / whole).collect();
-        Ok(Route {
-            spot: known.rest,
-            stages,
-            times,
-            discount,
-            forwards,
-        })
+        route.times = route.stages.iter().map(|s| s.day / whole).collect();
+        Ok(route)
+    }
+
+    fn plain_stages(
+        &self,
+        source: &Source<f64>,
+        moments: &[(f64, Event)],
+        ends: &[usize],
+        known: &Known<f64>,
+        route: &mut Route,
+    ) -> Result<()> {
+        let whole = f64::from(self.days);
+        let strike = self.strike.unwrap_or(self.underlying.spot());
+        let seen = RefCell::new(BTreeMap::new());
+        let on =
+            |day: f64| Ok::<f64, crate::Error>(self.variances(source, day, &[strike], &seen)?[0]);
+        let total = on(whole)?;
+        let along = if total > 0.0 {
+            self.pull_size() / total.sqrt()
+        } else {
+            0.0
+        };
+        let (mut variance, mut growth) = (0.0, 1.0);
+        for &i in ends {
+            let (day, event) = moments[i];
+            // At a single strike of a smile, variance grows evenly.
+            let next = if self.surface.has_smile() {
+                total * (day / whole)
+            } else {
+                on(day)?
+            };
+            let next_growth = self.growth(source, day)?;
+            let step = (next - variance).max(0.0);
+            route.stages.push(Stage {
+                day,
+                growth: next_growth / growth * exp(-along * step),
+                spread: Variance::Same(step),
+                drop: if self.known.is_empty() {
+                    event.drop
+                } else {
+                    0.0
+                },
+                floor: self.split(known, next_growth, day, true).1,
+            });
+            (variance, growth) = (next, next_growth);
+        }
+        Ok(())
+    }
+
+    fn local_stages(
+        &self,
+        source: &Source<f64>,
+        moments: &[(f64, Event)],
+        ends: &[usize],
+        events: &BTreeMap<i32, Event>,
+        known: &Known<f64>,
+        route: &mut Route,
+    ) -> Result<()> {
+        let whole = f64::from(self.days);
+        let mesh = self.mesh(events)?.0.refined();
+        let steps = self.steps(source, &mesh, moments, &RefCell::new(BTreeMap::new()))?;
+        let mut start = 0;
+        let mut growth = 1.0;
+        for &i in ends {
+            let day = moments[i].0;
+            let begun = if start == 0 {
+                0.0
+            } else {
+                moments[start - 1].0
+            };
+            let next_growth = self.growth(source, day)?;
+            let end = self.split(known, next_growth, day, true);
+            let mut slices = Vec::with_capacity(i + 1 - start);
+            for (step, &(at, _)) in steps[start..=i].iter().zip(&moments[start..=i]) {
+                let Spread::Nodes(halves) = &step.spread else {
+                    continue;
+                };
+                let (forward, floor) = self.split(known, self.growth(source, at)?, at, false);
+                // Nodes at the edges have no volatility.
+                let inner = 1..mesh.len() - 1;
+                let rests = inner.map(|k| (mesh.prices[k] - floor, halves[k]));
+                let good = rests.filter(|&(rest, half)| rest > 0.0 && half > 0.0);
+                let points =
+                    good.map(|(rest, half)| (ln(rest / forward), 2.0 * half / (rest * rest)));
+                slices.push(points.collect::<Vec<_>>());
+            }
+            let length = ((day - begun) / whole).sqrt();
+            route.stages.push(Stage {
+                day,
+                growth: next_growth / growth,
+                spread: Variance::Local(table(&slices, self.pull_size() * length)),
+                drop: 0.0,
+                floor: end.1,
+            });
+            growth = next_growth;
+            start = i + 1;
+        }
+        Ok(())
     }
 }
 
@@ -218,17 +278,41 @@ fn table(slices: &[Vec<(f64, f64)>], pull: f64) -> Table {
 }
 
 impl Route {
-    /// Follows paths through all stages. `moves` holds a normal draw of each of `width`
-    /// paths for one stage after another. `see` is given prices at the end of every stage,
-    /// after any dividend.
+    /// Variance of each stage, if the varying part is lognormal.
+    pub(crate) fn variances(&self) -> Option<Vec<f64>> {
+        let one = |stage: &Stage| match stage.spread {
+            Variance::Same(variance) if stage.drop == 0.0 => Some(variance),
+            _ => None,
+        };
+        self.stages.iter().map(one).collect()
+    }
+
+    /// The known part of the price at the end of a stage.
+    pub(crate) fn floor(&self, stage: usize) -> f64 {
+        self.stages[stage].floor
+    }
+
+    /// About the standard deviation of the logarithm of the varying part at expiry.
+    pub(crate) fn deviation(&self) -> f64 {
+        let one = |stage: &Stage| match &stage.spread {
+            Variance::Same(variance) => *variance,
+            Variance::Local(table) => table.at(0.0),
+        };
+        self.stages.iter().map(one).sum::<f64>().sqrt()
+    }
+
+    /// Follows paths through all stages, from a varying part that is larger today by the
+    /// factor `lift`. `moves` holds a normal draw of each of `width` paths for one stage
+    /// after another. `see` is given prices at the end of every stage, after any dividend.
     pub(crate) fn walk(
         &self,
+        lift: f64,
         moves: &[f64],
         width: usize,
-        mut see: impl FnMut(usize, &[f64]) -> Result<()>,
-    ) -> Result<()> {
+        mut see: impl FnMut(usize, &[f64]),
+    ) {
         // The varying part, or its logarithm over the forward.
-        let mut state = vec![0.0; width];
+        let mut state = vec![if lift == 1.0 { 0.0 } else { ln(lift) }; width];
         let is_local = matches!(
             self.stages.first(),
             Some(Stage {
@@ -237,7 +321,7 @@ impl Route {
             })
         );
         if !is_local {
-            state.fill(self.spot);
+            state.fill(self.spot * lift);
         }
         let mut prices = vec![0.0; width];
         for (i, stage) in self.stages.iter().enumerate() {
@@ -277,8 +361,7 @@ impl Route {
                     }
                 }
             }
-            see(i, &prices)?;
+            see(i, &prices);
         }
-        Ok(())
     }
 }

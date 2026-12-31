@@ -95,6 +95,12 @@ oxi-ito uses its own names. Two ideas differ most:
 | `cashDividendModel=ql.FdBlackScholesVanillaEngine.Escrowed` | the same with volatilities by strike, which are read that way |
 | `ql.LocalVolSurface(...)`, `localVol=True` in finite-difference engines | `FiniteDifferences(local_volatility=True)` |
 | `ql.MCEuropeanEngine(process, "LowDiscrepancy", timeSteps=1, requiredSamples=n, seed=s)` | `MonteCarlo(paths=n, seed=s).price(option, market)`, then `.npv`, `.standard_error`; `method="random"` for `"PseudoRandom"` and `standard_error=e` for `requiredTolerance=e` |
+| `ql.MCDiscreteArithmeticAPEngine(process, "LowDiscrepancy", controlVariate=True, ...)`, `ql.MCBarrierEngine(...)`, `ql.MCEuropeanBasketEngine(...)` | the same `MonteCarlo(...).price(option, market)`; the geometric average is always used as a control where it can be |
+| `ql.MCDiscreteArithmeticASEngine(process, ...)` | `AsianOption("ACME", "call", expiry=d, dates=dates)` without `strike`, with `MonteCarlo` |
+| `ql.MCBarrierEngine(..., timeSteps=n)`, which watches at each step | `BarrierOption(..., watched=dates)` |
+| `ql.MaxBasketPayoff(payoff)` on more than two underlyings | `RainbowOption.of_many(["ACME", "BOLT", "CORE"], "call", pick="best", strike=k, expiry=d)`, with `MonteCarlo` |
+| Greeks of a simulated option, by moving quotes | `MonteCarlo(greeks=True).price(option, market)`, then `.greeks.delta["ACME"]` and `.greek_errors` |
+| a payoff on whole paths, which Python cannot write | `PathOption("ACME", lambda prices: ..., dates=dates, expiry=d)`, with `MonteCarlo` |
 | a custom payoff, which Python cannot write | `PayoffOption("ACME", lambda prices: ..., expiry=d)` |
 | `ql.AnalyticEuropeanEngine(process, discount)` | `discount_curve="ESTR"` when creating the option |
 | `option.NPV()`, `.delta()`, `.vega()`, `.theta()` | `option.price(market)`, then `.npv`, `.delta`, `.vega`, `.theta` |
@@ -126,8 +132,9 @@ swap.price(market.with_quote("ESTR", "10Y", 0.0340)).npv
 - Barriers on American options.
 - American options on several underlyings, and finite differences for them.
 - Quanto options other than European, American and barrier options.
-- Asian options with an average strike, and on continuous averages.
-- Lookback options that watch only a part of their life.
+- Asian options on continuous averages.
+- Lookback options watched continuously for only a part of their life. Lists of dates work.
+- Simulation of options that can be exercised early.
 - Local volatility from a function of your own together with cash dividends.
 - Caps and floors, on bonds or swaps, and spreads inside the compounding of overnight
   rates.

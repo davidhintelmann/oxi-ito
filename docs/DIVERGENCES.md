@@ -59,6 +59,10 @@ links to each source and to the code.
 | Rates in geometric averages | One rate, that of the expiry | The forward to each date | `sensitivities_match_differences` in averages.rs |
 | Results on different platforms | Can differ in the last digits, because each system has its own `exp` and `log` | The same to the last bit for simulations, which use this library's own functions | `values_never_change` |
 | Simulated standard errors | Only meant for pseudo-random numbers | Also right for Sobol points, which are scrambled in 16 independent rounds | `standard_errors_are_right` |
+| Average strikes by the geometric average | `AnalyticDiscreteGeometricAverageStrikeAsianEngine` takes the first date of the average for today, so dividends up to then are left out | Dividends count from today, as in Margrabe's formula | `average_strikes_match_quantlib` |
+| Barrier and lookback prices watched on given dates | At each step of a simulation | The dates you list, by simulation or finite differences | `barriers_match_finite_differences`, `extremes_match_finite_differences` |
+| Greeks by simulation | None | From the same paths after small moves, each with a standard error | `greeks_match_other_methods` |
+| Smiles in simulated baskets | One volatility for each process, or local volatility with cash dividends left out | Local volatility for every underlying, with cash dividends | `baskets_with_local_volatility_keep_each_smile` |
 | Scrambled Sobol points | Burley's hash-based scrambling, or none | Random matrices and shifts; the points before scrambling are the same | `all_dimensions_match_quantlib` |
 | Lookback options if the forward equals the spot price | NaN, from a division by zero | A formula without that division | `lookbacks_agree_where_formulas_meet` |
 | Volatility for lookback options | At a fixed strike, even if the best price so far has passed it | At the best price so far in that case, because only prices beyond it matter | `smiles_are_read_where_it_matters` |

@@ -6,7 +6,8 @@ use oxi_ito_math::ln;
 use oxi_ito_time::Date;
 
 use crate::bootstrap::WIDTH;
-use crate::contract::check_level;
+use crate::claim::{Payoff, Seen, Simulated};
+use crate::contract::{Contract, check_level};
 use crate::curve::View;
 use crate::engine::gradient;
 use crate::error::finite;
@@ -66,11 +67,11 @@ pub struct PairRisk {
 
 /// The terms that do not depend on the payoff.
 #[derive(Debug, Clone, PartialEq)]
-struct Terms {
-    names: Vec<String>,
-    expiry: Date,
-    quantity: f64,
-    discount_curve: Option<String>,
+pub(crate) struct Terms {
+    pub(crate) names: Vec<String>,
+    pub(crate) expiry: Date,
+    pub(crate) quantity: f64,
+    pub(crate) discount_curve: Option<String>,
     /// Strikes of the volatilities, if they were given.
     volatility_strikes: Option<Vec<f64>>,
 }
@@ -83,7 +84,28 @@ trait Several {
     fn volatility_strike(&self) -> Option<f64>;
 
     /// Expected payoff of one unit.
-    fn worth(&self, joint: &Joint) -> Worth;
+    fn worth(&self, joint: &Joint) -> Result<Worth>;
+
+    /// What one unit pays at these prices.
+    fn amount(&self, prices: &[f64]) -> f64;
+}
+
+/// Pays on several prices at expiry.
+struct OnSeveral<'a, O>(&'a O);
+
+impl<O: Several + Send + Sync> Payoff for OnSeveral<'_, O> {
+    fn pay(&self, seen: &Seen, paid: &mut [f64]) -> Result<()> {
+        let last = seen.days() - 1;
+        let all: Vec<&[f64]> = (0..seen.prices.len()).map(|i| seen.on(i, last)).collect();
+        let mut prices = vec![0.0; all.len()];
+        for (path, x) in paid.iter_mut().enumerate() {
+            for (price, own) in prices.iter_mut().zip(&all) {
+                *price = own[path];
+            }
+            *x = self.0.amount(&prices);
+        }
+        Ok(())
+    }
 }
 
 /// Everything about an option in one market.
@@ -100,7 +122,7 @@ struct Setting {
 }
 
 impl Terms {
-    fn new(names: Vec<String>, expiry: Date) -> Result<Self> {
+    pub(crate) fn new(names: Vec<String>, expiry: Date) -> Result<Self> {
         for (i, name) in names.iter().enumerate() {
             if names[..i].contains(name) {
                 return Err(Error::invalid(format!("{name:?} is given twice")));
@@ -132,6 +154,38 @@ impl Terms {
             }
         }
         Ok(first)
+    }
+
+    /// Row by row.
+    pub(crate) fn correlations(&self, market: &Market) -> Result<Vec<f64>> {
+        let n = self.names.len();
+        let mut correlations = vec![1.0; n * n];
+        for i in 0..n {
+            for j in 0..i {
+                let value = market.correlation(&self.names[j], &self.names[i])?;
+                correlations[i * n + j] = value;
+                correlations[j * n + i] = value;
+            }
+        }
+        Ok(correlations)
+    }
+
+    /// One contract for each underlying, of which the first has the quantity.
+    pub(crate) fn contracts(&self) -> Result<Vec<Contract>> {
+        let mut contracts: Vec<_> = (self.names.iter())
+            .map(|name| Contract::new(name, self.expiry))
+            .collect();
+        contracts[0].set_quantity(self.quantity)?;
+        Ok(contracts)
+    }
+
+    /// The curve for discounting and the day of payment.
+    pub(crate) fn payment(&self, market: &Market) -> Result<Option<(String, Date)>> {
+        let mut end = self.expiry;
+        for name in &self.names {
+            end = end.max(market.underlying(name)?.settlement(self.expiry)?);
+        }
+        Ok(Some((self.curve(market)?.to_owned(), end)))
     }
 
     fn strike(&self, i: usize, option: &impl Several) -> Option<f64> {
@@ -175,21 +229,14 @@ fn prepare(option: &impl Several, market: &Market) -> Result<Option<Setting>> {
         volatilities[i] = market.volatility(name, terms.expiry, terms.strike(i, option))?;
         deviations[i] = volatilities[i] * market.volatility_years(name, terms.expiry).sqrt();
     }
-    let mut correlations = vec![1.0; n * n];
-    for i in 0..n {
-        for j in 0..i {
-            let value = market.correlation(&terms.names[j], &terms.names[i])?;
-            correlations[i * n + j] = value;
-            correlations[j * n + i] = value;
-        }
-    }
+    let correlations = terms.correlations(market)?;
     let joint = Joint {
         forwards: forwards.iter().map(|f| f.value).collect(),
         deviations,
         correlations,
     };
     Ok(Some(Setting {
-        worth: option.worth(&joint),
+        worth: option.worth(&joint)?,
         scale: terms.quantity * market.curve(curve)?.discount(end)?,
         curve: curve.to_owned(),
         forwards,
@@ -415,6 +462,35 @@ macro_rules! several_methods {
             }
         }
 
+        impl Simulated for $name {
+            fn contracts(&self, _: &Market) -> Result<Vec<Contract>> {
+                self.terms.contracts()
+            }
+
+            fn strike(&self, i: usize, market: &Market) -> Result<Option<f64>> {
+                match self.terms.strike(i, self) {
+                    Some(strike) => Ok(Some(strike)),
+                    None => {
+                        let forward =
+                            market.option_forward(&self.terms.names[i], self.terms.expiry);
+                        forward.map(Some)
+                    }
+                }
+            }
+
+            fn correlations(&self, market: &Market) -> Result<Vec<f64>> {
+                self.terms.correlations(market)
+            }
+
+            fn payment(&self, market: &Market) -> Result<Option<(String, Date)>> {
+                self.terms.payment(market)
+            }
+
+            fn payoff<'a>(&'a self, _: &'a Market) -> Result<(Vec<i32>, Box<dyn Payoff + 'a>)> {
+                Ok((Vec::new(), Box::new(OnSeveral(self))))
+            }
+        }
+
         impl crate::Instrument for $name {
             fn npv(&self, market: &Market) -> Result<f64> {
                 npv(self, market)
@@ -427,7 +503,7 @@ macro_rules! several_methods {
     };
 }
 
-/// An option on the best or the worst of two prices, also called a rainbow option.
+/// An option on the best or the worst of several prices, also called a rainbow option.
 ///
 /// A call on the best of two pays $\max(\max(S_1, S_2) - K, 0)$ at expiry. The value is
 /// Stulz's closed form. Volatilities are read at the strike unless
@@ -498,6 +574,32 @@ impl RainbowOption {
         })
     }
 
+    /// One option bought on the highest of any number of prices, or on the lowest one if not
+    /// `is_best`.
+    ///
+    /// For more than two there is no closed form: use the
+    /// [`MonteCarloEngine`](crate::MonteCarloEngine).
+    pub fn of_many(
+        names: &[&str],
+        kind: OptionKind,
+        is_best: bool,
+        strike: f64,
+        expiry: Date,
+    ) -> Result<Self> {
+        let [first, second, ..] = names else {
+            return Err(Error::invalid(
+                "the best or worst price needs at least two underlyings",
+            ));
+        };
+        let two = Self::best_of(*first, *second, kind, strike, expiry)?;
+        let names = names.iter().map(|&name| name.to_owned()).collect();
+        Ok(Self {
+            terms: Terms::new(names, expiry)?,
+            is_best,
+            ..two
+        })
+    }
+
     /// Whether the higher price counts, rather than the lower one.
     pub fn is_best(&self) -> bool {
         self.is_best
@@ -515,8 +617,24 @@ impl Several for RainbowOption {
         (self.strike > 0.0).then_some(self.strike)
     }
 
-    fn worth(&self, joint: &Joint) -> Worth {
-        joint::best_or_worst(joint, self.kind, self.is_best, self.strike)
+    fn worth(&self, joint: &Joint) -> Result<Worth> {
+        if self.terms.names.len() != 2 {
+            return Err(Error::Unsupported(
+                "the best or worst of more than two prices needs the MonteCarloEngine".to_owned(),
+            ));
+        }
+        Ok(joint::best_or_worst(
+            joint,
+            self.kind,
+            self.is_best,
+            self.strike,
+        ))
+    }
+
+    fn amount(&self, prices: &[f64]) -> f64 {
+        let best = |a: f64, b: f64| if self.is_best { a.max(b) } else { a.min(b) };
+        let price = prices.iter().copied().reduce(best).unwrap_or(0.0);
+        (self.kind.sign() * (price - self.strike)).max(0.0)
     }
 }
 
@@ -615,8 +733,8 @@ impl Several for SpreadOption {
         None
     }
 
-    fn worth(&self, joint: &Joint) -> Worth {
-        match self.engine {
+    fn worth(&self, joint: &Joint) -> Result<Worth> {
+        Ok(match self.engine {
             SpreadEngine::BjerksundStensland => {
                 Spread::BjerksundStensland.worth(joint, self.kind, self.strike)
             }
@@ -627,7 +745,11 @@ impl Several for SpreadOption {
             SpreadEngine::Choi | SpreadEngine::Kirk => {
                 Spread::Kirk.worth(joint, self.kind, self.strike)
             }
-        }
+        })
+    }
+
+    fn amount(&self, prices: &[f64]) -> f64 {
+        (self.kind.sign() * (prices[0] - prices[1] - self.strike)).max(0.0)
     }
 }
 
@@ -720,7 +842,12 @@ impl Several for BasketOption {
         None
     }
 
-    fn worth(&self, joint: &Joint) -> Worth {
-        joint::basket(joint, self.kind, &self.weights, self.strike)
+    fn worth(&self, joint: &Joint) -> Result<Worth> {
+        Ok(joint::basket(joint, self.kind, &self.weights, self.strike))
+    }
+
+    fn amount(&self, prices: &[f64]) -> f64 {
+        let sum: f64 = prices.iter().zip(&self.weights).map(|(p, w)| p * w).sum();
+        (self.kind.sign() * (sum - self.strike)).max(0.0)
     }
 }

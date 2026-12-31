@@ -588,7 +588,8 @@ impl Claim {
                 }
             }
             // Values jump at a level only after a look, so the dividend comes first.
-            if is_last || event.look && self.knocked.as_ref().is_some_and(|k| !k.always) {
+            let always = self.knocked.as_ref().is_some_and(|k| k.always);
+            if if always { is_last } else { event.look } {
                 self.look(&mut values, event.drop);
             }
             if event.drop > 0.0 && self.exercise == Exercise::Always {

@@ -87,7 +87,11 @@ pub(crate) fn untouched<T: Real>(
             if drop > 0.0 && !is_last {
                 *values = mesh.dropped(values, drop);
             }
-            if is_last && (daily || drop > 0.0) || daily && step.event.look {
+            if if daily {
+                step.event.look
+            } else {
+                is_last && drop > 0.0
+            } {
                 look(level, values, drop);
             }
             if !daily {

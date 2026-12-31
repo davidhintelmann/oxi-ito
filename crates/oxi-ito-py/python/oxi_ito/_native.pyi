@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import date
 from typing import Any, Final, SupportsFloat, SupportsIndex, final
 
-__all__ = ["__version__", "AmericanOption", "Arbitrage", "AsianOption", "BarrierOption", "BasketOption", "BasketValue", "BermudanOption", "Bond", "BondRisk", "BondValue", "Calendar", "Deposit", "DepositValue", "DigitalOption", "EuropeanOption", "FiniteDifferences", "FloatingRateBond", "Fra", "FraValue", "FutureValue", "FxPair", "Index", "LookbackOption", "Market", "MonteCarlo", "OptionValue", "OvernightSwap", "PayoffOption", "QuantoRisk", "RainbowOption", "RateFuture", "Schedule", "SimulatedValue", "SpreadOption", "SwapValue", "TermSwap", "TermSwapValue", "TouchOption", "VarianceSwap", "black_price", "black_volatility", "ladder", "price_many", "scenarios", "year_fraction"]
+__all__ = ["__version__", "AmericanOption", "Arbitrage", "AsianOption", "BarrierOption", "BasketOption", "BasketValue", "BermudanOption", "Bond", "BondRisk", "BondValue", "Calendar", "Deposit", "DepositValue", "DigitalOption", "EuropeanOption", "FiniteDifferences", "FloatingRateBond", "Fra", "FraValue", "FutureValue", "FxPair", "Index", "LookbackOption", "Market", "MonteCarlo", "OptionValue", "OvernightSwap", "PathOption", "PayoffOption", "QuantoRisk", "RainbowOption", "RateFuture", "Schedule", "SimulatedGreeks", "SimulatedValue", "SpreadOption", "SwapValue", "TermSwap", "TermSwapValue", "TouchOption", "VarianceSwap", "black_price", "black_volatility", "ladder", "price_many", "scenarios", "year_fraction"]
 
 __version__: Final[str]
 
@@ -125,6 +125,9 @@ class AsianOption:
     """
     An option on the average price over given dates, paid at expiry.
 
+    Without a strike, the average is the strike of the price at expiry, and only `MonteCarlo`
+    can value the option.
+
     Prices on dates before the market date come from `Market.with_past_prices`. Today's
     price is the spot price, unless it is among them.
 
@@ -132,7 +135,7 @@ class AsianOption:
     must average for the option to be at the money. `finite_differences` with
     `local_volatility=True` uses the whole smile instead.
     """
-    def __new__(cls, /, underlying: str, kind: str, *, strike: SupportsFloat | SupportsIndex, expiry: date, dates: Sequence[date], average: str = "arithmetic", method: str = "choi", quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None, finite_differences: FiniteDifferences | None = None) -> AsianOption:
+    def __new__(cls, /, underlying: str, kind: str, *, expiry: date, dates: Sequence[date], strike: SupportsFloat | SupportsIndex | None = None, average: str = "arithmetic", method: str = "choi", quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None, finite_differences: FiniteDifferences | None = None) -> AsianOption:
         """
         Create an option.
 
@@ -186,9 +189,9 @@ class AsianOption:
         rate.
         """
     @property
-    def strike(self, /) -> float:
+    def strike(self, /) -> float | None:
         """
-        The strike.
+        The strike, or `None` if it is the average.
         """
     @property
     def underlying(self, /) -> str:
@@ -215,7 +218,7 @@ class BarrierOption:
     One volatility is used, that of the strike. With a pronounced smile, market prices
     differ.
     """
-    def __new__(cls, /, underlying: str, kind: str, knock: str, *, strike: SupportsFloat | SupportsIndex, expiry: date, lower: SupportsFloat | SupportsIndex | None = None, upper: SupportsFloat | SupportsIndex | None = None, rebate: SupportsFloat | SupportsIndex = 0.0, rebate_paid: str = "touch", watched: str = "continuously", quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None, finite_differences: FiniteDifferences | None = None, paid_in: str | None = None, fx: str | None = None, fx_rate: SupportsFloat | SupportsIndex = 1.0) -> BarrierOption:
+    def __new__(cls, /, underlying: str, kind: str, knock: str, *, strike: SupportsFloat | SupportsIndex, expiry: date, lower: SupportsFloat | SupportsIndex | None = None, upper: SupportsFloat | SupportsIndex | None = None, rebate: SupportsFloat | SupportsIndex = 0.0, rebate_paid: str = "touch", watched: str | Sequence[date] = "continuously", quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None, finite_differences: FiniteDifferences | None = None, paid_in: str | None = None, fx: str | None = None, fx_rate: SupportsFloat | SupportsIndex = 1.0) -> BarrierOption:
         """
         Create an option.
 
@@ -227,8 +230,10 @@ class BarrierOption:
         pays it at once with `rebate_paid="touch"` and at expiry with "expiry"; a knock-in
         always pays it at expiry.
 
-        Barriers are watched "continuously" or "daily". Daily means once each weekday, and
-        values are then approximate.
+        Barriers are watched "continuously", "daily" or on a list of dates. Daily means once
+        each weekday, and values are then approximate. Dates before the market date do not
+        count, and today counts only if it is on the list. A list is valued by finite
+        differences.
         """
     def __repr__(self, /) -> str: ...
     @property
@@ -310,9 +315,9 @@ class BarrierOption:
         Labels are those of `Market.volatility_quotes`.
         """
     @property
-    def watched(self, /) -> str:
+    def watched(self, /) -> str | list[date]:
         """
-        "continuously" or "daily".
+        "continuously", "daily" or the dates.
         """
 
 @final
@@ -1206,7 +1211,7 @@ class LookbackOption:
     `finite_differences`, which takes the whole smile into account and about 10
     milliseconds. With cash dividends, that happens by itself.
     """
-    def __new__(cls, /, underlying: str, kind: str, *, expiry: date, strike: SupportsFloat | SupportsIndex | None = None, extreme: SupportsFloat | SupportsIndex | None = None, watched: str = "continuously", quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None, finite_differences: FiniteDifferences | None = None) -> LookbackOption:
+    def __new__(cls, /, underlying: str, kind: str, *, expiry: date, strike: SupportsFloat | SupportsIndex | None = None, extreme: SupportsFloat | SupportsIndex | None = None, watched: str | Sequence[date] = "continuously", quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None, finite_differences: FiniteDifferences | None = None) -> LookbackOption:
         """
         Create an option.
 
@@ -1215,8 +1220,11 @@ class LookbackOption:
         the highest for a floating put and a fixed call. Without it, prices count from now
         on.
 
-        Prices are watched "continuously" or "daily". Daily means once each weekday. Values
-        in closed form are then approximate, and those by finite differences are not.
+        Prices are watched "continuously", "daily" or on a list of dates. Daily means once
+        each weekday. Values in closed form are then approximate, and those by finite
+        differences are not. A list is valued by finite differences. If the strike floats,
+        that needs a price that already counts, and `expiry` on the list. `MonteCarlo` needs
+        neither.
         """
     def __repr__(self, /) -> str: ...
     @property
@@ -1268,9 +1276,9 @@ class LookbackOption:
         Labels are those of `Market.volatility_quotes`.
         """
     @property
-    def watched(self, /) -> str:
+    def watched(self, /) -> str | list[date]:
         """
-        "continuously" or "daily".
+        "continuously", "daily" or the dates.
         """
 
 @final
@@ -1539,11 +1547,12 @@ class MonteCarlo:
     Every value comes with a standard error. A seed always gives the same result, to the
     last bit, on every platform and for any number of threads.
 
-    `EuropeanOption`, `DigitalOption` and `PayoffOption` can be simulated, unless they can be
-    exercised before expiry. The function of a `PayoffOption` is called once for every 1,024
-    paths or fewer.
+    It takes `EuropeanOption`, `DigitalOption` and `PayoffOption` that cannot be exercised
+    before expiry, `AsianOption`, `RainbowOption`, `SpreadOption`, `BasketOption` and
+    `PathOption`, as well as `LookbackOption`, `BarrierOption` and `TouchOption` watched daily
+    or on given dates. Functions of your own are called once for every 1,024 paths or fewer.
     """
-    def __new__(cls, /, *, paths: SupportsIndex = 65536, seed: SupportsIndex = 42, standard_error: SupportsFloat | SupportsIndex | None = None, method: str = "sobol", local_volatility: bool = False, steps_per_year: SupportsIndex = 50) -> MonteCarlo:
+    def __new__(cls, /, *, paths: SupportsIndex = 65536, seed: SupportsIndex = 42, standard_error: SupportsFloat | SupportsIndex | None = None, method: str = "sobol", local_volatility: bool = False, steps_per_year: SupportsIndex = 50, greeks: bool = False) -> MonteCarlo:
         """
         Choose how to simulate.
 
@@ -1555,8 +1564,18 @@ class MonteCarlo:
         `method` is "sobol", for points that fill the space of paths evenly, or "random",
         for random numbers, whose error is usually larger. `local_volatility=True` uses the
         local volatility that agrees with the whole surface, in `steps_per_year` steps.
+
+        `greeks=True` also finds how the value changes, which takes several times as long.
+        The same paths are followed again after small moves of prices, volatilities and rates.
+        Payoffs that jump, such as those with barriers and all of `PathOption`, need larger
+        moves, and their Greeks are less exact: look at `greek_errors`.
         """
     def __repr__(self, /) -> str: ...
+    @property
+    def greeks(self, /) -> bool:
+        """
+        Whether it finds Greeks.
+        """
     @property
     def local_volatility(self, /) -> bool:
         """
@@ -1572,7 +1591,7 @@ class MonteCarlo:
         """
         Number of paths, or the most there can be with `standard_error`.
         """
-    def price(self, /, option: EuropeanOption | DigitalOption | PayoffOption, market: Market) -> SimulatedValue:
+    def price(self, /, option: EuropeanOption | DigitalOption | PayoffOption | AsianOption | LookbackOption | BarrierOption | TouchOption | RainbowOption | SpreadOption | BasketOption | PathOption, market: Market) -> SimulatedValue:
         """
         Value an option in a market.
         """
@@ -1692,6 +1711,51 @@ class OvernightSwap:
         """
 
 @final
+class PathOption:
+    """
+    An option with a payoff of your own on whole paths of prices, valued by `MonteCarlo`.
+
+    `payoff` is a function that takes a NumPy array of prices and returns an array of what one
+    option pays at expiry on each path. For one underlying the array has a row for each path
+    and a column for each date. For a list of underlyings it has a third axis for them. It is
+    called with up to 1,024 paths at once, possibly from several threads, and must return the
+    same amounts every time.
+
+    Prices on dates before the market date come from `Market.with_past_prices`. Today's price
+    is the spot price, unless it is among them. If volatility depends on the strike, local
+    volatility is used, because the option has no strike of its own.
+    """
+    def __new__(cls, /, underlying: str | Sequence[str], payoff: Callable[[npt.NDArray[np.float64]], npt.ArrayLike], *, dates: Sequence[date], expiry: date, quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None) -> PathOption:
+        """
+        Create an option.
+
+        `underlying` is a name or a list of names, in the order in which the function gets
+        them. `dates` are those whose prices it gets, in order. Other arguments are those of
+        `EuropeanOption`.
+        """
+    def __repr__(self, /) -> str: ...
+    @property
+    def dates(self, /) -> list[date]:
+        """
+        The dates whose prices the function gets, in order.
+        """
+    @property
+    def expiry(self, /) -> date:
+        """
+        The expiry date.
+        """
+    @property
+    def quantity(self, /) -> float:
+        """
+        Number of units.
+        """
+    @property
+    def underlyings(self, /) -> list[str]:
+        """
+        Names of the underlyings.
+        """
+
+@final
 class PayoffOption:
     """
     An option with a payoff of your own, valued by finite differences.
@@ -1774,10 +1838,10 @@ class QuantoRisk:
 @final
 class RainbowOption:
     """
-    An option on the best or the worst of two prices, also called a rainbow option.
+    An option on the best or the worst of several prices, also called a rainbow option.
 
     The value is Stulz's closed form. It needs the correlation of the two, from
-    `Market.with_correlation`.
+    `Market.with_correlation`. `of_many` takes more underlyings, for `MonteCarlo`.
     """
     def __new__(cls, /, first: str, second: str, kind: str, *, pick: str, strike: SupportsFloat | SupportsIndex, expiry: date, quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None, volatility_strikes: Mapping[str, float] | None = None) -> RainbowOption:
         """
@@ -1798,6 +1862,14 @@ class RainbowOption:
     def kind(self, /) -> str:
         """
         "call" or "put".
+        """
+    @staticmethod
+    def of_many(underlyings: Sequence[str], kind: str, *, pick: str, strike: SupportsFloat | SupportsIndex, expiry: date, quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None, volatility_strikes: Mapping[str, float] | None = None) -> RainbowOption:
+        """
+        Create an option on two or more underlyings.
+
+        There is no closed form for more than two: use `MonteCarlo`. Other arguments are
+        those for two.
         """
     @property
     def pick(self, /) -> str:
@@ -1915,11 +1987,58 @@ class Schedule:
         """
 
 @final
+class SimulatedGreeks:
+    """
+    How a simulated value moves with market data, for the whole quantity.
+
+    `delta`, `gamma`, `vega` and `dividend_rho` are dictionaries by underlying.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def delta(self, /) -> dict[str, float]:
+        """
+        Change in value per unit of each spot price.
+        """
+    @property
+    def dividend_rho(self, /) -> dict[str, float]:
+        """
+        Change in value per unit of each dividend yield, or of the rate of its dividend
+        curve.
+        """
+    @property
+    def gamma(self, /) -> dict[str, float]:
+        """
+        Change in each delta per unit of the same spot price.
+        """
+    @property
+    def rho(self, /) -> float:
+        """
+        Change in value per unit of interest rate, moving all curves on which the
+        underlyings grow and the discount curve together.
+        """
+    @property
+    def vega(self, /) -> dict[str, float]:
+        """
+        Change in value per unit of each volatility. Multiply by 0.01 for one percentage
+        point.
+        """
+
+@final
 class SimulatedValue:
     """
     The value of an option from a simulation, for the whole quantity.
     """
     def __repr__(self, /) -> str: ...
+    @property
+    def greek_errors(self, /) -> SimulatedGreeks | None:
+        """
+        The standard error of each Greek, or `None`.
+        """
+    @property
+    def greeks(self, /) -> SimulatedGreeks | None:
+        """
+        Greeks, or `None` unless they were asked for.
+        """
     @property
     def npv(self, /) -> float:
         """
@@ -2161,7 +2280,7 @@ class TouchOption:
     One volatility is used, that of the barrier, or of the geometric mean of two. With a
     pronounced smile, market prices differ.
     """
-    def __new__(cls, /, underlying: str, pays_on: str, *, expiry: date, lower: SupportsFloat | SupportsIndex | None = None, upper: SupportsFloat | SupportsIndex | None = None, payout: SupportsFloat | SupportsIndex | str = 1.0, paid: str | None = None, watched: str = "continuously", quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None, finite_differences: FiniteDifferences | None = None) -> TouchOption:
+    def __new__(cls, /, underlying: str, pays_on: str, *, expiry: date, lower: SupportsFloat | SupportsIndex | None = None, upper: SupportsFloat | SupportsIndex | None = None, payout: SupportsFloat | SupportsIndex | str = 1.0, paid: str | None = None, watched: str | Sequence[date] = "continuously", quantity: SupportsFloat | SupportsIndex = 1.0, discount_curve: str | None = None, finite_differences: FiniteDifferences | None = None) -> TouchOption:
         """
         Create an option.
 
@@ -2172,8 +2291,10 @@ class TouchOption:
         `paid` is "touch" for payment when a barrier is touched, which is usual for
         "one_touch", or "expiry". A "no_touch" option pays at expiry.
 
-        Barriers are watched "continuously" or "daily". Daily means once each weekday, and
-        values are then approximate.
+        Barriers are watched "continuously", "daily" or on a list of dates. Daily means once
+        each weekday, and values are then approximate. Dates before the market date do not
+        count, and today counts only if it is on the list. A list is valued by finite
+        differences.
         """
     def __repr__(self, /) -> str: ...
     @property
@@ -2236,9 +2357,9 @@ class TouchOption:
         Labels are those of `Market.volatility_quotes`.
         """
     @property
-    def watched(self, /) -> str:
+    def watched(self, /) -> str | list[date]:
         """
-        "continuously" or "daily".
+        "continuously", "daily" or the dates.
         """
 
 @final

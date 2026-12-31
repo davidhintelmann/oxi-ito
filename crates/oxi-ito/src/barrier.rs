@@ -9,7 +9,7 @@ use oxi_ito_math::Real;
 use oxi_ito_time::Date;
 
 use crate::black::black;
-use crate::contract::{Contract, Formula, Terms, check_level, option_methods};
+use crate::contract::{Contract, Formula, Terms, check_level, option_methods, watch_methods};
 use crate::error::finite;
 use crate::finite_difference::{Gridded, Levels, Part, Profile};
 use crate::quanto::quanto_methods;
@@ -91,13 +91,18 @@ impl Barrier {
     }
 
     /// The levels, with what is paid on a touch as a constant and a slope.
-    fn levels(&self, paid: (f64, f64)) -> Levels {
+    fn levels(&self, contract: &Contract, paid: (f64, f64)) -> Levels {
         Levels {
             lower: self.lower,
             upper: self.upper,
-            daily: self.daily,
+            daily: self.daily || contract.watched.is_some(),
+            today: None,
             paid,
         }
+    }
+
+    pub(crate) fn is_outside(&self, price: f64) -> bool {
+        self.lower.is_some_and(|l| price <= l) || self.upper.is_some_and(|u| price >= u)
     }
 
     /// The price as a walk between the levels.
@@ -356,13 +361,15 @@ impl BarrierOption {
 }
 
 option_methods!(BarrierOption);
+watch_methods!(BarrierOption);
 quanto_methods!(BarrierOption);
 
 impl Gridded for BarrierOption {
     fn parts(&self) -> Vec<Part> {
         let payoff = Profile::vanilla(self.kind, self.strike);
-        let until =
-            |payoff: Profile, paid: f64| Part::until(payoff, self.barrier.levels((paid, 0.0)));
+        let until = |payoff: Profile, paid: f64| {
+            Part::until(payoff, self.barrier.levels(&self.contract, (paid, 0.0)))
+        };
         match (self.knock, self.at_expiry) {
             (Knock::Out, false) => vec![until(payoff, self.rebate)],
             // The rebate is certain, except that it is lost if no level is touched.
@@ -517,6 +524,7 @@ impl TouchOption {
 }
 
 option_methods!(TouchOption);
+watch_methods!(TouchOption);
 
 impl TouchOption {
     /// The level whose volatility counts.
@@ -534,12 +542,15 @@ impl Gridded for TouchOption {
     fn parts(&self) -> Vec<Part> {
         let (constant, slope) = self.payout.line();
         let paid = Profile::everywhere(constant, slope);
-        let untouched = Part::until(paid.clone(), self.barrier.levels((0.0, 0.0)));
+        let untouched = Part::until(
+            paid.clone(),
+            self.barrier.levels(&self.contract, (0.0, 0.0)),
+        );
         match (self.if_touched, self.at_expiry) {
             (false, _) => vec![untouched],
             (true, true) => vec![Part::new(paid), untouched.sold()],
             (true, false) => {
-                let levels = self.barrier.levels((constant, slope));
+                let levels = self.barrier.levels(&self.contract, (constant, slope));
                 vec![Part::until(Profile::everywhere(0.0, 0.0), levels)]
             }
         }

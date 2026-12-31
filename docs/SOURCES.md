@@ -182,6 +182,8 @@ and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
 | Sobol points | [sobol.rs](../crates/oxi-ito-math/src/sobol.rs) | S. Joe and F. Y. Kuo, [direction numbers](https://web.maths.unsw.edu.au/~fkuo/sobol/) (2008); J. Matousek, "On the L2-discrepancy for anchored boxes" (1998), for scrambling |
 | Inverse normal distribution | [normal.rs](../crates/oxi-ito-math/src/normal.rs) | M. J. Wichura, "Algorithm AS 241", Applied Statistics 37 (1988) |
 | Simulation | [simulation.rs](../crates/oxi-ito/src/simulation.rs) | A. B. Owen, "Monte Carlo variance of scrambled net quadrature" (1997); T. F. Chan and others, "Algorithms for computing the sample variance" (1983) |
+| Control for averages | [claim.rs](../crates/oxi-ito/src/claim.rs) | A. G. Z. Kemna and A. C. F. Vorst, "A pricing method for options based on average asset values", Journal of Banking and Finance 14 (1990), with W. Margrabe, "The value of an option to exchange one asset for another", Journal of Finance 33 (1978), for average strikes |
+| Simulated Greeks | [simulation.rs](../crates/oxi-ito/src/simulation.rs) | P. Glasserman, "Monte Carlo Methods in Financial Engineering" (2003), chapter 7. The size of the moves is original to oxi-ito |
 | Brownian bridge | [bridge.rs](../crates/oxi-ito/src/bridge.rs) | R. E. Caflisch, W. Morokoff and A. Owen, "Valuation of mortgage-backed securities using Brownian bridges" (1997) |
 | Steps with local volatility | [route.rs](../crates/oxi-ito/src/route.rs) | P. E. Kloeden and E. Platen, "Numerical Solution of Stochastic Differential Equations" (1992), section 15.1 |
 | Early exercise on a grid | [grid.rs](../crates/oxi-ito/src/grid.rs) | C. Reisinger and J. H. Witte, ["On the use of policy iteration as an easy way of pricing American options"](https://arxiv.org/abs/1012.4976), SIAM Journal on Financial Mathematics 3 (2012) |
@@ -200,6 +202,13 @@ and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
 
 ### Please check by hand
 
+- [ ] Simulated Greeks move prices by 5% of the standard deviation at expiry for payoffs that
+  jump, and by 10% or 20% for gammas. That is a choice of oxi-ito, in
+  [simulation.rs](../crates/oxi-ito/src/simulation.rs), and was only tested against finite
+  differences. The papers of Kemna and Vorst and of Margrabe, and Glasserman's book, were not
+  read; the formulas were derived again.
+- [ ] A correlation of two underlyings with local volatility holds for each step. Prices at
+  expiry are then slightly less correlated than that. Compare it with what your desk does.
 - [ ] Options on several underlyings read one volatility for each: at the forward for baskets
   and spreads, and at the strike for the best and worst of two. That is a choice of oxi-ito,
   in [basket.rs](../crates/oxi-ito/src/basket.rs), and has no source. Compare it with what

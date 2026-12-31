@@ -437,7 +437,7 @@ three = three.with_correlations(
 ```
 
 A basket pays on a weighted sum of prices, a spread option on the difference between two, and
-a rainbow option on the best or the worst of two:
+a rainbow option on the best or the worst:
 
 ```python
 year = date(2027, 3, 19)
@@ -582,8 +582,68 @@ Keep in mind:
   out of 10. `method="random"` uses random numbers.
 - The standard error covers chance only. With `local_volatility=True`, the length of the steps
   adds an error, usually below 0.01 for a price of 100. `steps_per_year` reduces it.
-- European options, digital options and payoffs of your own can be simulated so far, with cash
-  dividends, volatilities by strike and payment in another currency.
+- Barriers and lookback prices must be watched daily or on given dates.
+- Options that can be exercised early cannot be simulated yet.
+
+Some options have no other method. Without a strike, an Asian option takes the average as the
+strike of the price at expiry. A rainbow option can depend on more than two prices:
+
+```python
+simulate = oi.MonteCarlo()
+average_strike = oi.AsianOption("ACME", "call", expiry=last_weeks[-1], dates=last_weeks)
+print(simulate.price(average_strike, shares).npv)
+
+best = oi.RainbowOption.of_many(
+    ["ACME", "BOLT", "CORE"], "call", pick="best", strike=100, expiry=year
+)
+print(simulate.price(best, three).npv)
+```
+
+Barriers, touches and lookbacks can be watched on dates of your choice, by simulation or by
+finite differences:
+
+```python
+quarters = [date(2026, 6, 18), date(2026, 9, 18), date(2026, 12, 18), year]
+watched = oi.BarrierOption(
+    "ACME", "call", "out", strike=100, expiry=year, lower=80, watched=quarters
+)
+print(simulate.price(watched, shares).npv, watched.price(shares).npv)
+```
+
+With `local_volatility=True`, baskets take the whole smile of every underlying into account:
+
+```python
+print(oi.MonteCarlo(local_volatility=True, paths=16_384).price(basket, three).npv)
+```
+
+`PathOption` pays by a function of your own on whole paths. It gets an array with a row for each
+path and a column for each date, and returns one amount for each path:
+
+```python
+def cliquet(prices):
+    """Pays each quarter's return, between 0 and 5%, on 100."""
+    returns = prices[:, 1:] / prices[:, :-1] - 1
+    return 100 * np.clip(returns, 0, 0.05).sum(axis=1)
+
+own = oi.PathOption("ACME", cliquet, dates=[shares.as_of, *quarters], expiry=year)
+print(simulate.price(own, shares).npv)
+```
+
+With a list of underlyings, the array has a third axis for them, in the order of the list. The
+function gets up to 1,024 paths at once, so write it with NumPy operations on the whole array.
+It then takes less than twice as long as a built-in option.
+
+`greeks=True` also finds Greeks, each with its own standard error:
+
+```python
+value = oi.MonteCarlo(greeks=True).price(basket, three)
+print(value.greeks.delta, value.greek_errors.delta, value.greeks.rho)
+```
+
+They are exact up to chance for payoffs that do not jump. For digital, barrier and touch options
+and all of `PathOption`, they are less exact, most of all gamma: use more paths, and look at
+`greek_errors`. There is no theta. For that, or for any other change, value the option in the
+other market with the same seed, so that both values have the same chance in them.
 
 ## Price currency options
 

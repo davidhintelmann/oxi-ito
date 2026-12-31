@@ -64,7 +64,7 @@ fn smile() -> Volatility {
 }
 
 /// How many standard errors a simulated value is from another.
-fn off(value: oxi_ito::SimulatedValue, exact: f64) -> f64 {
+fn off(value: &oxi_ito::SimulatedValue, exact: f64) -> f64 {
     (value.npv - exact) / value.standard_error
 }
 
@@ -84,7 +84,7 @@ fn values_match_closed_forms() {
                     let value = engine.price(&option, &market).unwrap();
                     assert_eq!(value.paths, 65_536);
                     assert!(value.standard_error > 0.0);
-                    let off = off(value, exact);
+                    let off = off(&value, exact);
                     assert!(
                         off.abs() < 4.0,
                         "{name} {kind:?} {strike}: {value:?} {exact} {off}"
@@ -133,7 +133,7 @@ fn digital_and_own_payoffs() {
         let option = DigitalOption::new("S", Call, 105.0, expiry, payout).unwrap();
         let exact = option.price(&market).unwrap().npv;
         let value = MC().price(&option, &market).unwrap();
-        assert!(off(value, exact).abs() < 4.0, "{value:?} {exact}");
+        assert!(off(&value, exact).abs() < 4.0, "{value:?} {exact}");
     }
     let call = |strike| {
         let option = EuropeanOption::new("S", Call, strike, expiry).unwrap();
@@ -141,7 +141,7 @@ fn digital_and_own_payoffs() {
     };
     let option = PayoffOption::new("S", Arc::new(Capped), expiry);
     let value = MC().price(&option, &market).unwrap();
-    assert!(off(value, call(100.0) - call(120.0)).abs() < 4.0);
+    assert!(off(&value, call(100.0) - call(120.0)).abs() < 4.0);
 }
 
 #[test]
@@ -193,7 +193,7 @@ fn standard_errors_are_right() {
             "{mean} {actual}"
         );
         assert!((claimed / actual - 1.0).abs() < 0.1, "{claimed} {actual}");
-        let share = average(&|v| f64::from(u8::from(off(*v, exact).abs() < 2.0)));
+        let share = average(&|v| f64::from(u8::from(off(v, exact).abs() < 2.0)));
         assert!(share > often, "{share}");
     }
 }
@@ -234,7 +234,7 @@ fn payouts_in_another_currency() {
         let option = option.paid_in(Currency::Eur, "EURUSD", 1.0).unwrap();
         let exact = option.price(&market).unwrap().npv;
         let value = MC().price(&option, &market).unwrap();
-        assert!(off(value, exact).abs() < 4.0, "{value:?} {exact}");
+        assert!(off(&value, exact).abs() < 4.0, "{value:?} {exact}");
         let local = MC()
             .with_local_volatility()
             .price(&option, &market)
@@ -252,7 +252,7 @@ fn payouts_in_another_currency() {
         .unwrap();
     let exact = rate.price(&market).unwrap().npv;
     let value = MC().price(&rate, &market).unwrap();
-    assert!(off(value, exact).abs() < 4.0, "{value:?} {exact}");
+    assert!(off(&value, exact).abs() < 4.0, "{value:?} {exact}");
 }
 
 #[test]

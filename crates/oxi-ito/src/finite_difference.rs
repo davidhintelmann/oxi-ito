@@ -11,7 +11,7 @@ use oxi_ito_math::{Dual, Real, Spline, brent};
 use oxi_ito_time::{Date, DayCount};
 
 use crate::bootstrap::WIDTH;
-use crate::contract::{Contract, is_weekday};
+use crate::contract::Contract;
 use crate::course::{Course, Extreme, POINTS, slope_at, untouched};
 use crate::curve::View;
 use crate::engine::gradient;
@@ -275,11 +275,18 @@ pub(crate) struct Levels {
     pub(crate) lower: Option<f64>,
     pub(crate) upper: Option<f64>,
     pub(crate) daily: bool,
+    /// If dates were given, whether today is one of them.
+    pub(crate) today: Option<bool>,
     /// What is paid on a touch: a constant and a slope in the price.
     pub(crate) paid: (f64, f64),
 }
 
 impl Levels {
+    /// Whether today's price can touch them.
+    fn counts_now(&self) -> bool {
+        self.today.unwrap_or(!self.daily)
+    }
+
     fn is_outside(&self, price: f64) -> bool {
         self.lower.is_some_and(|l| price <= l) || self.upper.is_some_and(|u| price >= u)
     }
@@ -419,7 +426,7 @@ pub(crate) trait Gridded {
 ///   single strike, so they always use local volatility on surfaces that depend on the
 ///   strike.
 /// - Barriers and extremes watched daily are looked at at the end of every weekday after today.
-///   Holidays are not left out.
+///   Holidays are not left out. Give dates to look on these only.
 ///
 /// # Method
 ///
@@ -564,6 +571,14 @@ pub(crate) struct Source<'a, T> {
     pull: T,
 }
 
+/// A move of all rates, dividend yields and volatilities.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct Shift {
+    pub(crate) rates: f64,
+    pub(crate) dividends: f64,
+    pub(crate) volatility: f64,
+}
+
 /// A grid solution.
 struct Outcome<T> {
     value: T,
@@ -661,6 +676,9 @@ impl<'a> Job<'a> {
             }
         }
         let (mut parts, course) = (option.parts(), option.course(market)?);
+        for levels in parts.iter_mut().filter_map(|p| p.levels.as_mut()) {
+            levels.today = contract.watches_today(market);
+        }
         if let Some(Course::Extreme(e)) = &course {
             parts.push(Part::new(Profile::everywhere(e.line.0, e.line.1)));
         }
@@ -961,8 +979,8 @@ impl<'a> Job<'a> {
         let is_daily = |p: &Part| p.levels.as_ref().is_some_and(|l| l.daily);
         let extreme = self.extreme().is_some_and(|e| e.daily);
         if extreme || self.parts.iter().any(is_daily) {
-            let today = self.market.as_of().unix_days();
-            for day in (1..self.days).filter(|d| is_weekday(today + d)) {
+            let looks = self.contract.looks(self.market, true)?;
+            for day in looks.into_iter().filter(|&d| d > 0) {
                 events.entry(day).or_default().look = true;
             }
         }
@@ -1271,7 +1289,7 @@ impl<'a> Job<'a> {
         drops.extend(Some(last_drop).filter(|&d| d > 0.0));
         for part in &self.parts {
             let levels = part.levels.as_ref();
-            if let Some(levels) = levels.filter(|l| !l.daily && l.is_outside(spot)) {
+            if let Some(levels) = levels.filter(|l| l.counts_now() && l.is_outside(spot)) {
                 outcome.value += T::from((levels.paid.0 + levels.paid.1 * spot) * part.sign);
                 outcome.delta += levels.paid.1 * part.sign;
                 continue;
@@ -1353,7 +1371,7 @@ impl<'a> Job<'a> {
             let paid = part
                 .levels
                 .as_ref()
-                .filter(|l| l.is_outside(spot))
+                .filter(|l| l.today != Some(false) && l.is_outside(spot))
                 .map(|l| l.paid);
             let (value, slope) = match paid {
                 Some((constant, slope)) => (constant + slope * spot, slope),
@@ -1383,12 +1401,25 @@ impl<'a> Job<'a> {
     }
 
     pub(crate) fn plain(&self) -> Source<'_, f64> {
-        let rate = self.underlying.dividend_yield().unwrap_or(0.0);
+        self.moved(Shift::default())
+    }
+
+    /// Market data after a shift.
+    pub(crate) fn moved(&self, by: Shift) -> Source<'_, f64> {
+        let rate = self.underlying.dividend_yield().unwrap_or(0.0) + by.dividends;
         Source {
-            discount: Box::new(|i, time| self.market.curve(self.curves[i])?.discount_at(time)),
+            discount: Box::new(move |i, time| {
+                let value = self.market.curve(self.curves[i])?.discount_at(time)?;
+                let more = if i == 1 { by.dividends } else { by.rates };
+                Ok(if more == 0.0 {
+                    value
+                } else {
+                    value * exp(-more * time)
+                })
+            }),
             kept: Box::new(move |years| exp(-rate * years)),
             quotes: self.surface.values().to_vec(),
-            shift: 0.0,
+            shift: by.volatility,
             lift: false,
             pull: self.pull_size(),
         }

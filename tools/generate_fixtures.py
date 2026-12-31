@@ -1182,6 +1182,61 @@ def averages_and_extremes():
     return {"as_of": today.ISO(), "asian": asians, "lookback": lookbacks, "variance_swaps": swaps}
 
 
+def simulated():
+    """Options without a closed form in oxi-ito: average strikes, and the best of three."""
+    today = ql.Date(16, 3, 2026)
+    ql.Settings.instance().evaluationDate = today
+    a365, null = ql.Actual365Fixed(), ql.NullCalendar()
+
+    def process(spot, rate, dividend, vol):
+        return ql.BlackScholesMertonProcess(
+            ql.QuoteHandle(ql.SimpleQuote(spot)),
+            ql.YieldTermStructureHandle(ql.FlatForward(today, dividend, a365)),
+            ql.YieldTermStructureHandle(ql.FlatForward(today, rate, a365)),
+            ql.BlackVolTermStructureHandle(ql.BlackConstantVol(today, null, vol, a365)))
+
+    sides = (("call", ql.Option.Call), ("put", ql.Option.Put))
+    dates = [today + 30 * i for i in range(1, 11)]
+    exercise = ql.EuropeanExercise(dates[-1])
+    strikes = []
+    for rate, dividend, vol in ((0.04, 0.0, 0.25), (0.01, 0.05, 0.6)):
+        model = process(100.0, rate, dividend, vol)
+        for kind, side in sides:
+            payoff = ql.PlainVanillaPayoff(side, 100.0)  # The engines ignore this strike.
+            geometric = ql.DiscreteAveragingAsianOption(
+                ql.Average.Geometric, 1.0, 0, dates, payoff, exercise)
+            geometric.setPricingEngine(
+                ql.AnalyticDiscreteGeometricAverageStrikeAsianEngine(model))
+            arithmetic = ql.DiscreteAveragingAsianOption(
+                ql.Average.Arithmetic, 0.0, 0, dates, payoff, exercise)
+            arithmetic.setPricingEngine(ql.MCPRDiscreteArithmeticASEngine(
+                model, requiredSamples=100_000, seed=42, antitheticVariate=True))
+            strikes.append({"rate": rate, "dividend_yield": dividend, "volatility": vol,
+                            "kind": kind, "geometric": geometric.NPV(),
+                            "arithmetic": arithmetic.NPV(),
+                            "arithmetic_error": arithmetic.errorEstimate()})
+
+    spots, volatilities, pairs = [100.0, 95.0, 105.0], [0.25, 0.35, 0.2], [0.4, 0.2, -0.3]
+    matrix = ql.Matrix(3, 3, 1.0)
+    for (i, j), rho in zip(((0, 1), (0, 2), (1, 2)), pairs):
+        matrix[i][j] = matrix[j][i] = rho
+    model = ql.StochasticProcessArray(
+        [process(s, 0.04, 0.015, v) for s, v in zip(spots, volatilities)], matrix)
+    several = []
+    for pick, make in (("best", ql.MaxBasketPayoff), ("worst", ql.MinBasketPayoff)):
+        for kind, side in sides:
+            option = ql.BasketOption(make(ql.PlainVanillaPayoff(side, 100.0)), exercise)
+            option.setPricingEngine(ql.MCPREuropeanBasketEngine(
+                model, timeSteps=1, requiredSamples=200_000, seed=42, antitheticVariate=True))
+            several.append({"pick": pick, "kind": kind, "npv": option.NPV(),
+                            "error": option.errorEstimate()})
+    return {"as_of": today.ISO(), "expiry": dates[-1].ISO(), "dates": [d.ISO() for d in dates],
+            "average_strikes": strikes,
+            "three": {"rate": 0.04, "dividend_yield": 0.015, "spots": spots,
+                      "volatilities": volatilities, "correlations": pairs, "strike": 100.0,
+                      "values": several}}
+
+
 def sobol():
     """Checksums of Sobol points in 1,024 dimensions, the first ones and some late ones."""
     result = {}
@@ -1331,7 +1386,8 @@ def main():
     for build in (calendars, day_counts, advances, schedules, general_schedules, flat, bootstrap,
                   indexes, overnight, curves, money_market, bonds, european_options,
                   volatility_surfaces, digital_and_barrier_options, american_options,
-                  finite_differences, averages_and_extremes, several_underlyings, sobol):
+                  finite_differences, averages_and_extremes, several_underlyings, simulated,
+                  sobol):
         path = OUT / f"{build.__name__}.json"
         data = {"quantlib_version": ql.__version__, "script": "tools/generate_fixtures.py",
                 "data": build()}

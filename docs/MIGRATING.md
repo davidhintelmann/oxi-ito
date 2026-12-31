@@ -1,3 +1,10 @@
+# Moving from 0.3 to 0.4
+
+Python code written for 0.3 runs unchanged. The `strike` of an `AsianOption` can be `None`, but
+only if you create one without it.
+
+In Rust, `AsianOption::strike` returns an `Option`, which is `None` if the average is the strike.
+
 # Moving from 0.2 to 0.3
 
 Python code written for 0.2 runs unchanged.

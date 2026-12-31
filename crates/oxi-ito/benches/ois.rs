@@ -275,6 +275,20 @@ fn benches(c: &mut Criterion) {
     c.bench_function("the same with local volatility", |b| {
         b.iter(|| local.price(black_box(&option), &by_delta).unwrap())
     });
+    let watch: Vec<Date> = (1..=12).map(|i| today.add_days(30 * i).unwrap()).collect();
+    let average = AsianOption::new("ACME", OptionKind::Call, 105.0, watch[11], &watch).unwrap();
+    c.bench_function(
+        "simulate an average of 12 prices, 65,536 Sobol paths",
+        |b| b.iter(|| simulation.price(black_box(&average), &by_delta).unwrap()),
+    );
+    c.bench_function("the same with Greeks", |b| {
+        b.iter(|| {
+            simulation
+                .with_greeks()
+                .price(black_box(&average), &by_delta)
+                .unwrap()
+        })
+    });
     let price = black_price(OptionKind::Call, 100.0, 105.0, 0.2, 1.0, 0.98).unwrap();
     c.bench_function("Black's formula", |b| {
         b.iter(|| black_price(OptionKind::Call, 100.0, black_box(105.0), 0.2, 1.0, 0.98))
