@@ -13,6 +13,8 @@ use oxi_ito_math::{exp, exp_all, ln};
 use crate::Result;
 use crate::finite_difference::{Job, Known, Source};
 use crate::grid::{Event, Spread};
+use crate::heston;
+use crate::swing::Leap;
 
 /// How the price gets from one moment to the next.
 ///
@@ -36,6 +38,31 @@ enum Variance {
     Same(f64),
     /// By the logarithm of the varying part over its forward.
     Local(Table),
+    /// Random itself.
+    Random(Leap),
+}
+
+/// Where some paths are.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct States {
+    /// The varying part of the price, or its logarithm over the forward.
+    prices: Vec<f64>,
+    /// The variance of each path, or nothing if it is not random.
+    pub(crate) variances: Vec<f64>,
+}
+
+impl States {
+    /// Keeps only some paths.
+    pub(crate) fn retain(&mut self, keep: &[bool]) {
+        for own in [&mut self.prices, &mut self.variances] {
+            let mut keep = keep.iter();
+            own.retain(|_| keep.next().is_some_and(|&x| x));
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.prices.len()
+    }
 }
 
 /// A function given at evenly spaced places, and constant beyond them.
@@ -71,6 +98,8 @@ pub(crate) struct Route {
     pub(crate) times: Vec<f64>,
     /// Forward of the varying part at the end of each stage.
     pub(crate) forwards: Vec<f64>,
+    /// The variance today, if it is random.
+    variance: Option<f64>,
 }
 
 /// Days on which stages have to end, and whether they need steps in between.
@@ -78,8 +107,10 @@ pub(crate) struct Route {
 pub(crate) struct Timetable {
     /// All dividends, dates to look at and expiry.
     days: BTreeSet<i32>,
-    /// About how many stages there are in a year, if any price has local volatility.
+    /// About how many stages there are in a year, if any price has local volatility or a
+    /// random variance.
     per_year: Option<usize>,
+    is_local: bool,
 }
 
 impl Timetable {
@@ -92,7 +123,8 @@ impl Timetable {
         let is_local = jobs.iter().any(Job::uses_local);
         Ok(Self {
             days,
-            per_year: is_local.then_some(per_year),
+            per_year: (is_local || jobs.iter().any(Job::is_random)).then_some(per_year),
+            is_local,
         })
     }
 }
@@ -108,7 +140,11 @@ impl Job<'_> {
             stages: Vec::new(),
             times: Vec::new(),
             forwards: Vec::new(),
+            variance: None,
         };
+        if self.is_random() {
+            route.variance = Some(self.swing(source)?.now);
+        }
         if self.days <= 0 {
             return Ok(route);
         }
@@ -117,7 +153,8 @@ impl Job<'_> {
             events.entry(day).or_default();
         }
         let moments = match table.per_year {
-            Some(_) => self.moments(&events, 4),
+            Some(_) if table.is_local => self.moments(&events, 4),
+            Some(per_year) => evenly(&events, per_year),
             None => events.iter().map(|(&d, &e)| (f64::from(d), e)).collect(),
         };
         // Local volatility changes fastest at the start, so stages are shorter there.
@@ -130,12 +167,14 @@ impl Job<'_> {
         for (i, &(day, _)) in moments.iter().enumerate() {
             let is_event = day == day.floor() && events.contains_key(&(day as i32));
             let next = moments.get(i + 1).map_or(f64::INFINITY, |m| goal(m.0));
-            if is_event || next - goal(begun) > 1.0 {
+            if !table.is_local || is_event || next - goal(begun) > 1.0 {
                 ends.push(i);
                 begun = day;
             }
         }
-        if self.uses_local() {
+        if self.is_random() {
+            self.random_stages(source, &moments, &ends, &known, &mut route)?;
+        } else if self.uses_local() {
             self.local_stages(source, &moments, &ends, &events, &known, &mut route)?;
         } else {
             self.plain_stages(source, &moments, &ends, &known, &mut route)?;
@@ -195,6 +234,35 @@ impl Job<'_> {
         Ok(())
     }
 
+    fn random_stages(
+        &self,
+        source: &Source<f64>,
+        moments: &[(f64, Event)],
+        ends: &[usize],
+        known: &Known<f64>,
+        route: &mut Route,
+    ) -> Result<()> {
+        let swing = self.swing(source)?;
+        let quotes = [swing.now, swing.speed, swing.level, swing.size, 0.0];
+        let (mut years, mut growth, mut variance) = (0.0, 1.0, 0.0);
+        for &i in ends {
+            let day = moments[i].0;
+            let next_growth = self.growth(source, day)?;
+            let next_years = self.years(day)?;
+            let next = heston::expected_variance(&quotes, next_years);
+            let leap = Leap::new(&swing, next_years - years, next - variance);
+            route.stages.push(Stage {
+                day,
+                growth: next_growth / growth,
+                spread: Variance::Random(leap),
+                drop: 0.0,
+                floor: self.split(known, next_growth, day, true).1,
+            });
+            (years, growth, variance) = (next_years, next_growth, next);
+        }
+        Ok(())
+    }
+
     fn local_stages(
         &self,
         source: &Source<f64>,
@@ -247,6 +315,26 @@ impl Job<'_> {
     }
 }
 
+/// Moments between events that are at most a share of a year apart.
+fn evenly(events: &BTreeMap<i32, Event>, per_year: usize) -> Vec<(f64, Event)> {
+    let last = events.keys().next_back().copied().unwrap_or(0);
+    // At least eight up to expiry.
+    let longest = (365.0 / per_year as f64).min(f64::from(last) / 8.0);
+    let mut moments = Vec::new();
+    let mut start = 0.0;
+    for (&day, &event) in events {
+        let end = f64::from(day);
+        let count = ((end - start) / longest).ceil().max(1.0) as usize;
+        for i in 1..count {
+            let share = i as f64 / count as f64;
+            moments.push((start + (end - start) * share, Event::default()));
+        }
+        moments.push((end, event));
+        start = end;
+    }
+    moments
+}
+
 /// Adds up variances given at uneven places, on places that are even.
 fn table(slices: &[Vec<(f64, f64)>], pull: f64) -> Table {
     const COUNT: usize = 400;
@@ -297,6 +385,7 @@ impl Route {
         let one = |stage: &Stage| match &stage.spread {
             Variance::Same(variance) => *variance,
             Variance::Local(table) => table.at(0.0),
+            Variance::Random(leap) => leap.expected,
         };
         self.stages.iter().map(one).sum::<f64>().sqrt()
     }
@@ -306,63 +395,96 @@ impl Route {
         (price - self.stages[stage].floor) / (self.forwards[stage] * lift) - 1.0
     }
 
-    /// Whether the state of a path is a logarithm.
-    fn is_local(&self) -> bool {
-        matches!(
-            self.stages.first(),
-            Some(Stage {
-                spread: Variance::Local(_),
-                ..
-            })
-        )
+    /// Whether the average of the price is its forward, on every day from every state before.
+    pub(crate) fn is_fair(&self) -> bool {
+        self.stages.iter().all(|stage| match &stage.spread {
+            Variance::Same(_) => stage.drop == 0.0,
+            Variance::Local(_) => false,
+            Variance::Random(leap) => leap.is_fair(),
+        })
     }
 
-    /// The state of a path today: the varying part, or its logarithm over the forward.
-    pub(crate) fn begin(&self, lift: f64) -> f64 {
-        match (self.is_local(), lift == 1.0) {
+    /// Whether the variance is random, which takes a draw of its own.
+    pub(crate) fn is_random(&self) -> bool {
+        self.variance.is_some()
+    }
+
+    /// Whether the state of a path is a logarithm.
+    fn is_logarithm(&self) -> bool {
+        let is_plain = |stage: &Stage| matches!(stage.spread, Variance::Same(_));
+        self.stages.first().is_some_and(|stage| !is_plain(stage))
+    }
+
+    /// The states of `width` paths today.
+    pub(crate) fn begin(&self, lift: f64, width: usize) -> States {
+        let price = match (self.is_logarithm(), lift == 1.0) {
             (true, true) => 0.0,
             (true, false) => ln(lift),
             (false, _) => self.spot * lift,
+        };
+        self.states(price, self.variance, width)
+    }
+
+    fn states(&self, price: f64, variance: Option<f64>, width: usize) -> States {
+        States {
+            prices: vec![price; width],
+            variances: variance.map_or_else(Vec::new, |v| vec![v; width]),
         }
     }
 
-    /// The state of a path from its price at the end of a stage.
-    pub(crate) fn resume(&self, stage: usize, price: f64) -> f64 {
+    /// The states of `width` paths that start from the price and the variance of one path at the
+    /// end of a stage.
+    pub(crate) fn resume(
+        &self,
+        stage: usize,
+        price: f64,
+        variance: Option<f64>,
+        width: usize,
+    ) -> States {
         let rest = price - self.stages[stage].floor;
-        if self.is_local() {
+        let state = if self.is_logarithm() {
             ln((rest / self.forwards[stage]).max(1e-300))
         } else {
             rest.max(0.0)
-        }
+        };
+        self.states(state, variance, width)
     }
 
     /// Follows paths through all stages, from a varying part that is larger today by the
     /// factor `lift`. `moves` holds a normal draw of each of `width` paths for one stage
-    /// after another. `see` is given prices at the end of every stage, after any dividend.
+    /// after another, and `own` those of a random variance. `see` is given prices and variances
+    /// at the end of every stage, after any dividend.
     pub(crate) fn walk(
         &self,
         lift: f64,
         moves: &[f64],
+        own: &[f64],
         width: usize,
-        mut see: impl FnMut(usize, &[f64]),
+        mut see: impl FnMut(usize, &[f64], &[f64]),
     ) {
-        let mut state = vec![self.begin(lift); width];
+        let mut states = self.begin(lift, width);
         let mut prices = vec![0.0; width];
         for i in 0..self.stages.len() {
-            self.step(
-                i,
-                &moves[i * width..(i + 1) * width],
-                &mut state,
-                &mut prices,
-            );
-            see(i, &prices);
+            let part = i * width..(i + 1) * width;
+            let own = own.get(part.clone()).unwrap_or(&[]);
+            self.step(i, &moves[part], own, &mut states, &mut prices);
+            see(i, &prices, &states.variances);
         }
     }
 
     /// Takes the states of paths through one stage with a normal draw for each, and gives the
     /// prices at its end.
-    pub(crate) fn step(&self, i: usize, z: &[f64], state: &mut [f64], prices: &mut [f64]) {
+    /// A random variance needs further draws of its `own`.
+    pub(crate) fn step(
+        &self,
+        i: usize,
+        z: &[f64],
+        own: &[f64],
+        states: &mut States,
+        prices: &mut [f64],
+    ) {
         let stage = &self.stages[i];
+        let state = &mut states.prices[..];
         match &stage.spread {
             Variance::Same(variance) => {
                 let root = variance.sqrt();
@@ -390,13 +512,24 @@ impl Route {
                         + 0.25 * (up + down + 2.0 * b) * z
                         + 0.25 * (up - down) * (z * z - 1.0);
                 }
-                prices.copy_from_slice(state);
-                exp_all(prices);
-                let forward = self.forwards[i];
-                for p in prices.iter_mut() {
-                    *p = forward * *p + stage.floor;
-                }
+                self.raise(i, state, prices);
             }
+            Variance::Random(leap) => {
+                let paths = state.iter_mut().zip(&mut states.variances);
+                for ((x, v), (&z, &own)) in paths.zip(z.iter().zip(own)) {
+                    (*x, *v) = leap.step(*x, *v, z, own);
+                }
+                self.raise(i, state, prices);
+            }
+        }
+    }
+    /// Prices from their logarithms over the forward at the end of a stage.
+    fn raise(&self, stage: usize, logarithms: &[f64], prices: &mut [f64]) {
+        prices.copy_from_slice(logarithms);
+        exp_all(prices);
+        let (forward, floor) = (self.forwards[stage], self.stages[stage].floor);
+        for p in prices.iter_mut() {
+            *p = forward * *p + floor;
         }
     }
 }

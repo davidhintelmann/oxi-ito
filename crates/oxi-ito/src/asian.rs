@@ -241,7 +241,11 @@ impl Path for AsianOption {
         let name = &self.contract.underlying;
         let as_of = market.as_of();
         if self.last_date() > as_of {
-            refuse_model(market, name, "options on an average have no closed form")?;
+            refuse_model(
+                market,
+                name,
+                "options on averages need the MonteCarloEngine",
+            )?;
         }
         if self.sees_cash(market)? {
             return self.outlook_with_cash(market);

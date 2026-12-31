@@ -1771,8 +1771,41 @@ def test_heston():
         for k in (99.999, 100.001)
     ]
     assert digital.price(market).npv == pytest.approx((around[0] - around[1]) / 0.002, abs=1e-7)
-    with pytest.raises(oi.UnsupportedError, match="Heston"):
-        oi.AmericanOption("ACME", "put", strike=100, expiry=expiry).price(market)
+
+def test_heston_on_paths():
+    market, _ = heston_market()
+    expiry = date(2003, 7, 5)
+    european = oi.EuropeanOption("ACME", "call", strike=100, expiry=expiry)
+    exact = european.price(market)
+    simulated = oi.MonteCarlo(greeks=True).price(european, market)
+    assert abs(simulated.npv - exact.npv) < 4.5 * simulated.standard_error
+    near = abs(simulated.greeks.delta["ACME"] - exact.delta)
+    assert near < 4.5 * simulated.greek_errors.delta["ACME"]
+
+    put = oi.EuropeanOption("ACME", "put", strike=100, expiry=expiry).price(market).npv
+    american = oi.AmericanOption("ACME", "put", strike=100, expiry=expiry)
+    value = american.price(market)
+    assert put < value.npv < put + 1
+    simulated = oi.MonteCarlo(paths=16_384).price(american, market)
+    assert simulated.npv == pytest.approx(value.npv, abs=0.1)
+    slopes = american.volatility_sensitivities(market)
+    assert slopes.keys() == market.volatility_quotes("ACME").keys()
+
+    def barrier(knock):
+        option = oi.BarrierOption("ACME", "call", knock, strike=100, expiry=expiry, lower=85)
+        return option.price(market).npv
+
+    assert barrier("in") + barrier("out") == pytest.approx(exact.npv, abs=0.01)
+    dates = [date(2002, 10, 4), date(2003, 1, 3), expiry]
+    average = oi.AsianOption("ACME", "call", strike=100, expiry=expiry, dates=dates)
+    assert 0 < oi.MonteCarlo(paths=16_384).price(average, market).npv < exact.npv
+    with pytest.raises(oi.UnsupportedError, match="MonteCarlo"):
+        average.price(market)
+
+    jumpy, _ = heston_market(oi.Jumps(per_year=0.5, mean=-0.1, deviation=0.15))
+    for attempt in (american.price, lambda m: oi.MonteCarlo().price(european, m)):
+        with pytest.raises(oi.UnsupportedError, match="jumps"):
+            attempt(jumpy)
 
 
 def test_heston_with_cash_dividends():

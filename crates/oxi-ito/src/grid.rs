@@ -184,6 +184,11 @@ impl Mesh {
         self.prices.len()
     }
 
+    /// Weights of the first and second derivative at a node.
+    pub(crate) fn differences(&self, i: usize) -> ([f64; 3], [f64; 3]) {
+        (self.first[i], self.second[i])
+    }
+
     /// The range of prices closer to a node than to any other.
     pub(crate) fn cell(&self, i: usize) -> (f64, f64) {
         let p = &self.prices;
@@ -291,7 +296,7 @@ pub(crate) struct Step<T> {
 }
 
 /// What happens at a moment, in this order.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct Event {
     /// The price falls by a cash dividend.
     pub(crate) drop: f64,
@@ -534,7 +539,7 @@ fn choose(rows: &Rows<f64>, right: &[f64], claim: &Claim, best: &mut [bool]) {
 
 impl Claim {
     /// The value at a node that is always beyond a level.
-    fn fixed(&self, i: usize) -> Option<f64> {
+    pub(crate) fn fixed(&self, i: usize) -> Option<f64> {
         let k = self.knocked.as_ref()?;
         (k.always && k.share[i] >= 1.0).then_some(k.value[i])
     }
@@ -578,35 +583,57 @@ impl Claim {
         let mut values: Vec<T> = self.payoff.iter().map(|&x| T::from(x)).collect();
         let mut best = vec![false; values.len()];
         for (k, step) in steps.iter().enumerate().rev() {
-            let (event, is_last) = (step.event, k + 1 == steps.len());
-            if !is_last {
-                if event.exercise && self.exercise == Exercise::Sometimes {
-                    self.exercise(&mut values);
-                }
-                if event.drop > 0.0 {
-                    values = mesh.dropped(&values, event.drop);
-                }
-            }
-            // Values jump at a level only after a look, so the dividend comes first.
-            let always = self.knocked.as_ref().is_some_and(|k| k.always);
-            if if always { is_last } else { event.look } {
-                self.look(&mut values, event.drop);
-            }
-            if event.drop > 0.0 && self.exercise == Exercise::Always {
-                self.exercise(&mut values);
-            }
-            let rows = Rows::new(mesh, step);
-            let right: Vec<T> = values.iter().map(|&x| x * step.discount).collect();
-            if self.exercise == Exercise::Always {
-                let plain: Vec<f64> = right.iter().map(|x| x.value()).collect();
-                choose(&rows.plain(), &plain, self, &mut best);
-            }
-            values = rows.solve(&right, |i| {
-                let exercised = || best[i].then_some(self.exercised[i]);
-                self.fixed(i).or_else(exercised).map(T::from)
-            });
+            self.meet(mesh, step.event, k + 1 == steps.len(), &mut values);
+            values = self.advance(mesh, step, &values, &mut best);
         }
         (values, best[mesh.spot])
+    }
+
+    /// Takes values back through the event at the end of a step.
+    pub(crate) fn meet<T: Real>(
+        &self,
+        mesh: &Mesh,
+        event: Event,
+        is_last: bool,
+        values: &mut Vec<T>,
+    ) {
+        if !is_last {
+            if event.exercise && self.exercise == Exercise::Sometimes {
+                self.exercise(values);
+            }
+            if event.drop > 0.0 {
+                *values = mesh.dropped(values, event.drop);
+            }
+        }
+        // Values jump at a level only after a look, so the dividend comes first.
+        let always = self.knocked.as_ref().is_some_and(|k| k.always);
+        if if always { is_last } else { event.look } {
+            self.look(values, event.drop);
+        }
+        if event.drop > 0.0 && self.exercise == Exercise::Always {
+            self.exercise(values);
+        }
+    }
+
+    /// Values at the start of a step from those just before the event at its end. `best` is where exercise
+    /// was best before, and then where it is now.
+    fn advance<T: Real>(
+        &self,
+        mesh: &Mesh,
+        step: &Step<T>,
+        values: &[T],
+        best: &mut [bool],
+    ) -> Vec<T> {
+        let rows = Rows::new(mesh, step);
+        let right: Vec<T> = values.iter().map(|&x| x * step.discount).collect();
+        if self.exercise == Exercise::Always {
+            let plain: Vec<f64> = right.iter().map(|x| x.value()).collect();
+            choose(&rows.plain(), &plain, self, best);
+        }
+        rows.solve(&right, |i| {
+            let exercised = || best[i].then_some(self.exercised[i]);
+            self.fixed(i).or_else(exercised).map(T::from)
+        })
     }
 }
 

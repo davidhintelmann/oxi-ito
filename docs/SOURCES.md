@@ -180,6 +180,8 @@ and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
 | Heston model | [heston.rs](../crates/oxi-ito/src/heston.rs) | S. L. Heston, ["A closed-form solution for options with stochastic volatility with applications to bond and currency options"](https://ideas.repec.org/a/oup/rfinst/v6y1993i2p327-43.html), Review of Financial Studies 6 (1993), in the stable form of H. Albrecher, P. Mayer, W. Schoutens and J. Tistaert, ["The little Heston trap"](https://www.ma.imperial.ac.uk/~ajacquie/IC_Num_Methods/IC_Num_Methods_Docs/Literature/HestonTrap.pdf), Wilmott (2007) |
 | Jumps in the Heston model | [heston.rs](../crates/oxi-ito/src/heston.rs) | D. S. Bates, ["Jumps and stochastic volatility: exchange rate processes implicit in Deutsche mark options"](https://ideas.repec.org/a/oup/rfinst/v9y1996i1p69-107.html), Review of Financial Studies 9 (1996) |
 | Integral for the Heston model | [heston.rs](../crates/oxi-ito/src/heston.rs) | S. Boyarchenko and S. Levendorskii, ["Sinh-acceleration: efficient evaluation of probability distributions, option pricing, and Monte Carlo simulations"](https://arxiv.org/pdf/1808.05295), International Journal of Theoretical and Applied Finance 22 (2019). The choice of the path and the sum over the number of jumps are original to oxi-ito |
+| Finite differences for the Heston model | [plane.rs](../crates/oxi-ito/src/plane.rs) | K. J. in 't Hout and S. Foulon, ["ADI finite difference schemes for option pricing in the Heston model with correlation"](https://arxiv.org/abs/0811.3427), International Journal of Numerical Analysis and Modeling 7 (2010), after K. J. in 't Hout and B. D. Welfert, ["Unconditional stability of second-order ADI schemes applied to multi-dimensional diffusion equations with mixed derivative terms"](https://doi.org/10.1016/j.apnum.2008.03.016), Applied Numerical Mathematics 59 (2009). Early exercise: S. Ikonen and J. Toivanen, ["Operator splitting methods for American option pricing"](https://doi.org/10.1016/j.aml.2004.06.010), Applied Mathematics Letters 17 (2004) |
+| Simulation of the Heston model | [swing.rs](../crates/oxi-ito/src/swing.rs) | L. Andersen, ["Simple and efficient simulation of the Heston stochastic volatility model"](https://ideas.repec.org/a/rsk/journ0/2160370.html), Journal of Computational Finance (2008) |
 | Fitting of models | [least_squares.rs](../crates/oxi-ito/src/least_squares.rs), [calibration.rs](../crates/oxi-ito/src/calibration.rs) | K. Levenberg, ["A method for the solution of certain non-linear problems in least squares"](https://doi.org/10.1090/qam/10666), Quarterly of Applied Mathematics 2 (1944); D. W. Marquardt, ["An algorithm for least-squares estimation of nonlinear parameters"](https://doi.org/10.1137/0111030), Journal of the Society for Industrial and Applied Mathematics 11 (1963); H. B. Nielsen, "Damping parameter in Marquardt's method", Technical University of Denmark, IMM-REP-1999-05 (1999); J. J. Moré, ["The Levenberg-Marquardt algorithm: implementation and theory"](https://doi.org/10.1007/BFb0067700), Lecture Notes in Mathematics 630 (1978). Limits and starting points are original to oxi-ito |
 | Exponentials and logarithms | [elementary.rs](../crates/oxi-ito-math/src/elementary.rs) | P. T. P. Tang, "Table-driven implementation of the exponential function", ACM Transactions on Mathematical Software 15 (1989), and the same for the logarithm, 16 (1990) |
 | Random numbers | [random.rs](../crates/oxi-ito-math/src/random.rs) | J. K. Salmon and others, "Parallel random numbers: as easy as 1, 2, 3" (2011); test vectors from [the authors' library](https://github.com/DEShawResearch/random123) |
@@ -221,6 +223,21 @@ and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
   were compared with equations 10, 17 and 18 of Heston, 2 of Albrecher and others, and 3.11 to
   3.16 of Boyarchenko and Levendorskii, whose tables 4 to 8 are a test. Heston's own form is
   wrong for some long expiries, as Albrecher and others explain.
+- [ ] Andersen's paper on simulating the Heston model was read in its version of December 2006,
+  "Efficient simulation of the Heston stochastic volatility model". [swing.rs](../crates/oxi-ito/src/swing.rs)
+  follows propositions 5 to 7 and 9 with a border of 1.5, and a test reproduces 15 errors of long
+  steps from tables 2 to 4. Two formulas seem misprinted there: (42) leaves out the
+  probability that the variance is zero, and the summary below it leaves out the variance and the
+  factor for correlation, which (35) has. Check whether the version in the Journal of Computational
+  Finance corrects them.
+- [ ] The paper of in 't Hout and Foulon was read. Steps follow its equation (2.19) with the
+  parameter of 1/3 and the damping at the start that it recommends. That of Ikonen and Toivanen
+  covers constant volatility. Its splitting, (8) and (10), is joined to these steps as in method
+  (4.4) of L. Boen and K. J. in 't Hout, ["Operator splitting schemes for American options under
+  the two-asset Merton jump-diffusion model"](https://arxiv.org/abs/1912.06809) (2019), which was
+  read too. The paper of in 't Hout and Welfert was not. Three things are original to oxi-ito: evenly
+  spaced square roots of variances, two fully implicit steps after each kink where these papers take
+  four half steps, and joining two grids.
 - [ ] With cash dividends, a Heston model describes the price without the known value of those
   up to an option's expiry. That is how quotes by strike are read too. If your desk lets the
   price itself follow the model, its parameters differ.

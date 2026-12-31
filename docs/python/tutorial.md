@@ -393,18 +393,40 @@ print(steady.model, steady.error)
 strike gives weights of your own. `jumps=True` fits short expiries better, with three more
 parameters to determine. `start=yesterday.model` saves time.
 
+Options with barriers or early exercise are valued by finite differences in the price and its
+variance, without being told to. `MonteCarlo`, described [below](#use-simulation), values
+averages, highest and lowest prices, whole paths and several underlyings:
+
+```python
+early = oi.AmericanOption("ACME", "put", strike=100, expiry=date(2027, 3, 19))
+print(early.price(random))
+knocked = oi.BarrierOption("ACME", "call", "out", strike=100, expiry=date(2027, 3, 19), upper=130)
+print(knocked.price(random).npv)
+
+months = [date(2026, m, 15) for m in range(4, 13)]
+average = oi.AsianOption("ACME", "call", strike=100, expiry=months[-1], dates=months)
+value = oi.MonteCarlo().price(average, random)
+print(value.npv, value.standard_error)
+```
+
 Keep in mind:
 
 - European options, digital options and variance swaps are worth exactly what the model says.
-  Options whose value depends on the path of the price or on early exercise raise an
-  `UnsupportedError`, and so do variance swaps with cash dividends.
+  Finite differences and simulation, which other options need, do not take jumps and raise an
+  `UnsupportedError`.
 - With cash dividends, the model describes the price without the known value of those up to an
   option's expiry, as volatilities by strike do.
 - Greeks belong to the model too. Delta keeps the variance as it is, so the smile moves with the
   spot price. Vega is for one shift in the square roots of both variances, as
   `with_volatility_shift` makes it.
-- Options on several underlyings and those paid in another currency only take a volatility at
-  their strike or forward from the model.
+- Without `MonteCarlo`, options on several underlyings and those paid in another currency only
+  take a volatility at their strike or forward from the model.
+- Finite differences are within 0.005 for a price of 100, or 0.01 for American and barrier
+  options. They are less exact if the variance is mostly near zero, which is when `2 *
+  mean_reversion * long_term_variance / volatility_of_variance**2` is below about 0.2, and
+  strongly correlated with the price. In an extreme case (0.04 and -0.9), they are 0.02 off after
+  a year but up to 0.4 after four. Compare a finer grid then. Simulated deltas with early exercise
+  can be 0.02 off in such models.
 
 ## Price other kinds of options
 
@@ -667,7 +689,7 @@ Keep in mind:
 - Paths come from Sobol points, whose error is many times smaller than that of random numbers.
   Their value is within one standard error two times out of three and within two about 9 times
   out of 10. `method="random"` uses random numbers.
-- The standard error covers chance only. With `local_volatility=True`, the length of the steps
+- The standard error covers chance only. With `local_volatility=True` or a `Heston` model, the length of the steps
   adds an error, usually below 0.01 for a price of 100. `steps_per_year` reduces it.
 - Barriers and lookback prices must be watched daily or on given dates.
 

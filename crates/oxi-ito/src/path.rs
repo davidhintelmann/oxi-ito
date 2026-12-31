@@ -4,8 +4,9 @@
 //! The step from a formula to a value with its sensitivities, for contracts that depend
 //! on several dates or strikes: averages and variance.
 
-use oxi_ito_math::ln;
-use oxi_ito_math::{Dual, Real};
+use std::sync::OnceLock;
+
+use oxi_ito_math::{Dual, Real, exp, gauss_legendre, ln, ln_1p};
 use oxi_ito_time::Date;
 
 use crate::bootstrap::WIDTH;
@@ -47,6 +48,74 @@ pub(crate) struct Outlook {
     pub(crate) points: Vec<Point>,
     /// Derivatives with respect to the variance that a model expects up to some dates.
     pub(crate) expected: Vec<(Date, f64)>,
+    /// What cash dividends add under a model.
+    pub(crate) falls: Vec<Fall>,
+}
+
+/// How a cash dividend changes a variance, under a model of the price after it.
+///
+/// With $L$ for the logarithm of the price after the dividend over that before it, this is
+/// `line * L + square * L * L`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Fall {
+    pub(crate) date: Date,
+    /// Of the price after the dividend.
+    pub(crate) forward: f64,
+    pub(crate) amount: f64,
+    pub(crate) line: f64,
+    pub(crate) square: f64,
+    /// Factor for the result.
+    pub(crate) scale: f64,
+}
+
+impl Fall {
+    /// The function at a price after the dividend, and its first three derivatives by the
+    /// logarithm of that price.
+    fn slopes(&self, price: f64) -> [f64; 4] {
+        let share = self.amount / (price + self.amount);
+        let fall = ln_1p(-share);
+        let first = self.line + 2.0 * self.square * fall;
+        let (left, twice) = (share * (1.0 - share), 2.0 * self.square * share);
+        [
+            (self.line + self.square * fall) * fall,
+            first * share,
+            twice * share - first * left,
+            first * left * (1.0 - 2.0 * share) - 3.0 * twice * left,
+        ]
+    }
+
+    /// Averages of the function and of its first two derivatives.
+    ///
+    /// The average of a function is its value at the forward, and its slope times the
+    /// probability of getting further, at all prices.
+    pub(crate) fn averages<T: Real>(&self, quotes: &[T], years: T) -> Result<[T; 3]> {
+        static RULE: OnceLock<Vec<(f64, f64)>> = OnceLock::new();
+        const PANELS: usize = 200;
+        let rule = RULE.get_or_init(|| gauss_legendre(8));
+        let [value, first, second, _] = self.slopes(self.forward);
+        let mut total = [value, first, second].map(T::from);
+        let width = 0.75 * expected_variance(quotes, years).value().max(0.0).sqrt();
+        for side in [1.0, -1.0].into_iter().filter(|_| width > 0.0) {
+            for panel in 0..PANELS {
+                let mut added = 0.0_f64;
+                for &(x, weight) in rule {
+                    let place = side * width * (panel as f64 + 0.5 * (1.0 + x));
+                    let law = heston::law(quotes, years, T::from(place))?;
+                    let chance = law.slope * (-side * exp(-place));
+                    let [_, a, b, c] = self.slopes(self.forward * exp(place));
+                    let share = side * 0.5 * width * weight;
+                    for (sum, slope) in total.iter_mut().zip([a, b, c]) {
+                        *sum += chance * (share * slope);
+                    }
+                    added += chance.value().abs() * width * weight;
+                }
+                if panel > 3 && added < 1e-13 {
+                    break;
+                }
+            }
+        }
+        Ok(total)
+    }
 }
 
 /// A forward and the cash dividends that lower it.
@@ -229,6 +298,7 @@ pub(crate) fn price(path: &impl Path, market: &Market) -> Result<OptionValue> {
         mut theta,
         points,
         expected,
+        falls,
     } = set.outlook;
     let moves = Moves::new(market, name, &points)?;
     let delta = direct + moves.carry;
@@ -240,6 +310,13 @@ pub(crate) fn price(path: &impl Path, market: &Market) -> Result<OptionValue> {
         for (date, scale) in expected {
             let years = Dual::variable(market.volatility_years(name, date), 1);
             let [shift, aging] = (expected_variance(&quotes, years) * scale).slopes();
+            vega += shift;
+            theta -= aging;
+        }
+        for fall in falls {
+            let years = Dual::variable(market.volatility_years(name, fall.date), 1);
+            let [value, ..] = fall.averages(&quotes, years)?;
+            let [shift, aging] = (value * fall.scale).slopes();
             vega += shift;
             theta -= aging;
         }
@@ -348,6 +425,11 @@ pub(crate) fn volatility_sensitivities(path: &impl Path, market: &Market) -> Res
             for &(date, scale) in &set.outlook.expected {
                 let years = market.volatility_years(name, date).into();
                 total += expected_variance(&quotes, years) * scale;
+            }
+            for fall in &set.outlook.falls {
+                let years = market.volatility_years(name, fall.date).into();
+                let [value, ..] = fall.averages(&quotes, years)?;
+                total += value * fall.scale;
             }
             result.extend((total * set.scale).slopes());
         }
