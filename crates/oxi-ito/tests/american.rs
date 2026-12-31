@@ -334,6 +334,11 @@ proptest! {
         // Greeks jump where exercise becomes best.
         let intrinsic = if kind == Call { 100.0 - strike } else { strike - 100.0 };
         prop_assume!(-base.npv - intrinsic > 1e-3);
+        // Two forms of the boundary equation take over from each other where rates are this far
+        // apart. Values then differ by about 1e-7, which a difference over a tiny move inflates.
+        let variance = v * v * f64::from(days) / 365.0;
+        let apart = (r - q).abs() * f64::from(days) / 365.0;
+        prop_assume!((apart - 0.02 * variance).abs() > 1e-4 * f64::from(days) / 365.0);
         // The grid gives no exact derivative of its own iteration.
         let close = |ours: f64, up: f64, down: f64, h: f64, size: f64| {
             (ours - (up - down) / (2.0 * h)).abs() < 1e-4 * size
