@@ -40,7 +40,7 @@ REPLACEMENTS = [
      "limits: Mapping[str, float | tuple[float, float]] | None = None", 1),
     ("start: Heston | None = None, strikes: dict | None = None",
      "start: Heston | None = None, strikes: Mapping[date, Sequence[float]] | None = None", 1),
-    (") -> dict:", ") -> dict[str, float]:", 45),
+    (") -> dict:", ") -> dict[str, float]:", 48),
     # A dictionary of numbers is no dictionary of `SupportsFloat`, but it is such a mapping.
     ("volatility_strikes: dict[str, SupportsFloat | SupportsIndex]",
      "volatility_strikes: Mapping[str, float]", 4),
@@ -58,6 +58,8 @@ REPLACEMENTS = [
     ("volatility: SupportsFloat | SupportsIndex | dict | Heston | Any",
      "volatility: float | dict[date, float] | dict[date, dict[float, float]] | "
      "Heston | Callable[[float, float], float]", 1),
+    ("volatility: SupportsFloat | SupportsIndex | dict,",
+     "volatility: float | dict[date, float] | dict[date, dict[float, float]],", 1),
     ("def black_price(kind: Any, forward: Any, strike: Any, volatility: Any, years: Any, "
      "discount: Any | None",
      "def black_price(kind: npt.ArrayLike, forward: npt.ArrayLike, strike: npt.ArrayLike, "
@@ -66,9 +68,17 @@ REPLACEMENTS = [
      "discount: Any | None",
      "def black_volatility(kind: npt.ArrayLike, price: npt.ArrayLike, forward: npt.ArrayLike, "
      "strike: npt.ArrayLike, years: npt.ArrayLike, discount: npt.ArrayLike | None", 1),
+    ("def bachelier_price(kind: Any, forward: Any, strike: Any, volatility: Any, years: Any, "
+     "discount: Any | None",
+     "def bachelier_price(kind: npt.ArrayLike, forward: npt.ArrayLike, strike: npt.ArrayLike, "
+     "volatility: npt.ArrayLike, years: npt.ArrayLike, discount: npt.ArrayLike | None", 1),
+    ("def bachelier_volatility(kind: Any, price: Any, forward: Any, strike: Any, years: Any, "
+     "discount: Any | None",
+     "def bachelier_volatility(kind: npt.ArrayLike, price: npt.ArrayLike, forward: npt.ArrayLike, "
+     "strike: npt.ArrayLike, years: npt.ArrayLike, discount: npt.ArrayLike | None", 1),
     (" | str = ...,", " | str = 1.0,", 2),
     ("smiles: dict", "smiles: dict[Any, dict[str, float]]", 1),
-    (f"values: {NUMBERS}", "values: Sequence[float] | npt.NDArray[np.float64]", 1),
+    (f"values: {NUMBERS}", "values: Sequence[float] | npt.NDArray[np.float64]", 2),
     (f" | {NUMBERS},", " | Sequence[float],", 1),
     ("dates: SupportsGetItem[int, date]", "dates: Sequence[date]", 5),
     ("watched: str | SupportsGetItem[int, date] = ...",

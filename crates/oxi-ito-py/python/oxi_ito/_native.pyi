@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import date
 from typing import Any, Final, SupportsFloat, SupportsIndex, final
 
-__all__ = ["__version__", "AmericanOption", "Arbitrage", "AsianOption", "BarrierOption", "BasketOption", "BasketValue", "BermudanOption", "Bond", "BondRisk", "BondValue", "Calendar", "Deposit", "DepositValue", "DigitalOption", "EuropeanOption", "FiniteDifferences", "FittedQuote", "FloatingRateBond", "Fra", "FraValue", "FutureValue", "FxPair", "Heston", "HestonFit", "Index", "Jumps", "LookbackOption", "Market", "MonteCarlo", "OptionValue", "OvernightSwap", "PathOption", "PayoffOption", "QuantoRisk", "RainbowOption", "RateFuture", "Schedule", "SimulatedGreeks", "SimulatedValue", "SpreadOption", "SwapValue", "TermSwap", "TermSwapValue", "TouchOption", "VarianceSwap", "black_price", "black_volatility", "ladder", "price_many", "scenarios", "year_fraction"]
+__all__ = ["__version__", "AmericanOption", "Arbitrage", "AsianOption", "BarrierOption", "BasketOption", "BasketValue", "BermudanOption", "Bond", "BondRisk", "BondValue", "Calendar", "CapFloor", "CapFloorValue", "CapletValue", "Deposit", "DepositValue", "DigitalOption", "EuropeanOption", "FiniteDifferences", "FittedQuote", "FloatingRateBond", "Fra", "FraValue", "FutureValue", "FxPair", "Heston", "HestonFit", "Index", "Jumps", "LookbackOption", "Market", "MonteCarlo", "OptionValue", "OvernightSwap", "PathOption", "PayoffOption", "QuantoRisk", "RainbowOption", "RateFuture", "Schedule", "SimulatedGreeks", "SimulatedValue", "SpreadOption", "SwapValue", "TermSwap", "TermSwapValue", "TouchOption", "VarianceSwap", "bachelier_price", "bachelier_volatility", "black_price", "black_volatility", "ladder", "price_many", "scenarios", "year_fraction"]
 
 __version__: Final[str]
 
@@ -724,6 +724,158 @@ class Calendar:
     def name(self, /) -> str:
         """
         The calendar's name.
+        """
+
+@final
+class CapFloor:
+    """
+    A cap, a floor or a collar: one option on a floating rate for each of several periods.
+
+    In every period, a cap pays what the rate exceeds the strike by, and a floor what it falls
+    short of it by. The rate is a term rate such as EURIBOR, set before the period begins, or the
+    average of overnight rates during it.
+    """
+    def __repr__(self, /) -> str: ...
+    @staticmethod
+    def from_tenor(tenor: str, *, index: str, cap: SupportsFloat | SupportsIndex | None = None, floor: SupportsFloat | SupportsIndex | None = None, trade_date: date | None = None, start: date | None = None, notional: SupportsFloat | SupportsIndex = 1.0, first_period: bool | None = None, discount_curve: str | None = None, step: str | None = None, payment_lag: SupportsIndex = 0, averaging: str = "compounded", lookback: SupportsIndex = 0, lockout: SupportsIndex = 0, observation_shift: bool = False) -> CapFloor:
+        """
+        Create a cap, a floor or a collar from its length.
+
+        Give `cap`, `floor` or both, which are strikes. With both, the cap is bought and the floor
+        sold. A negative `notional` means the opposite trade.
+
+        Give either `trade_date`, for a start on the usual spot date, or an explicit `start`.
+        `first_period` says whether the first period has an option. If left out, it has one, except
+        on a term rate with a `trade_date`, where the first rate is known almost at once.
+
+        `step`, `payment_lag`, `averaging`, `lookback`, `lockout` and `observation_shift` are for
+        overnight rates and work as in `OvernightSwap`. Periods last three months if `step` is left
+        out. The index's own curve discounts payments unless `discount_curve` names another.
+        """
+    def implied_volatility(self, /, market: Market, price: SupportsFloat | SupportsIndex, *, kind: str = "normal", shift: SupportsFloat | SupportsIndex = 0.0) -> float:
+        """
+        The single volatility at which all options together are worth `price`.
+
+        `kind` and `shift` work as in `Market.with_caplet_volatility`. The sign of `price` follows
+        that of the notional. A collar has no implied volatility.
+        """
+    @property
+    def notional(self, /) -> float:
+        """
+        The notional.
+        """
+    @property
+    def periods(self, /) -> list[tuple[date, date]]:
+        """
+        First and last day of each period with an option.
+        """
+    def price(self, /, market: Market) -> CapFloorValue:
+        """
+        Value the options in a market.
+        """
+    def quote_sensitivities(self, /, market: Market, curve: str) -> dict[str, float]:
+        """
+        Exact derivative of the NPV with respect to each quote of a curve, at the same
+        volatilities.
+
+        Values are per unit of quote; multiply by 1e-4 for one basis point of rate. `curve` can be
+        any curve the options depend on.
+        """
+    def volatility_sensitivities(self, /, market: Market) -> dict[str, float]:
+        """
+        Exact derivative of the NPV with respect to each caplet volatility quote of the index.
+        """
+
+@final
+class CapFloorValue:
+    """
+    The value of a `CapFloor` and its Greeks, for the whole notional.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def caplets(self, /) -> list[CapletValue]:
+        """
+        The options that are not settled, one period after another.
+        """
+    @property
+    def delta(self, /) -> float:
+        """
+        Derivative with respect to all forward rates at once, at the same discount factors.
+        Multiply by 1e-4 for one basis point.
+        """
+    @property
+    def fair_rate(self, /) -> float | None:
+        """
+        Strike at which a cap and a floor on these periods are worth the same, or None once every
+        payment has been made.
+        """
+    @property
+    def gamma(self, /) -> float:
+        """
+        Derivative of delta with respect to all forward rates at once.
+        """
+    @property
+    def npv(self, /) -> float:
+        """
+        Net present value.
+        """
+    @property
+    def vega(self, /) -> float:
+        """
+        Derivative with respect to all volatilities at once. Multiply by 1e-4 for one basis point
+        of a normal volatility, or by 0.01 for one percentage point of a lognormal one.
+        """
+
+@final
+class CapletValue:
+    """
+    The value of the option on the rate of one period.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def delta(self, /) -> float:
+        """
+        Derivative with respect to the forward rate.
+        """
+    @property
+    def end(self, /) -> date:
+        """
+        Last day of the period.
+        """
+    @property
+    def forward(self, /) -> float:
+        """
+        Forward rate for the period, including what is already known of it.
+        """
+    @property
+    def gamma(self, /) -> float:
+        """
+        Derivative of delta with respect to the forward rate.
+        """
+    @property
+    def last_fixing(self, /) -> date:
+        """
+        Day on which the rate is known.
+        """
+    @property
+    def npv(self, /) -> float:
+        """
+        Net present value.
+        """
+    @property
+    def payment(self, /) -> date:
+        """
+        Day of payment.
+        """
+    @property
+    def start(self, /) -> date:
+        """
+        First day of the period.
+        """
+    @property
+    def vega(self, /) -> float:
+        """
+        Derivative with respect to volatility.
         """
 
 @final
@@ -1491,6 +1643,17 @@ class Market:
         """
         The evaluation date.
         """
+    def caplet_volatility(self, /, index: str, date: date, strike: SupportsFloat | SupportsIndex) -> float:
+        """
+        The caplet volatility of an index on a date, at a strike.
+        """
+    def caplet_volatility_quotes(self, /, index: str) -> dict[str, float]:
+        """
+        Caplet volatilities of an index, by label, in the order they were given.
+
+        Labels are "VOL" for a single volatility, or the date, followed by the strike if there are
+        any.
+        """
     def correlation(self, /, first: str, second: str) -> float:
         """
         The correlation of two underlyings.
@@ -1604,6 +1767,33 @@ class Market:
         "Little" is measured by the sum of squared changes. Quotes without arbitrage stay
         exactly as they are. Compare `volatility_quotes` before and after to see what
         moved: a large change often means that a quote is old or wrong.
+        """
+    def with_caplet_volatility(self, /, index: str, volatility: float | dict[date, float] | dict[date, dict[float, float]], *, kind: str = "normal", shift: SupportsFloat | SupportsIndex = 0.0, day_count: str = "ACT/365F", extrapolate: bool = False, whole_periods: bool = False) -> Market:
+        """
+        Add or change the volatilities of the rates of an index, one period at a time.
+
+        `volatility` is one number; a dictionary of volatilities by date; or a dictionary of such
+        dictionaries by strike for each date. Dates are those on which a rate is fixed. Between
+        dates and strikes, volatility follows straight lines. It stays the same before the first
+        date and beyond the outer strikes, and after the last date if `extrapolate` is true.
+
+        `kind` is "normal", for absolute moves, where 0.008 is 80 basis points in a year; or
+        "lognormal", for relative moves, where 0.2 is 20%. `shift` is added to rates and strikes of
+        lognormal volatilities, so that rates down to `-shift` are possible.
+
+        For averages of overnight rates, volatilities are those of the rate for a period before it
+        begins, dates are those of its first fixing, and during the period the volatility falls to
+        zero in a straight line. If `whole_periods` is true, volatilities hold until the last
+        fixing of each period instead, and dates are those of that fixing.
+        """
+    def with_caplet_volatility_quotes(self, /, index: str, values: Sequence[float] | npt.NDArray[np.float64]) -> Market:
+        """
+        Change every caplet volatility of an index. Values follow the order of
+        `caplet_volatility_quotes(index)`.
+        """
+    def with_caplet_volatility_shift(self, /, index: str, shift: SupportsFloat | SupportsIndex) -> Market:
+        """
+        Add the same amount to every caplet volatility of an index.
         """
     def with_correlation(self, /, first: str, second: str, value: SupportsFloat | SupportsIndex) -> Market:
         """
@@ -2741,6 +2931,26 @@ class VarianceSwap:
         Labels are those of `Market.volatility_quotes`.
         """
 
+def bachelier_price(kind: npt.ArrayLike, forward: npt.ArrayLike, strike: npt.ArrayLike, volatility: npt.ArrayLike, years: npt.ArrayLike, discount: npt.ArrayLike | None = None) -> Any:
+    """
+    Price European options on a forward, by Bachelier's formula.
+
+    Every argument can be one value or an array; shapes are matched as NumPy does.
+    `kind` is "call" or "put", `volatility` is in units of the forward per square root of a
+    year, so 0.008 is 80 basis points for a rate, `years` the time to expiry and `discount` the
+    discount factor to payment. Forwards and strikes can be negative. Returns a number if every
+    argument is one, and an array otherwise.
+    """
+
+def bachelier_volatility(kind: npt.ArrayLike, price: npt.ArrayLike, forward: npt.ArrayLike, strike: npt.ArrayLike, years: npt.ArrayLike, discount: npt.ArrayLike | None = None) -> Any:
+    """
+    Find the volatilities at which `bachelier_price` gives these prices.
+
+    Arguments work as in `bachelier_price`. The result is NaN where the price is, and
+    where the price is below the intrinsic value. It is zero where the price equals the
+    intrinsic value.
+    """
+
 def black_price(kind: npt.ArrayLike, forward: npt.ArrayLike, strike: npt.ArrayLike, volatility: npt.ArrayLike, years: npt.ArrayLike, discount: npt.ArrayLike | None = None) -> Any:
     """
     Price European options on a forward, by Black's formula.
@@ -2761,7 +2971,7 @@ def black_volatility(kind: npt.ArrayLike, price: npt.ArrayLike, forward: npt.Arr
     intrinsic value.
     """
 
-def ladder(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption | AsianOption | LookbackOption | VarianceSwap | RainbowOption | SpreadOption | BasketOption | PathOption, market: Market, underlying: str, spots: npt.ArrayLike, volatility_shifts: npt.ArrayLike | None = None, *, measure: str = "npv", simulation: MonteCarlo | None = None) -> npt.NDArray[np.float64]:
+def ladder(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | CapFloor | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption | AsianOption | LookbackOption | VarianceSwap | RainbowOption | SpreadOption | BasketOption | PathOption, market: Market, underlying: str, spots: npt.ArrayLike, volatility_shifts: npt.ArrayLike | None = None, *, measure: str = "npv", simulation: MonteCarlo | None = None) -> npt.NDArray[np.float64]:
     """
     Value an instrument over a range of spot prices and volatilities of one underlying,
     on all available threads.
@@ -2781,16 +2991,16 @@ def ladder(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Depo
     numbers at every point. Greeks other than theta are then found as with `greeks=True`.
     """
 
-def price_many(instruments: Sequence[OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption | AsianOption | LookbackOption | VarianceSwap | RainbowOption | SpreadOption | BasketOption], market: Market) -> npt.NDArray[np.float64]:
+def price_many(instruments: Sequence[OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | CapFloor | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption | AsianOption | LookbackOption | VarianceSwap | RainbowOption | SpreadOption | BasketOption], market: Market) -> npt.NDArray[np.float64]:
     """
     Value many instruments in one market, on all available threads.
 
-    The list can mix swaps, bonds, deposits, forward rate agreements, futures, options
+    The list can mix swaps, bonds, deposits, forward rate agreements, futures, caps, options
     and variance swaps.
     Returns their NPVs in order.
     """
 
-def scenarios(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption | AsianOption | LookbackOption | VarianceSwap | RainbowOption | SpreadOption | BasketOption | PathOption, market: Market, curve: str | Mapping[str, npt.ArrayLike] | None = None, quotes: npt.ArrayLike | None = None, *, spots: Mapping[str, npt.ArrayLike] | None = None, volatility_shifts: Mapping[str, npt.ArrayLike] | None = None, volatility_quotes: Mapping[str, npt.ArrayLike] | None = None, correlations: Mapping[tuple[str, str], npt.ArrayLike] | None = None, simulation: MonteCarlo | None = None) -> npt.NDArray[np.float64]:
+def scenarios(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | CapFloor | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption | AsianOption | LookbackOption | VarianceSwap | RainbowOption | SpreadOption | BasketOption | PathOption, market: Market, curve: str | Mapping[str, npt.ArrayLike] | None = None, quotes: npt.ArrayLike | None = None, *, spots: Mapping[str, npt.ArrayLike] | None = None, volatility_shifts: Mapping[str, npt.ArrayLike] | None = None, volatility_quotes: Mapping[str, npt.ArrayLike] | None = None, correlations: Mapping[tuple[str, str], npt.ArrayLike] | None = None, simulation: MonteCarlo | None = None) -> npt.NDArray[np.float64]:
     """
     Value one instrument under many scenarios, on all available threads.
 

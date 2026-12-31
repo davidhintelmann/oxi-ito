@@ -135,7 +135,7 @@ impl BondValue {
 }
 
 /// Makes an instrument from a trade date or a start date.
-fn from_dates<T>(
+pub(crate) fn from_dates<T>(
     trade_date: Option<&Bound<'_, PyDate>>,
     start: Option<&Bound<'_, PyDate>>,
     trade: impl FnOnce(Date) -> oxi_ito::Result<T>,

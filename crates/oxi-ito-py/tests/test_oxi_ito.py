@@ -1982,3 +1982,98 @@ def test_simulated_scenarios_and_ladders():
     # A payoff written in Python.
     found = oi.scenarios(items[2], market, spots={"ACME": spots}, simulation=engine)
     assert found.tolist() == [engine.price(items[2], m).npv for m in moved]
+
+
+def test_caps_and_floors():
+    data = json.loads((ROOT / "fixtures/caps_and_floors.json").read_text())["data"]
+    today = date.fromisoformat(data["as_of"])
+    base = oi.Market(today)
+    for name, rate in data["curves"].items():
+        base = base.with_flat_curve(name, rate)
+        fixings = {date.fromisoformat(d): r for d, r in data["fixings"][name]}
+        base = base.with_fixings(name, fixings)
+    dates = [date.fromisoformat(d) for d in data["dates"]]
+    for case in data["term"]:
+        surface = data["surfaces"][case["kind"]]
+        kind = "normal" if case["kind"] == "normal" else "lognormal"
+        market = base.with_caplet_volatility(
+            case["index"], surface["flat"], kind=kind, shift=surface["shift"]
+        )
+        option = oi.CapFloor.from_tenor(
+            case["tenor"], index=case["index"], start=date.fromisoformat(case["start"]),
+            cap=case.get("cap"), floor=case.get("floor"), notional=1e6, discount_curve="ESTR",
+        )
+        value = option.price(market)
+        assert value.npv == pytest.approx(case["flat"]["npv"], abs=1e-6)
+        assert value.vega == pytest.approx(case["flat"]["vega"], abs=1e-6)
+        assert value.fair_rate == pytest.approx(case["fair_rate"], abs=1e-14)
+        assert sum(c.npv for c in value.caplets) == pytest.approx(value.npv)
+        if "cap" not in case or "floor" not in case:
+            found = option.implied_volatility(market, value.npv, kind=kind, shift=surface["shift"])
+            assert found == pytest.approx(surface["flat"], rel=1e-9)
+
+    # Smiles, their quotes, and risks.
+    surface = data["surfaces"]["normal"]
+    smiles = {d: dict(zip(surface["strikes"], r)) for d, r in zip(dates, surface["rows"])}
+    market = base.with_caplet_volatility("SOFR", smiles, extrapolate=True)
+    assert market.caplet_volatility("SOFR", dates[1], 0.02) == smiles[dates[1]][0.02]
+    quotes = market.caplet_volatility_quotes("SOFR")
+    assert quotes["2026-09-16 0.02"] == smiles[dates[0]][0.02]
+    floor = oi.CapFloor.from_tenor(
+        "2Y", index="SOFR", trade_date=today, floor=0.035, notional=1e6, payment_lag=2,
+        step="6M", lookback=2,
+    )
+    assert len(floor.periods) == 4 and floor.notional == 1e6
+    assert repr(floor).startswith("CapFloor(SOFR 2026-03-18 to 2028-03-")
+    value = floor.price(market)
+    slopes = floor.volatility_sensitivities(market)
+    assert list(slopes) == list(quotes)
+    assert sum(slopes.values()) == pytest.approx(value.vega)
+    moved = market.with_caplet_volatility_shift("SOFR", 1e-6)
+    assert floor.price(moved).npv - value.npv == pytest.approx(value.vega * 1e-6, rel=1e-3)
+    same = moved.with_caplet_volatility_quotes("SOFR", list(quotes.values()))
+    assert floor.price(same).npv == value.npv
+    whole = base.with_caplet_volatility("SOFR", smiles, whole_periods=True)
+    assert floor.price(whole).npv > value.npv
+    first = value.caplets[0]
+    assert first.start < first.last_fixing < first.end < first.payment
+    assert oi.price_many([floor], market)[0] == pytest.approx(value.npv, abs=1e-9)
+    curve = base.with_ois_curve("SOFR", {"1Y": 0.036, "3Y": 0.034})
+    curve = curve.with_caplet_volatility("SOFR", 0.008)
+    assert set(floor.quote_sensitivities(curve, "SOFR")) == {"1Y", "3Y"}
+
+
+def test_caps_report_mistakes():
+    market = oi.Market(TODAY).with_flat_curve("EURIBOR-6M", 0.02)
+
+    def cap(**changes):
+        return oi.CapFloor.from_tenor(
+            "2Y", **({"index": "EURIBOR-6M", "trade_date": TODAY, "cap": 0.02} | changes)
+        )
+
+    with pytest.raises(oi.MissingDataError, match="volatility"):
+        cap().price(market)
+    for changes, message in (
+        ({"cap": None}, "cap, floor or both"),
+        ({"start": TODAY}, "either"),
+        ({"payment_lag": 1}, "overnight"),
+        ({"step": "3M"}, "overnight"),
+        ({"averaging": "simple"}, "overnight"),
+    ):
+        with pytest.raises(oi.InvalidInputError, match=message):
+            cap(**changes)
+    with pytest.raises(oi.InvalidInputError, match="no shift"):
+        market.with_caplet_volatility("EURIBOR-6M", 0.01, shift=0.01)
+    with pytest.raises(oi.InvalidInputError, match="kind"):
+        market.with_caplet_volatility("EURIBOR-6M", 0.01, kind="black")
+    with pytest.raises(oi.OxiItoError, match="intrinsic|without"):
+        cap(first_period=True).implied_volatility(market, -1.0)
+
+
+def test_bachelier_formula():
+    strikes = np.array([-0.01, 0.0, 0.02])
+    prices = oi.bachelier_price("put", 0.001, strikes, 0.008, 2.0, 0.99)
+    assert prices.shape == (3,) and (np.diff(prices) > 0).all()
+    found = oi.bachelier_volatility("put", prices, 0.001, strikes, 2.0, 0.99)
+    assert found == pytest.approx(0.008, rel=1e-12)
+    assert np.isnan(oi.bachelier_volatility("put", 0.01, 0.001, 0.02, 2.0))

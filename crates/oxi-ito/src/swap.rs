@@ -174,7 +174,12 @@ impl OvernightSwap {
 }
 
 /// Accrual dates counted back from the end of the swap.
-fn schedule(index: OvernightIndex, start: Date, tenor: Tenor, step: Tenor) -> Result<Schedule> {
+pub(crate) fn schedule(
+    index: OvernightIndex,
+    start: Date,
+    tenor: Tenor,
+    step: Tenor,
+) -> Result<Schedule> {
     let calendar = index.calendar();
     let end_of_month = calendar.is_end_of_month(start)?;
     let mut end = start.add_tenor(tenor)?;

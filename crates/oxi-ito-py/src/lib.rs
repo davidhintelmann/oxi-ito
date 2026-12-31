@@ -8,6 +8,7 @@ mod baskets;
 mod calibration;
 mod instruments;
 mod options;
+mod rate_options;
 mod simulation;
 mod volatility;
 
@@ -164,8 +165,10 @@ mod _native {
     use super::options::{
         AmericanOption, AsianOption, BarrierOption, BermudanOption, DigitalOption, EuropeanOption,
         FiniteDifferences, LookbackOption, OptionValue, PayoffOption, QuantoRisk, TouchOption,
-        VarianceSwap, black_price, black_volatility,
+        VarianceSwap, bachelier_price, bachelier_volatility, black_price, black_volatility,
     };
+    #[pymodule_export]
+    use super::rate_options::{CapFloor, CapFloorValue, CapletValue};
     #[pymodule_export]
     use super::simulation::{MonteCarlo, PathOption, SimulatedGreeks, SimulatedValue};
     #[pymodule_export]
@@ -877,6 +880,90 @@ impl Market {
         Ok(dict)
     }
 
+    /// Add or change the volatilities of the rates of an index, one period at a time.
+    ///
+    /// `volatility` is one number; a dictionary of volatilities by date; or a dictionary of such
+    /// dictionaries by strike for each date. Dates are those on which a rate is fixed. Between
+    /// dates and strikes, volatility follows straight lines. It stays the same before the first
+    /// date and beyond the outer strikes, and after the last date if `extrapolate` is true.
+    ///
+    /// `kind` is "normal", for absolute moves, where 0.008 is 80 basis points in a year; or
+    /// "lognormal", for relative moves, where 0.2 is 20%. `shift` is added to rates and strikes of
+    /// lognormal volatilities, so that rates down to `-shift` are possible.
+    ///
+    /// For averages of overnight rates, volatilities are those of the rate for a period before it
+    /// begins, dates are those of its first fixing, and during the period the volatility falls to
+    /// zero in a straight line. If `whole_periods` is true, volatilities hold until the last
+    /// fixing of each period instead, and dates are those of that fixing.
+    #[pyo3(signature = (index, volatility, *, kind="normal", shift=0.0, day_count="ACT/365F",
+        extrapolate=false, whole_periods=false))]
+    #[allow(clippy::too_many_arguments)]
+    fn with_caplet_volatility(
+        &self,
+        index: &str,
+        volatility: rate_options::CapletInput<'_>,
+        kind: &str,
+        shift: f64,
+        day_count: &str,
+        extrapolate: bool,
+        whole_periods: bool,
+    ) -> PyResult<Self> {
+        let index: RateIndex = index.parse().map_err(raise)?;
+        let kind = rate_options::read_kind(kind, shift)?;
+        let mut volatility = (volatility.read()?.with_kind(kind))
+            .and_then(|v| v.with_day_count(day_count.parse()?))
+            .map_err(raise)?;
+        if extrapolate {
+            volatility = volatility.with_extrapolation();
+        }
+        if whole_periods {
+            volatility = volatility.with_whole_periods();
+        }
+        let market = self.0.with_caplet_volatility(index, volatility);
+        market.map(Self).map_err(raise)
+    }
+
+    /// The caplet volatility of an index on a date, at a strike.
+    fn caplet_volatility(
+        &self,
+        index: &str,
+        date: &Bound<'_, PyDate>,
+        strike: f64,
+    ) -> PyResult<f64> {
+        let index: RateIndex = index.parse().map_err(raise)?;
+        let found = self.0.caplet_volatility(index, read_date(date)?, strike);
+        found.map_err(raise)
+    }
+
+    /// Caplet volatilities of an index, by label, in the order they were given.
+    ///
+    /// Labels are "VOL" for a single volatility, or the date, followed by the strike if there are
+    /// any.
+    fn caplet_volatility_quotes<'py>(
+        &self,
+        py: Python<'py>,
+        index: &str,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let index: RateIndex = index.parse().map_err(raise)?;
+        let surface = self.0.caplet_volatility_surface(index).map_err(raise)?;
+        labelled(py, surface.quotes())
+    }
+
+    /// Change every caplet volatility of an index. Values follow the order of
+    /// `caplet_volatility_quotes(index)`.
+    fn with_caplet_volatility_quotes(&self, index: &str, values: Vec<f64>) -> PyResult<Self> {
+        let index: RateIndex = index.parse().map_err(raise)?;
+        let market = self.0.with_caplet_volatility_quotes(index, &values);
+        market.map(Self).map_err(raise)
+    }
+
+    /// Add the same amount to every caplet volatility of an index.
+    fn with_caplet_volatility_shift(&self, index: &str, shift: f64) -> PyResult<Self> {
+        let index: RateIndex = index.parse().map_err(raise)?;
+        let market = self.0.with_caplet_volatility_shift(index, shift);
+        market.map(Self).map_err(raise)
+    }
+
     /// Change one volatility quote. `volatility_quotes` lists the labels.
     fn with_volatility_quote(&self, underlying: &str, label: &str, value: f64) -> PyResult<Self> {
         let market = self.0.with_volatility_quote(underlying, label, value);
@@ -1507,6 +1594,7 @@ enum AnyInstrument<'py> {
     Deposit(Bound<'py, instruments::Deposit>),
     Fra(Bound<'py, instruments::Fra>),
     RateFuture(Bound<'py, instruments::RateFuture>),
+    CapFloor(Bound<'py, rate_options::CapFloor>),
     EuropeanOption(Bound<'py, options::EuropeanOption>),
     AmericanOption(Bound<'py, options::AmericanOption>),
     DigitalOption(Bound<'py, options::DigitalOption>),
@@ -1581,6 +1669,7 @@ impl AnyInstrument<'_> {
             Self::Deposit(x) => &x.get().0,
             Self::Fra(x) => &x.get().0,
             Self::RateFuture(x) => &x.get().0,
+            Self::CapFloor(x) => &x.get().0,
             Self::EuropeanOption(x) => &x.get().0,
             Self::AmericanOption(x) => &x.get().0,
             Self::DigitalOption(x) => &x.get().0,
@@ -1631,7 +1720,7 @@ impl AnyInstrument<'_> {
 
 /// Value many instruments in one market, on all available threads.
 ///
-/// The list can mix swaps, bonds, deposits, forward rate agreements, futures, options
+/// The list can mix swaps, bonds, deposits, forward rate agreements, futures, caps, options
 /// and variance swaps.
 /// Returns their NPVs in order.
 #[pyfunction]

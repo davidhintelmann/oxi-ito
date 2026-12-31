@@ -403,7 +403,7 @@ Goal: price options on interest rates (caps, floors and swaptions, including Ber
 
 Work is organised as before: branch `milestone-5`, one pull request for each group, fixtures before code.
 
-**Pull request 1: caps and floors**
+**Pull request 1: caps and floors** (done)
 
 1. Bachelier's formula, its implied volatility, and Black's formula with shifted rates, so that rates can be negative.
 2. Volatilities of the rate of one period in `Market`: normal, lognormal or shifted, by date and strike.
@@ -527,6 +527,11 @@ None of these affects groups 1 to 4.
 - **Found while measuring pull request 2, accepted on 2026-12-30:** the pricers that use Choi's method are also slower than in 0.3.0, from the same cause: an average of 52 prices 1.14, a spread 1.13 and a basket of four 1.10. Their values agree with 0.3.0 within 1e-13. Pull request 2 itself slowed nothing down.
 - **Found while measuring pull request 4, accepted on 2026-12-30:** an option on a surface by strike, with Greeks, takes 1.15 times as long as in 0.3.0, about 0.05 microseconds more. Of that, 1.03 comes from pull request 4 and the rest from the exponentials and logarithms above. The other benchmarks take 0.99 to 1.03 times as long as after pull request 3.
 - **Found while measuring pull request 5, accepted on 2026-12-30:** compared with 0.3.0, sensitivities of a European option to curve quotes take 1.18 times as long, about 0.1 microseconds more, and a lookback option with Greeks 1.11. Pull request 5 slowed nothing down: benchmarks take 0.99 to 1.02 times as long as after pull request 4.
+
+**Measured during milestone 5** (same machine, 2026-12-31)
+
+- After pull request 1 the benchmarks of milestones 1 to 3 take 0.98 to 1.04 times as long as in 0.4.0.
+- A 10-year cap on EURIBOR with its Greeks takes about 5 microseconds, and its sensitivities to €STR quotes about 6.
 
 **Not verified**
 

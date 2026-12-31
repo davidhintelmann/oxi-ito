@@ -279,7 +279,12 @@ impl PricingEngine<TermSwap> for DiscountingEngine {
 }
 
 /// Accrual dates counted back from the end of the swap.
-fn schedule(index: TermIndex, start: Date, tenor: Tenor, step: Tenor) -> Result<Schedule> {
+pub(crate) fn schedule(
+    index: TermIndex,
+    start: Date,
+    tenor: Tenor,
+    step: Tenor,
+) -> Result<Schedule> {
     let calendar = RateIndex::from(index).calendar();
     Ok(Schedule::builder(start, start.add_tenor(tenor)?, step)
         .with_calendar(calendar, Convention::ModifiedFollowing)

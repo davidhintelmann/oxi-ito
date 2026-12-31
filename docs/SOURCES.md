@@ -171,6 +171,8 @@ and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
 
 | Formula | Code | Source |
 |---|---|---|
+| Options on rates that can be negative | [bachelier.rs](../crates/oxi-ito/src/bachelier.rs) | L. Bachelier, ["Théorie de la spéculation"](http://www.numdam.org/item/ASENS_1900_3_17__21_0/), Annales scientifiques de l'École Normale Supérieure 17 (1900). The solver for volatility is original to oxi-ito |
+| Volatility of averaged overnight rates | [caplet_volatility.rs](../crates/oxi-ito/src/caplet_volatility.rs) | A. Lyashenko and F. Mercurio, ["Looking forward to backward-looking rates"](https://www.risk.net/regulation/7027281/looking-forward-to-backward-looking-rates) (2019), as implemented in QuantLib |
 | American options | [early_exercise.rs](../crates/oxi-ito/src/early_exercise.rs) | L. Andersen, M. Lake and D. Offengenden, ["High-performance American option pricing"](https://www.risk.net/journal-of-computational-finance/2464632/high-performance-american-option-pricing), Journal of Computational Finance 20 (2016), as implemented in QuantLib |
 | Barrier and touch options | [walk.rs](../crates/oxi-ito/src/walk.rs), [barrier.rs](../crates/oxi-ito/src/barrier.rs) | Derived from the [reflection principle](https://en.wikipedia.org/wiki/Reflection_principle_(Wiener_process)), and checked against QuantLib and an independent series |
 | Barriers watched daily | [barrier.rs](../crates/oxi-ito/src/barrier.rs) | M. Broadie, P. Glasserman and S. Kou, ["A continuity correction for discrete barrier options"](https://ideas.repec.org/a/bla/mathfi/v7y1997i4p325-349.html), Mathematical Finance 7 (1997) |
@@ -307,6 +309,14 @@ and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
   options return their quotes, and the speed of that correction, are choices of oxi-ito.
   If you have them, compare them with `calibrate` in
   [grid.rs](../crates/oxi-ito/src/grid.rs).
+- [ ] The paper of Lyashenko and Mercurio was not read, because no free copy was found. That the
+  volatility of an averaged rate falls in a straight line during its period is what QuantLib says
+  of its section 6.3. The variance that follows was worked out again, also for a period under way.
+- [ ] No published convention was found for quotes of caps on overnight rates. Check with a quote of
+  yours, in [cap_floor.rs](../crates/oxi-ito/src/cap_floor.rs) and
+  [caplet_volatility.rs](../crates/oxi-ito/src/caplet_volatility.rs): periods of three months, an
+  option on the first period, and volatilities that are those of the rate before its period begins.
+  All three can be changed.
 - [ ] The full papers were not read. The American method follows QuantLib's code. For
   daily watching, only the shift of the barrier (0.5826 of a day's standard deviation) was
   confirmed, from search results; counting weekdays and using the true level on the last
@@ -335,8 +345,11 @@ source file names its originals and their authors.
 | [money_market.rs](../crates/oxi-ito/src/money_market.rs) | [forwardrateagreement.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/instruments/forwardrateagreement.cpp), [overnightindexfuture.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/instruments/overnightindexfuture.cpp) |
 | [interpolation.rs](../crates/oxi-ito-math/src/interpolation.rs) | [cubicinterpolation.hpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/math/interpolations/cubicinterpolation.hpp) |
 | [early_exercise.rs](../crates/oxi-ito/src/early_exercise.rs) | [qdfpamericanengine.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/pricingengines/vanilla/qdfpamericanengine.cpp), [qdplusamericanengine.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/pricingengines/vanilla/qdplusamericanengine.cpp) |
+| [cap_floor.rs](../crates/oxi-ito/src/cap_floor.rs) | [capfloor.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/instruments/capfloor.cpp), [makecapfloor.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/instruments/makecapfloor.cpp), [blackcapfloorengine.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/pricingengines/capfloor/blackcapfloorengine.cpp), [bacheliercapfloorengine.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/pricingengines/capfloor/bacheliercapfloorengine.cpp), [blackovernightindexedcouponpricer.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/cashflows/blackovernightindexedcouponpricer.cpp) |
+| [caplet_volatility.rs](../crates/oxi-ito/src/caplet_volatility.rs) | [strippedoptionletadapter.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/termstructures/volatility/optionlet/strippedoptionletadapter.cpp), [blackovernightindexedcouponpricer.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/cashflows/blackovernightindexedcouponpricer.cpp) |
 | [engine.rs](../crates/oxi-ito/src/engine.rs) | [discountingswapengine.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/pricingengines/swap/discountingswapengine.cpp) |
 | [quantlib.rs](../crates/oxi-ito/tests/quantlib.rs) | [overnightindexedswap.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/overnightindexedswap.cpp) |
+| [caps.rs](../crates/oxi-ito/tests/caps.rs) | [capfloor.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/capfloor.cpp) |
 | [fx_delta.rs](../crates/oxi-ito/tests/fx_delta.rs) | [blackdeltacalculator.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/blackdeltacalculator.cpp) |
 | [american.rs](../crates/oxi-ito/tests/american.rs) | [americanoption.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/americanoption.cpp) |
 | [barriers.rs](../crates/oxi-ito/tests/barriers.rs) | [barrieroption.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/barrieroption.cpp), [doublebarrieroption.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/doublebarrieroption.cpp), [digitaloption.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/digitaloption.cpp) |

@@ -9,11 +9,12 @@ use std::hint::black_box;
 use criterion::{Criterion, criterion_group, criterion_main};
 use oxi_ito::{
     AmericanOption, AsianEngine, AsianOption, Barrier, BarrierOption, BasketOption, BermudanOption,
-    Bond, Date, DeltaConvention, DeltaSmile, EuropeanOption, FiniteDifferenceEngine, Heston,
-    HestonCalibration, Instrument, Jumps, Knock, LookbackOption, Market, MonteCarloEngine,
-    OptionKind, OvernightIndex::Estr, OvernightSwap, PricingEngine, RainbowOption, Scenarios,
-    Schedule, SpreadEngine, SpreadOption, TermIndex::Euribor6M, TermSwap, Underlying, VarianceSwap,
-    Volatility, black_price, black_volatility, ladder, price_many, scenarios,
+    Bond, CapFloor, CapletVolatility, Date, DeltaConvention, DeltaSmile, EuropeanOption,
+    FiniteDifferenceEngine, Heston, HestonCalibration, Instrument, Jumps, Knock, LookbackOption,
+    Market, MonteCarloEngine, OptionKind, OvernightIndex::Estr, OvernightSwap, PricingEngine,
+    RainbowOption, RateLimits, Scenarios, Schedule, SpreadEngine, SpreadOption,
+    TermIndex::Euribor6M, TermSwap, Underlying, VarianceSwap, Volatility, black_price,
+    black_volatility, ladder, price_many, scenarios,
 };
 
 const QUOTES: [(&str, f64); 13] = [
@@ -386,6 +387,23 @@ fn benches(c: &mut Criterion) {
     }
     c.bench_function("Heston with jumps: price and Greeks", |b| {
         b.iter(|| option.price(black_box(&bates)).unwrap())
+    });
+
+    let index = Euribor6M;
+    let volatility = CapletVolatility::flat(0.008).unwrap();
+    let rates = Market::new(today)
+        .with_ois_curve(Estr, &[("1Y", 0.0201), ("10Y", 0.0256)])
+        .and_then(|m| m.with_term_curve(index, "ESTR", &[("DEP-6M", 0.0213), ("10Y", 0.0271)]))
+        .and_then(|m| m.with_caplet_volatility(index, volatility))
+        .unwrap();
+    let cap = CapFloor::new(index, today, "10Y".parse().unwrap(), RateLimits::Cap(0.03))
+        .unwrap()
+        .with_discount_curve("ESTR");
+    c.bench_function("10-year cap: price and Greeks", |b| {
+        b.iter(|| cap.price(black_box(&rates)).unwrap())
+    });
+    c.bench_function("10-year cap: curve sensitivities", |b| {
+        b.iter(|| cap.quote_sensitivities(black_box(&rates), "ESTR").unwrap())
     });
 
     c.bench_function("Black's formula", |b| {
