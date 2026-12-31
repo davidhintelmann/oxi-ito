@@ -301,6 +301,41 @@ impl Route {
         self.stages.iter().map(one).sum::<f64>().sqrt()
     }
 
+    /// How far a price at the end of a stage is above its forward, as a share.
+    pub(crate) fn excess(&self, stage: usize, price: f64, lift: f64) -> f64 {
+        (price - self.stages[stage].floor) / (self.forwards[stage] * lift) - 1.0
+    }
+
+    /// Whether the state of a path is a logarithm.
+    fn is_local(&self) -> bool {
+        matches!(
+            self.stages.first(),
+            Some(Stage {
+                spread: Variance::Local(_),
+                ..
+            })
+        )
+    }
+
+    /// The state of a path today: the varying part, or its logarithm over the forward.
+    pub(crate) fn begin(&self, lift: f64) -> f64 {
+        match (self.is_local(), lift == 1.0) {
+            (true, true) => 0.0,
+            (true, false) => ln(lift),
+            (false, _) => self.spot * lift,
+        }
+    }
+
+    /// The state of a path from its price at the end of a stage.
+    pub(crate) fn resume(&self, stage: usize, price: f64) -> f64 {
+        let rest = price - self.stages[stage].floor;
+        if self.is_local() {
+            ln((rest / self.forwards[stage]).max(1e-300))
+        } else {
+            rest.max(0.0)
+        }
+    }
+
     /// Follows paths through all stages, from a varying part that is larger today by the
     /// factor `lift`. `moves` holds a normal draw of each of `width` paths for one stage
     /// after another. `see` is given prices at the end of every stage, after any dividend.
@@ -311,57 +346,57 @@ impl Route {
         width: usize,
         mut see: impl FnMut(usize, &[f64]),
     ) {
-        // The varying part, or its logarithm over the forward.
-        let mut state = vec![if lift == 1.0 { 0.0 } else { ln(lift) }; width];
-        let is_local = matches!(
-            self.stages.first(),
-            Some(Stage {
-                spread: Variance::Local(_),
-                ..
-            })
-        );
-        if !is_local {
-            state.fill(self.spot * lift);
-        }
+        let mut state = vec![self.begin(lift); width];
         let mut prices = vec![0.0; width];
-        for (i, stage) in self.stages.iter().enumerate() {
-            let z = &moves[i * width..(i + 1) * width];
-            match &stage.spread {
-                Variance::Same(variance) => {
-                    let root = variance.sqrt();
-                    let fixed = ln(stage.growth) - 0.5 * variance;
-                    for (p, z) in prices.iter_mut().zip(z) {
-                        *p = fixed + root * z;
-                    }
-                    exp_all(&mut prices);
-                    for (p, x) in prices.iter_mut().zip(state.iter_mut()) {
-                        *x = (*x * *p - stage.drop).max(0.0);
-                        *p = *x + stage.floor;
-                    }
+        for i in 0..self.stages.len() {
+            self.step(
+                i,
+                &moves[i * width..(i + 1) * width],
+                &mut state,
+                &mut prices,
+            );
+            see(i, &prices);
+        }
+    }
+
+    /// Takes the states of paths through one stage with a normal draw for each, and gives the
+    /// prices at its end.
+    pub(crate) fn step(&self, i: usize, z: &[f64], state: &mut [f64], prices: &mut [f64]) {
+        let stage = &self.stages[i];
+        match &stage.spread {
+            Variance::Same(variance) => {
+                let root = variance.sqrt();
+                let fixed = ln(stage.growth) - 0.5 * variance;
+                for (p, z) in prices.iter_mut().zip(z) {
+                    *p = fixed + root * z;
                 }
-                Variance::Local(table) => {
-                    let drift = |v: f64, root: f64| -0.5 * v - table.pull * root;
-                    for (x, &z) in state.iter_mut().zip(z) {
-                        let v = table.at(*x);
-                        let b = v.sqrt();
-                        let a = drift(v, b);
-                        let moved = *x + a;
-                        let next = table.at(moved + b * z);
-                        let up = table.at(moved + b).sqrt();
-                        let down = table.at(moved - b).sqrt();
-                        *x += 0.5 * (drift(next, next.sqrt()) + a)
-                            + 0.25 * (up + down + 2.0 * b) * z
-                            + 0.25 * (up - down) * (z * z - 1.0);
-                    }
-                    prices.copy_from_slice(&state);
-                    exp_all(&mut prices);
-                    let forward = self.forwards[i];
-                    for p in &mut prices {
-                        *p = forward * *p + stage.floor;
-                    }
+                exp_all(prices);
+                for (p, x) in prices.iter_mut().zip(state.iter_mut()) {
+                    *x = (*x * *p - stage.drop).max(0.0);
+                    *p = *x + stage.floor;
                 }
             }
-            see(i, &prices);
+            Variance::Local(table) => {
+                let drift = |v: f64, root: f64| -0.5 * v - table.pull * root;
+                for (x, &z) in state.iter_mut().zip(z) {
+                    let v = table.at(*x);
+                    let b = v.sqrt();
+                    let a = drift(v, b);
+                    let moved = *x + a;
+                    let next = table.at(moved + b * z);
+                    let up = table.at(moved + b).sqrt();
+                    let down = table.at(moved - b).sqrt();
+                    *x += 0.5 * (drift(next, next.sqrt()) + a)
+                        + 0.25 * (up + down + 2.0 * b) * z
+                        + 0.25 * (up - down) * (z * z - 1.0);
+                }
+                prices.copy_from_slice(state);
+                exp_all(prices);
+                let forward = self.forwards[i];
+                for p in prices.iter_mut() {
+                    *p = forward * *p + stage.floor;
+                }
+            }
         }
     }
 }

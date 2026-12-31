@@ -9,7 +9,9 @@ use oxi_ito::{PairRisk, SpreadEngine, UnderlyingRisk};
 use pyo3::prelude::*;
 use pyo3::types::{PyDate, PyDict};
 
-use crate::options::{label_volatility_slopes, read_kind};
+use crate::options::{
+    ExerciseInput, label_volatility_slopes, read_dates, read_kind, show_exercise, with_exercise,
+};
 use crate::{Market, invalid, label_slopes, raise, read_date, write_date};
 
 /// Volatility strikes in the order of the underlyings.
@@ -24,10 +26,19 @@ fn read_strikes(names: &[String], strikes: &HashMap<String, f64>) -> PyResult<Ve
     names.iter().map(one).collect()
 }
 
+/// When an option can be exercised.
+#[derive(IntoPyObject)]
+enum ExerciseOutput<'py> {
+    Style(&'static str),
+    Dates(Vec<Bound<'py, PyDate>>),
+}
+
 /// Sets the terms that every option on several underlyings has.
 macro_rules! with_terms {
-    ($option:expr, $quantity:expr, $discount_curve:expr, $strikes:expr) => {{
-        let option = $option.with_quantity($quantity).map_err(raise)?;
+    ($option:expr, $exercise:expr, $quantity:expr, $discount_curve:expr, $strikes:expr) => {{
+        let option = with_exercise!($option, $exercise)
+            .with_quantity($quantity)
+            .map_err(raise)?;
         let option = match $discount_curve {
             Some(name) => option.with_discount_curve(name),
             None => option,
@@ -74,6 +85,19 @@ macro_rules! basket_class {
             #[getter]
             fn expiry<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDate>> {
                 write_date(py, self.0.expiry())
+            }
+
+            /// "european", "american", or the dates on which it can be exercised as well as
+            /// at expiry.
+            #[getter]
+            fn exercise<'py>(&self, py: Python<'py>) -> PyResult<ExerciseOutput<'py>> {
+                Ok(match self.0.exercise_dates() {
+                    None => ExerciseOutput::Style("american"),
+                    Some([]) => ExerciseOutput::Style("european"),
+                    Some(dates) => ExerciseOutput::Dates(
+                        dates.iter().map(|&d| write_date(py, d)).collect::<PyResult<_>>()?,
+                    ),
+                })
             }
 
             /// Number of units.
@@ -132,11 +156,14 @@ RainbowOption {
     /// The strike can be zero. Volatilities are read at the strike unless
     /// `volatility_strikes` gives one for each underlying, by name. Other arguments are
     /// those of `EuropeanOption`.
+    ///
+    /// `exercise` is "european", "american" or a list of dates on which it can be
+    /// exercised as well as at expiry. Early exercise needs `MonteCarlo`.
     #[new]
     #[pyo3(signature = (
-        first, second, kind, *, pick, strike, expiry, quantity=1.0, discount_curve=None,
-        volatility_strikes=None
-    ))]
+        first, second, kind, *, pick, strike, expiry, exercise=ExerciseInput::default(),
+        quantity=1.0, discount_curve=None, volatility_strikes=None
+    ), text_signature = "(first, second, kind, *, pick, strike, expiry, exercise='european', quantity=1.0, discount_curve=None, volatility_strikes=None)")]
     #[allow(clippy::too_many_arguments)]
     fn new(
         first: &str,
@@ -145,13 +172,15 @@ RainbowOption {
         pick: &str,
         strike: f64,
         expiry: &Bound<'_, PyDate>,
+        exercise: ExerciseInput<'_>,
         quantity: f64,
         discount_curve: Option<String>,
         volatility_strikes: Option<HashMap<String, f64>>,
     ) -> PyResult<Self> {
         let names = vec![first.to_owned(), second.to_owned()];
         Self::of_many(
-            names, kind, pick, strike, expiry, quantity, discount_curve, volatility_strikes,
+            names, kind, pick, strike, expiry, exercise, quantity, discount_curve,
+            volatility_strikes,
         )
     }
 
@@ -161,9 +190,9 @@ RainbowOption {
     /// those for two.
     #[staticmethod]
     #[pyo3(signature = (
-        underlyings, kind, *, pick, strike, expiry, quantity=1.0, discount_curve=None,
-        volatility_strikes=None
-    ))]
+        underlyings, kind, *, pick, strike, expiry, exercise=ExerciseInput::default(),
+        quantity=1.0, discount_curve=None, volatility_strikes=None
+    ), text_signature = "(underlyings, kind, *, pick, strike, expiry, exercise='european', quantity=1.0, discount_curve=None, volatility_strikes=None)")]
     #[allow(clippy::too_many_arguments)]
     fn of_many(
         underlyings: Vec<String>,
@@ -171,6 +200,7 @@ RainbowOption {
         pick: &str,
         strike: f64,
         expiry: &Bound<'_, PyDate>,
+        exercise: ExerciseInput<'_>,
         quantity: f64,
         discount_curve: Option<String>,
         volatility_strikes: Option<HashMap<String, f64>>,
@@ -188,7 +218,7 @@ RainbowOption {
         let names: Vec<&str> = underlyings.iter().map(String::as_str).collect();
         let option = oxi_ito::RainbowOption::of_many(&names, kind, is_best, strike, expiry);
         let option = option.map_err(raise)?;
-        Ok(Self(with_terms!(option, quantity, discount_curve, volatility_strikes)))
+        Ok(Self(with_terms!(option, exercise, quantity, discount_curve, volatility_strikes)))
     }
 
     /// "best" or "worst".
@@ -200,9 +230,9 @@ RainbowOption {
     fn __repr__(&self) -> String {
         let o = &self.0;
         format!(
-            "RainbowOption({} of {}, {}, strike={}, expiry={}, quantity={})",
+            "RainbowOption({} of {}, {}, strike={}, expiry={}, exercise={}, quantity={})",
             self.pick(), o.underlyings().join(" and "), o.kind(), o.strike(), o.expiry(),
-            o.quantity(),
+            show_exercise(o.exercise_dates()), o.quantity(),
         )
     }
 }
@@ -217,7 +247,8 @@ SpreadOption {
     /// Create an option.
     ///
     /// The strike can be zero or negative. Volatilities are read at the forward of each
-    /// underlying unless `volatility_strikes` gives a strike for each, by name.
+    /// underlying unless `volatility_strikes` gives a strike for each, by name. `exercise`
+    /// is that of `RainbowOption`.
     ///
     /// `method` is "choi", "bjerksund-stensland" or "kirk". All are approximations
     /// unless the strike is zero. "choi" integrates over the prices and is by far the most
@@ -225,9 +256,9 @@ SpreadOption {
     /// common for energy, and "bjerksund-stensland" is usually closer.
     #[new]
     #[pyo3(signature = (
-        first, second, kind, *, strike, expiry, method="choi", quantity=1.0,
-        discount_curve=None, volatility_strikes=None
-    ))]
+        first, second, kind, *, strike, expiry, exercise=ExerciseInput::default(),
+        method="choi", quantity=1.0, discount_curve=None, volatility_strikes=None
+    ), text_signature = "(first, second, kind, *, strike, expiry, exercise='european', method='choi', quantity=1.0, discount_curve=None, volatility_strikes=None)")]
     #[allow(clippy::too_many_arguments)]
     fn new(
         first: &str,
@@ -235,6 +266,7 @@ SpreadOption {
         kind: &str,
         strike: f64,
         expiry: &Bound<'_, PyDate>,
+        exercise: ExerciseInput<'_>,
         method: &str,
         quantity: f64,
         discount_curve: Option<String>,
@@ -253,14 +285,15 @@ SpreadOption {
         let (kind, expiry) = (read_kind(kind)?, read_date(expiry)?);
         let option = oxi_ito::SpreadOption::new(first, second, kind, strike, expiry);
         let option = option.map_err(raise)?.with_engine(engine);
-        Ok(Self(with_terms!(option, quantity, discount_curve, volatility_strikes)))
+        Ok(Self(with_terms!(option, exercise, quantity, discount_curve, volatility_strikes)))
     }
 
     fn __repr__(&self) -> String {
         let o = &self.0;
         format!(
-            "SpreadOption({}, {}, strike={}, expiry={}, quantity={})",
-            o.underlyings().join(" less "), o.kind(), o.strike(), o.expiry(), o.quantity(),
+            "SpreadOption({}, {}, strike={}, expiry={}, exercise={}, quantity={})",
+            o.underlyings().join(" less "), o.kind(), o.strike(), o.expiry(),
+            show_exercise(o.exercise_dates()), o.quantity(),
         )
     }
 }
@@ -277,17 +310,20 @@ BasketOption {
     ///
     /// `weights` holds the weight of each underlying by name. Weights and the strike can
     /// be negative. Volatilities are read at the forward of each underlying unless
-    /// `volatility_strikes` gives a strike for each, by name.
+    /// `volatility_strikes` gives a strike for each, by name. `exercise` is that of
+    /// `RainbowOption`.
     #[new]
     #[pyo3(signature = (
-        weights, kind, *, strike, expiry, quantity=1.0, discount_curve=None,
-        volatility_strikes=None
-    ))]
+        weights, kind, *, strike, expiry, exercise=ExerciseInput::default(), quantity=1.0,
+        discount_curve=None, volatility_strikes=None
+    ), text_signature = "(weights, kind, *, strike, expiry, exercise='european', quantity=1.0, discount_curve=None, volatility_strikes=None)")]
+    #[allow(clippy::too_many_arguments)]
     fn new(
         weights: &Bound<'_, PyDict>,
         kind: &str,
         strike: f64,
         expiry: &Bound<'_, PyDate>,
+        exercise: ExerciseInput<'_>,
         quantity: f64,
         discount_curve: Option<String>,
         volatility_strikes: Option<HashMap<String, f64>>,
@@ -301,7 +337,7 @@ BasketOption {
         let (kind, expiry) = (read_kind(kind)?, read_date(expiry)?);
         let option = oxi_ito::BasketOption::new(&weights, kind, strike, expiry);
         let option = option.map_err(raise)?;
-        Ok(Self(with_terms!(option, quantity, discount_curve, volatility_strikes)))
+        Ok(Self(with_terms!(option, exercise, quantity, discount_curve, volatility_strikes)))
     }
 
     /// Weights by name.
@@ -317,8 +353,9 @@ BasketOption {
     fn __repr__(&self) -> String {
         let o = &self.0;
         format!(
-            "BasketOption({} underlyings, {}, strike={}, expiry={}, quantity={})",
-            o.underlyings().len(), o.kind(), o.strike(), o.expiry(), o.quantity(),
+            "BasketOption({} underlyings, {}, strike={}, expiry={}, exercise={}, quantity={})",
+            o.underlyings().len(), o.kind(), o.strike(), o.expiry(),
+            show_exercise(o.exercise_dates()), o.quantity(),
         )
     }
 }

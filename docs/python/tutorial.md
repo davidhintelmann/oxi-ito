@@ -583,7 +583,6 @@ Keep in mind:
 - The standard error covers chance only. With `local_volatility=True`, the length of the steps
   adds an error, usually below 0.01 for a price of 100. `steps_per_year` reduces it.
 - Barriers and lookback prices must be watched daily or on given dates.
-- Options that can be exercised early cannot be simulated yet.
 
 Some options have no other method. Without a strike, an Asian option takes the average as the
 strike of the price at expiry. A rainbow option can depend on more than two prices:
@@ -796,3 +795,21 @@ coupons = oi.Schedule(
 print(coupons.dates)
 print(oi.year_fraction(date(2026, 1, 15), date(2026, 7, 15), "30/360"))
 ```
+
+Options that can be exercised early are first simulated on other paths, which show when
+exercise is better than waiting. The value is what that rule earns on new paths. No rule earns
+more than the best one, so the true value is a little higher. `upper_bound=True` shows by how
+much at most:
+
+```python
+quarters = [date(2026, 6, 19), date(2026, 9, 18), date(2026, 12, 18), year]
+bermudan = oi.RainbowOption.of_many(
+    ["ACME", "BOLT", "CORE"], "put", pick="worst", strike=100, expiry=year, exercise=quarters
+)
+value = oi.MonteCarlo(upper_bound=True).price(bermudan, three)
+print(value.npv, value.upper_bound)
+```
+
+With `exercise="american"`, the option can be exercised on about `steps_per_year` days a year.
+For a share at 100, that is typically worth 0.01 to 0.05 less than every day. For one
+underlying, `option.price(market)` is faster and more accurate.

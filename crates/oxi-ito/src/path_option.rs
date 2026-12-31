@@ -248,8 +248,8 @@ impl Simulated for PathOption {
         self.terms.correlations(market)
     }
 
-    fn payment(&self, market: &Market) -> Result<Option<(String, Date)>> {
-        self.terms.payment(market)
+    fn payment(&self, market: &Market, exercised: Date) -> Result<Option<(String, Date)>> {
+        self.terms.payment(market, exercised)
     }
 
     fn payoff<'a>(&'a self, market: &'a Market) -> Result<(Vec<i32>, Box<dyn Payoff + 'a>)> {

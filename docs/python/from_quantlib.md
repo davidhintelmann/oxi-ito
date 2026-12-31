@@ -99,6 +99,8 @@ oxi-ito uses its own names. Two ideas differ most:
 | `ql.MCDiscreteArithmeticASEngine(process, ...)` | `AsianOption("ACME", "call", expiry=d, dates=dates)` without `strike`, with `MonteCarlo` |
 | `ql.MCBarrierEngine(..., timeSteps=n)`, which watches at each step | `BarrierOption(..., watched=dates)` |
 | `ql.MaxBasketPayoff(payoff)` on more than two underlyings | `RainbowOption.of_many(["ACME", "BOLT", "CORE"], "call", pick="best", strike=k, expiry=d)`, with `MonteCarlo` |
+| `ql.MCAmericanEngine(process, "PseudoRandom", timeSteps=n, requiredSamples=m, nCalibrationSamples=c)` | `MonteCarlo(paths=m, exercise_paths=c, steps_per_year=n).price(option, market)`. The functions for the regression are chosen for you |
+| `ql.MCAmericanBasketEngine(...)` | the same, with `exercise="american"` or a list of dates when creating a `RainbowOption`, `SpreadOption` or `BasketOption` |
 | Greeks of a simulated option, by moving quotes | `MonteCarlo(greeks=True).price(option, market)`, then `.greeks.delta["ACME"]` and `.greek_errors` |
 | a payoff on whole paths, which Python cannot write | `PathOption("ACME", lambda prices: ..., dates=dates, expiry=d)`, with `MonteCarlo` |
 | a custom payoff, which Python cannot write | `PayoffOption("ACME", lambda prices: ..., expiry=d)` |
@@ -130,11 +132,10 @@ swap.price(market.with_quote("ESTR", "10Y", 0.0340)).npv
 ## Not available yet
 
 - Barriers on American options.
-- American options on several underlyings, and finite differences for them.
+- Finite differences for options on several underlyings.
 - Quanto options other than European, American and barrier options.
 - Asian options on continuous averages.
 - Lookback options watched continuously for only a part of their life. Lists of dates work.
-- Simulation of options that can be exercised early.
 - Local volatility from a function of your own together with cash dividends.
 - Caps and floors, on bonds or swaps, and spreads inside the compounding of overnight
   rates.

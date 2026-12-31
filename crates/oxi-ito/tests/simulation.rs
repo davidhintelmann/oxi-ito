@@ -277,11 +277,6 @@ fn edges() {
             .paths,
         1024
     );
-    let early = PayoffOption::new("S", Arc::new(Capped), d("2027-03-19")).exercisable_at_any_time();
-    assert!(matches!(
-        MC().price(&early, &market),
-        Err(Error::Unsupported(_))
-    ));
 }
 
 /// The same bits on every platform and for any number of threads.

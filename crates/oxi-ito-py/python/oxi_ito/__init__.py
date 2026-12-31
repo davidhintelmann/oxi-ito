@@ -7,7 +7,9 @@ and `RateFuture` are priced against it, as are options (`EuropeanOption`,
 `AmericanOption`, `BermudanOption`, `DigitalOption`, `BarrierOption`, `TouchOption`,
 `AsianOption`, `LookbackOption`, `PayoffOption`), options on several underlyings
 (`RainbowOption`, `SpreadOption`, `BasketOption`) and `VarianceSwap`. `MonteCarlo` values
-most options by simulation, including `PathOption`, whose payoff is your own. Rates and volatilities are decimals: 0.03 is 3%.
+most options by simulation, including `PathOption`, whose payoff is your own, and options on
+several underlyings that can be exercised early. Rates and volatilities are decimals: 0.03
+is 3%.
 
 oxi-ito is a port of QuantLib and is not affiliated with it.
 """

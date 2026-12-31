@@ -1496,9 +1496,6 @@ def test_simulation_of_own_payoffs():
     engine = oi.MonteCarlo(local_volatility=True, paths=8192)
     assert engine.price(own, market).npv == pytest.approx(
         engine.price(option, market).npv, rel=1e-4)
-    early = oi.PayoffOption("ACME", call, expiry=expiry, exercise="american")
-    with pytest.raises(oi.UnsupportedError):
-        engine.price(early, market)
 
     def fails(prices):
         raise ValueError("no")
@@ -1666,3 +1663,63 @@ def test_simulated_greeks():
     assert repr(greeks).startswith("SimulatedGreeks(rho=")
     plain = oi.MonteCarlo().price(option, market)
     assert (plain.npv, plain.greeks, plain.greek_errors) == (value.npv, None, None)
+
+
+def test_simulated_early_exercise():
+    market = simulated_market()
+    expiry = DATES[-1]
+    engine = oi.MonteCarlo(upper_bound=True)
+    assert (engine.upper_bound, engine.exercise_paths) == (True, 32768)
+    assert "exercise_paths=32768, upper_bound=True" in repr(engine)
+    option = oi.BermudanOption("ACME", "put", strike=105, exercise_dates=DATES)
+    value, exact = engine.price(option, market), option.price(market).npv
+    assert abs(value.npv - exact) < 4 * value.standard_error + 0.02
+    assert exact < value.upper_bound + 3 * value.upper_bound_error + 2e-3
+    assert value.upper_bound < exact + 0.2
+    plain = oi.MonteCarlo().price(option, market)
+    assert (plain.npv, plain.upper_bound, plain.upper_bound_error) == (value.npv, None, None)
+
+    american = oi.AmericanOption("ACME", "put", strike=105, expiry=expiry)
+    value = oi.MonteCarlo().price(american, market)
+    assert abs(value.npv - american.price(market).npv) < 0.06
+
+    def put(prices):
+        return np.maximum(105 - prices, 0)
+
+    own = oi.PayoffOption("ACME", put, expiry=expiry, exercise="american")
+    # Without a strike of its own, it follows the whole smile. Paths differ by a little, which
+    # changes the day of exercise of a few.
+    local = oi.MonteCarlo(local_volatility=True)
+    same, value = local.price(own, market), local.price(american, market)
+    assert abs(same.npv - value.npv) < 3 * value.standard_error
+    with pytest.raises(oi.InvalidInputError):
+        oi.MonteCarlo(exercise_paths=0)
+
+
+def test_baskets_with_early_exercise():
+    market = three_shares()
+    expiry = DATES[-1]
+
+    def options(**exercise):
+        terms = {"strike": 150, "expiry": expiry, **exercise}
+        rainbow = {**terms, "pick": "best"}
+        return [
+            oi.BasketOption({"ACME": 1.0, "BETA": 1.0}, "put", **terms),
+            oi.SpreadOption("ACME", "BETA", "put", **terms),
+            oi.RainbowOption("ACME", "BETA", "put", **rainbow),
+            oi.RainbowOption.of_many(["ACME", "BETA", "CORE"], "put", **rainbow),
+        ]
+
+    engine = oi.MonteCarlo(paths=16384)
+    choices = zip(options(), options(exercise=DATES[:2]), options(exercise="american"))
+    for european, some, any_time in choices:
+        assert (european.exercise, some.exercise) == ("european", DATES[:2])
+        assert any_time.exercise == "american" and "exercise=american" in repr(any_time)
+        assert "exercise=2 dates" in repr(some)
+        values = [engine.price(o, market).npv for o in (european, some, any_time)]
+        assert values[0] < values[1] + 0.05 and values[1] < values[2] + 0.05
+        with pytest.raises(oi.UnsupportedError):
+            some.price(market)
+    for wrong in ("bermudan", [], [date(2030, 1, 1)]):
+        with pytest.raises(oi.InvalidInputError):
+            options(exercise=wrong)

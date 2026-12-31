@@ -1237,6 +1237,47 @@ def simulated():
                       "values": several}}
 
 
+def early_exercise():
+    """Options on two underlyings with early exercise, by finite differences in two dimensions."""
+    today = ql.Date(16, 3, 2026)
+    ql.Settings.instance().evaluationDate = today
+    a365, null = ql.Actual365Fixed(), ql.NullCalendar()
+
+    def process(spot, dividend, vol):
+        return ql.BlackScholesMertonProcess(
+            ql.QuoteHandle(ql.SimpleQuote(spot)),
+            ql.YieldTermStructureHandle(ql.FlatForward(today, dividend, a365)),
+            ql.YieldTermStructureHandle(ql.FlatForward(today, 0.05, a365)),
+            ql.BlackVolTermStructureHandle(ql.BlackConstantVol(today, null, vol, a365)))
+
+    first, second = process(100.0, 0.06, 0.25), process(95.0, 0.03, 0.35)
+    dates = [today + 73 * i for i in range(1, 6)]
+    rights = (("dates", ql.BermudanExercise(dates)), ("american", ql.AmericanExercise(today, dates[-1])))
+    call, put = ql.Option.Call, ql.Option.Put
+    cases = []
+    for name, kind, strike, payoff in (
+            ("best", "call", 100.0, ql.MaxBasketPayoff(ql.PlainVanillaPayoff(call, 100.0))),
+            ("best", "put", 110.0, ql.MaxBasketPayoff(ql.PlainVanillaPayoff(put, 110.0))),
+            ("worst", "put", 100.0, ql.MinBasketPayoff(ql.PlainVanillaPayoff(put, 100.0))),
+            ("spread", "put", 5.0, ql.SpreadBasketPayoff(ql.PlainVanillaPayoff(put, 5.0))),
+            ("average", "put", 100.0, ql.AverageBasketPayoff(ql.PlainVanillaPayoff(put, 100.0),
+                                                            [0.5, 0.5]))):
+        case = {"name": name, "kind": kind, "strike": strike}
+        for right, exercise in rights:
+            option = ql.BasketOption(payoff, exercise)
+            values = []
+            for size in (100, 200):
+                option.setPricingEngine(ql.Fd2dBlackScholesVanillaEngine(
+                    first, second, 0.3, size, size, size // 2))
+                values.append(option.NPV())
+            case[right] = values[1]
+            case[right + "_error"] = abs(values[1] - values[0])
+        cases.append(case)
+    return {"as_of": today.ISO(), "dates": [d.ISO() for d in dates], "rate": 0.05,
+            "spots": [100.0, 95.0], "dividend_yields": [0.06, 0.03], "volatilities": [0.25, 0.35],
+            "correlation": 0.3, "cases": cases}
+
+
 def sobol():
     """Checksums of Sobol points in 1,024 dimensions, the first ones and some late ones."""
     result = {}
@@ -1387,7 +1428,7 @@ def main():
                   indexes, overnight, curves, money_market, bonds, european_options,
                   volatility_surfaces, digital_and_barrier_options, american_options,
                   finite_differences, averages_and_extremes, several_underlyings, simulated,
-                  sobol):
+                  early_exercise, sobol):
         path = OUT / f"{build.__name__}.json"
         data = {"quantlib_version": ql.__version__, "script": "tools/generate_fixtures.py",
                 "data": build()}

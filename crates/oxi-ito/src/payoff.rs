@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use oxi_ito_time::Date;
 
-use crate::bermudan::check_dates;
 use crate::contract::{Contract, check_level, contract_terms, option_values};
 use crate::finite_difference::{CustomPayoff, Gridded, Part, Profile, Rights};
 use crate::{FiniteDifferenceEngine, Market, OptionValue, Result};
@@ -78,14 +77,7 @@ impl PayoffOption {
 
     /// Lets it be exercised on these dates, as well as on its expiry date.
     pub fn exercisable_on(mut self, dates: &[Date]) -> Result<Self> {
-        let expiry = self.contract.expiry;
-        let (dates, last) = check_dates(dates)?;
-        if last > expiry {
-            return Err(crate::Error::invalid(format!(
-                "exercise date {last} is after the expiry date {expiry}"
-            )));
-        }
-        self.rights = Rights::On(dates);
+        self.rights = Rights::on(dates, self.contract.expiry)?;
         Ok(self)
     }
 
@@ -101,11 +93,7 @@ impl PayoffOption {
 
     /// Dates on which it can be exercised before expiry, or `None` for every day.
     pub fn exercise_dates(&self) -> Option<&[Date]> {
-        match &self.rights {
-            Rights::AtExpiry => Some(&[]),
-            Rights::On(dates) => Some(dates),
-            Rights::Always => None,
-        }
+        self.rights.dates()
     }
 
     fn grid(&self, _: &Market) -> Result<Option<FiniteDifferenceEngine>> {

@@ -3,19 +3,22 @@
 // variance of scrambled net quadrature" (1997), and variances are joined as by T. F. Chan,
 // G. H. Golub and R. J. LeVeque, "Algorithms for computing the sample variance" (1983).
 
-use oxi_ito_math::{Philox, Sobol, exp, normal_quantiles, symmetric_eigen, unit_interval};
+use std::collections::BTreeSet;
+
+use oxi_ito_math::{Philox, Sobol, exp, hypot, normal_quantiles, symmetric_eigen, unit_interval};
 use oxi_ito_time::Date;
 
 use crate::batch::run;
 use crate::bridge::Bridge;
 use crate::claim::{Control, Payoff, Seen, Simulated};
 use crate::contract::Contract;
-use crate::finite_difference::{Gridded, Job, Part, Shift};
+use crate::exercise::{Fit, Rule, Scales, Shape, Sums, fit_controls, gather};
+use crate::finite_difference::{Gridded, Job, Part, Rights, Shift};
 use crate::route::{Route, Stage, Timetable};
 use crate::{
-    AsianOption, BarrierOption, BasketOption, DigitalOption, Error, EuropeanOption,
-    FiniteDifferenceEngine, LookbackOption, Market, PathOption, PayoffOption, PricingEngine,
-    RainbowOption, Result, SpreadOption, TouchOption, UnderlyingRisk,
+    AmericanOption, AsianOption, BarrierOption, BasketOption, BermudanOption, DigitalOption, Error,
+    EuropeanOption, FiniteDifferenceEngine, LookbackOption, Market, PathOption, PayoffOption,
+    PricingEngine, RainbowOption, Result, SpreadOption, TouchOption, UnderlyingRisk,
 };
 
 /// Independent rounds of Sobol points. Their spread gives the standard error.
@@ -68,6 +71,29 @@ const MOST: usize = 1 << 30;
 /// There is no theta and no derivative by correlation: value the option in another market with
 /// the same seed for those.
 ///
+/// # Early exercise
+///
+/// An option should be exercised when that pays more than keeping it is worth. Longstaff and
+/// Schwartz (2001) learn what keeping it is worth from paths: on each day, from the last to
+/// the first, what paths pay later is fitted by functions of the prices on that day. Here these
+/// are polynomials of the logarithms of the prices, and powers of what exercise pays. The
+/// rule that follows then decides on new paths, so that it gains nothing from knowing the
+/// paths it is used on. The value is that of the rule, which is slightly below the
+/// best possible one. [`with_exercise_paths`](Self::with_exercise_paths) sets how many paths
+/// the rule is learnt from.
+///
+/// [`with_upper_bound`](Self::with_upper_bound) shows how much a better rule could add at
+/// most, by the method of Andersen and Broadie (2004). The option is worth
+/// something between the value and the upper bound, apart from their standard errors.
+///
+/// An option that can be exercised at any time has only some days to do so:
+/// [`with_steps_per_year`](Self::with_steps_per_year) a year, at least 8 in all, and those
+/// around cash dividends. With 50 a year, an option on a share at 100 is typically worth 0.01
+/// to 0.05 less than with every day. The upper bound is for these days too.
+///
+/// Greeks keep the day of exercise of each path for first derivatives, because a small change
+/// of the best rule does not change the value. Gammas let it move with the prices.
+///
 /// # Assumptions
 ///
 /// - Barriers and extremes are watched daily or on given dates. For continuous watching, use
@@ -79,13 +105,15 @@ const MOST: usize = 1 << 30;
 ///
 /// Glasserman (2003), "Monte Carlo Methods in Financial Engineering". Owen (1997), "Monte
 /// Carlo variance of scrambled net quadrature". Kemna and Vorst (1990), "A pricing method for
-/// options based on average asset values".
+/// options based on average asset values". Longstaff and Schwartz (2001), "Valuing American
+/// options by simulation: a simple least-squares approach". Andersen and Broadie (2004),
+/// "Primal-dual simulation algorithm for pricing multidimensional American options".
 ///
 /// # QuantLib counterpart
 ///
 /// `MCEuropeanEngine`, `MCDiscreteArithmeticAPEngine`, `MCDiscreteArithmeticASEngine`,
-/// `MCBarrierEngine` and `MCEuropeanBasketEngine`, whose standard errors are only meant for
-/// pseudo-random numbers.
+/// `MCBarrierEngine`, `MCEuropeanBasketEngine`, `MCAmericanEngine` and
+/// `MCAmericanBasketEngine`, whose standard errors are only meant for pseudo-random numbers.
 ///
 /// # Example
 ///
@@ -115,6 +143,8 @@ pub struct MonteCarloEngine {
     local: bool,
     per_year: usize,
     greeks: bool,
+    exercise_paths: usize,
+    upper_bound: bool,
 }
 
 impl Default for MonteCarloEngine {
@@ -127,6 +157,8 @@ impl Default for MonteCarloEngine {
             local: false,
             per_year: 50,
             greeks: false,
+            exercise_paths: 1 << 15,
+            upper_bound: false,
         }
     }
 }
@@ -196,6 +228,36 @@ impl MonteCarloEngine {
         self
     }
 
+    /// Sets the number of paths that show when to exercise an option early, 32,768 by default.
+    /// It is rounded up like the number of [`paths`](Self::with_paths).
+    pub fn with_exercise_paths(mut self, paths: usize) -> Result<Self> {
+        if !(1..=1 << 24).contains(&paths) {
+            return Err(Error::invalid(format!(
+                "early exercise needs 1 to {} paths, got {paths}",
+                1 << 24
+            )));
+        }
+        self.exercise_paths = paths;
+        Ok(self)
+    }
+
+    /// Also finds an upper bound for options with early exercise. That takes much longer,
+    /// because it simulates more paths from many points of others.
+    pub fn with_upper_bound(mut self) -> Self {
+        self.upper_bound = true;
+        self
+    }
+
+    /// Number of paths that show when to exercise.
+    pub fn exercise_paths(&self) -> usize {
+        self.exercise_paths
+    }
+
+    /// Whether it finds an upper bound.
+    pub fn has_upper_bound(&self) -> bool {
+        self.upper_bound
+    }
+
     /// Whether it finds Greeks.
     pub fn has_greeks(&self) -> bool {
         self.greeks
@@ -236,7 +298,8 @@ impl MonteCarloEngine {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct SimulatedValue {
-    /// Net present value.
+    /// Net present value. With early exercise, it is what the option is worth if exercised by
+    /// the rule that was found, which is slightly less than by the best one.
     pub npv: f64,
     /// How far the value is off by chance: two times out of three by less than this. It is
     /// less than twice this 19 times out of 20 with random numbers, and about 9 times out of
@@ -248,6 +311,12 @@ pub struct SimulatedValue {
     pub greeks: Option<SimulatedGreeks>,
     /// The standard error of each Greek.
     pub greek_errors: Option<SimulatedGreeks>,
+    /// With early exercise, and after
+    /// [`with_upper_bound`](MonteCarloEngine::with_upper_bound): the option is worth no more
+    /// than this, however well it is exercised. For options sold, it is worth no less.
+    pub upper_bound: Option<f64>,
+    /// The standard error of the upper bound.
+    pub upper_bound_error: Option<f64>,
 }
 
 /// How a simulated value moves with market data.
@@ -268,6 +337,16 @@ struct Draws {
     dimensions: usize,
 }
 
+/// Tells the paths that show when to exercise apart from those that find the value.
+const TRAINING: u64 = 0x7061_7468_7300_0002;
+/// The same for the paths of the upper bound, and for those that start from them.
+const OUTER: u64 = 0x7061_7468_7300_0003;
+const INNER: u64 = 0x7061_7468_7300_0004;
+
+/// Paths for the upper bound, and paths from each point on them.
+const OUTER_PATHS: usize = 1024;
+const INNER_PATHS: usize = 256;
+
 /// Tells paths apart from other uses of a seed.
 const PATHS: u64 = 0x7061_7468_7300_0001;
 
@@ -278,6 +357,16 @@ impl Draws {
         Self {
             random: Philox::new([engine.seed, PATHS]),
             points: points.collect(),
+            dimensions,
+        }
+    }
+
+    /// Draws of their own for another purpose, in a single round.
+    fn apart(engine: &MonteCarloEngine, dimensions: usize, purpose: u64, even: bool) -> Self {
+        let points = even.then(|| Sobol::new(dimensions, engine.seed, purpose));
+        Self {
+            random: Philox::new([engine.seed, purpose]),
+            points: points.into_iter().collect(),
             dimensions,
         }
     }
@@ -307,14 +396,17 @@ impl Draws {
 
 /// Count, mean and squared distances from the mean.
 #[derive(Debug, Clone, Copy, Default)]
-struct Moments {
-    count: f64,
-    mean: f64,
-    squares: f64,
+pub(crate) struct Moments {
+    pub(crate) count: f64,
+    pub(crate) mean: f64,
+    pub(crate) squares: f64,
 }
 
 impl Moments {
-    fn of(values: &[f64]) -> Self {
+    pub(crate) fn of(values: &[f64]) -> Self {
+        if values.is_empty() {
+            return Self::default();
+        }
         let count = values.len() as f64;
         let mean = values.iter().sum::<f64>() / count;
         let squares = values.iter().map(|x| (x - mean) * (x - mean)).sum();
@@ -352,6 +444,9 @@ struct Scenario {
     discount: f64,
     later: Vec<f64>,
     control: Option<Control>,
+    /// Whether paths are exercised on the same days as in the market itself. A small move
+    /// changes the best rule only slightly, and that does not change the value.
+    follows: bool,
 }
 
 /// A sum of what is paid in some scenarios.
@@ -364,9 +459,11 @@ struct Plan<'a> {
     /// Days on which prices are seen, of which the last is expiry.
     days: Vec<i32>,
     table: Timetable,
-    /// The curve for discounting and the day of payment, if the first underlying does not
-    /// decide them.
-    payment: Option<(String, Date)>,
+    /// The curve for discounting and the days of payment for all days on which prices are
+    /// seen, if the first underlying does not decide them.
+    payment: Option<(String, Vec<Date>)>,
+    /// When to exercise early.
+    rule: Option<Rule>,
     routes: Vec<Vec<Route>>,
     /// The weight of each factor in the draws of each underlying, row by row.
     weights: Vec<f64>,
@@ -430,8 +527,18 @@ impl<'a> Plan<'a> {
             jobs.push(Job::new(&leg, contract, grid, market)?);
         }
         let end = jobs[0].days;
+        let rights = option.rights();
+        if rights != Rights::AtExpiry {
+            days = exercise_days(&rights, &jobs, engine.per_year);
+        }
         if days.last() != Some(&end) {
             days.push(end);
+        }
+        let mut payment: Option<(String, Vec<Date>)> = None;
+        for &day in &days {
+            if let Some((curve, date)) = option.payment(market, market.as_of().add_days(day)?)? {
+                payment.get_or_insert((curve, Vec::new())).1.push(date);
+            }
         }
         let table = Timetable::new(&jobs, &days, engine.per_year)?;
         let n = jobs.len();
@@ -443,7 +550,8 @@ impl<'a> Plan<'a> {
             payoff,
             days,
             table,
-            payment: option.payment(market)?,
+            payment,
+            rule: None,
             routes: Vec::new(),
             weights: weights.collect(),
             bridge: Bridge::new(&[]),
@@ -463,7 +571,10 @@ impl<'a> Plan<'a> {
         plan.places = first.stages.iter().map(place).collect();
         let units = plan.jobs[0].contract.units();
         plan.scale = plan.discount(units, Shift::default())?;
-        plan.add((0..n).map(|_| (0, 1.0)).collect(), Shift::default())?;
+        plan.add((0..n).map(|_| (0, 1.0)).collect(), Shift::default(), false)?;
+        if rights != Rights::AtExpiry {
+            plan.train(engine)?;
+        }
         if engine.greeks {
             plan.add_greeks()?;
         }
@@ -473,8 +584,8 @@ impl<'a> Plan<'a> {
     /// Units times the discount factor up to the payment.
     fn discount(&self, units: f64, by: Shift) -> Result<f64> {
         let job = &self.jobs[0];
-        if let Some((name, date)) = &self.payment {
-            let curve = job.market.curve(name)?;
+        if let Some((name, dates)) = &self.payment {
+            let (curve, date) = (job.market.curve(name)?, &dates[dates.len() - 1]);
             let factor = units * curve.discount(*date)?;
             return Ok(if by.rates == 0.0 {
                 factor
@@ -486,7 +597,7 @@ impl<'a> Plan<'a> {
         Ok(units * job.initial(&source)? * job.discount(&source, 2, f64::from(job.days))?)
     }
 
-    fn add(&mut self, legs: Vec<(usize, f64)>, by: Shift) -> Result<usize> {
+    fn add(&mut self, legs: Vec<(usize, f64)>, by: Shift, follows: bool) -> Result<usize> {
         let units = self.jobs[0].contract.units();
         let discount = if by.rates == 0.0 || units == 0.0 {
             1.0
@@ -494,7 +605,16 @@ impl<'a> Plan<'a> {
             self.discount(units, by)? / self.scale
         };
         let mut later = vec![1.0; self.days.len()];
-        if self.payment.is_none() {
+        if let Some((name, dates)) = &self.payment {
+            let curve = self.jobs[0].market.curve(name)?;
+            let end = dates[dates.len() - 1];
+            for (x, &date) in later.iter_mut().zip(dates) {
+                if date != end {
+                    let time = curve.time(end) - curve.time(date);
+                    *x = curve.discount(date)? / curve.discount(end)? * exp(by.rates * time);
+                }
+            }
+        } else {
             let job = &self.jobs[0];
             let source = job.moved(by);
             let end = job.discount(&source, 2, f64::from(job.days))?;
@@ -515,6 +635,7 @@ impl<'a> Plan<'a> {
             discount,
             later,
             control,
+            follows,
         });
         Ok(self.scenarios.len() - 1)
     }
@@ -527,13 +648,17 @@ impl<'a> Plan<'a> {
             self.routes[i].push(route);
             legs[i].0 = self.routes[i].len() - 1;
         }
-        self.add(legs, by)
+        let follows = self.rule.is_some() && !self.payoff.jumps();
+        self.add(legs, by, follows)
     }
 
     /// Scenarios for all Greeks. For each underlying these are delta, gamma, vega and the
     /// derivative with respect to dividends, and rho comes last.
     fn add_greeks(&mut self) -> Result<()> {
         let jumps = self.payoff.jumps();
+        // Second derivatives need the days of exercise to move with the prices.
+        let moves_days = self.rule.is_some();
+        let follows = moves_days && !jumps;
         let n = self.jobs.len();
         let mut largest: f64 = 0.0;
         for i in 0..n {
@@ -544,21 +669,21 @@ impl<'a> Plan<'a> {
             let (rest, deviation) = (self.routes[i][0].spot, self.routes[i][0].deviation());
             largest = largest.max(deviation);
             let size = |share: f64| (share * deviation).clamp(SMALL, 0.3);
-            let spot = |plan: &mut Self, by: f64| -> Result<(usize, usize)> {
+            let spot = |plan: &mut Self, by: f64, follows: bool| -> Result<(usize, usize)> {
                 let legs = |lift: f64| {
                     let mut legs = vec![(0, 1.0); n];
                     legs[i].1 = lift;
                     legs
                 };
-                let up = plan.add(legs(1.0 + by), Shift::default())?;
-                Ok((up, plan.add(legs(1.0 - by), Shift::default())?))
+                let up = plan.add(legs(1.0 + by), Shift::default(), follows)?;
+                Ok((up, plan.add(legs(1.0 - by), Shift::default(), follows)?))
             };
             let narrow = if jumps { size(JUMP) } else { SMALL };
-            let (up, down) = spot(self, narrow)?;
+            let (up, down) = spot(self, narrow, follows)?;
             let slope = 0.5 / (narrow * rest);
             self.measures.push(vec![(up, slope), (down, -slope)]);
-            let wide = size(if jumps { WIDE_JUMP } else { WIDE });
-            let (up, down) = spot(self, wide)?;
+            let wide = size(if jumps || moves_days { WIDE_JUMP } else { WIDE });
+            let (up, down) = spot(self, wide, false)?;
             let bend = 1.0 / (wide * rest * wide * rest);
             self.measures
                 .push(vec![(up, bend), (0, -2.0 * bend), (down, bend)]);
@@ -630,9 +755,9 @@ impl<'a> Plan<'a> {
         prices
     }
 
-    /// The measures of `width` paths, one measure after another. `normals` holds the draws of
-    /// all factors for one stage after another.
-    fn pay(&self, normals: &[f64], width: usize) -> Result<Vec<f64>> {
+    /// The draws of each underlying for one stage after another. `normals` holds those of all
+    /// factors for one stage after another.
+    fn mix(&self, normals: &[f64], width: usize) -> Vec<f64> {
         let (n, stages) = (self.jobs.len(), self.bridge.len());
         let size = stages * width;
         let mut factors = vec![0.0; n * size];
@@ -649,25 +774,45 @@ impl<'a> Plan<'a> {
                 self.bridge.build(&own, built, width);
             }
         }
-        let mixed = if n == 1 {
-            factors
-        } else {
-            let mut mixed = vec![0.0; n * size];
-            for i in 0..n {
-                for factor in 0..n {
-                    let weight = self.weights[i * n + factor];
-                    let own = &factors[factor * size..(factor + 1) * size];
-                    for (x, z) in mixed[i * size..(i + 1) * size].iter_mut().zip(own) {
-                        *x += weight * z;
-                    }
+        self.correlate(factors, size)
+    }
+
+    /// Turns `size` draws of each factor into those of each underlying.
+    fn correlate(&self, factors: Vec<f64>, size: usize) -> Vec<f64> {
+        let n = self.jobs.len();
+        if n == 1 {
+            return factors;
+        }
+        let mut mixed = vec![0.0; n * size];
+        for i in 0..n {
+            for factor in 0..n {
+                let weight = self.weights[i * n + factor];
+                let own = &factors[factor * size..(factor + 1) * size];
+                for (x, z) in mixed[i * size..(i + 1) * size].iter_mut().zip(own) {
+                    *x += weight * z;
                 }
             }
-            mixed
-        };
+        }
+        mixed
+    }
+
+    /// Prices of all underlyings in the market itself.
+    fn prices(&self, mixed: &[f64], width: usize) -> Vec<Vec<f64>> {
+        let size = self.bridge.len() * width;
+        (0..self.jobs.len())
+            .map(|i| self.follow(i, (0, 1.0), &mixed[i * size..(i + 1) * size], width))
+            .collect()
+    }
+
+    /// The measures of `width` paths, one measure after another. `normals` holds the draws of
+    /// all factors for one stage after another.
+    fn pay(&self, normals: &[f64], width: usize) -> Result<Vec<f64>> {
+        let size = self.bridge.len() * width;
+        let mixed = self.mix(normals, width);
         let moves = |i: usize| &mixed[i * size..(i + 1) * size];
-        let base: Vec<Vec<f64>> = (0..n)
-            .map(|i| self.follow(i, (0, 1.0), moves(i), width))
-            .collect();
+        let base = self.prices(&mixed, width);
+        // Days on which paths are exercised in the market itself.
+        let mut days = Vec::new();
         let mut amounts = vec![0.0; self.measures.len() * width];
         let mut paid = vec![0.0; width];
         for (k, scenario) in self.scenarios.iter().enumerate() {
@@ -683,7 +828,27 @@ impl<'a> Plan<'a> {
                 later: &scenario.later,
             };
             paid.fill(0.0);
-            self.payoff.pay(&seen, &mut paid)?;
+            if let Some(rule) = &self.rule {
+                let own;
+                let days = if scenario.follows {
+                    &days
+                } else {
+                    own = self.stops(rule, &seen, (k > 0).then(|| days[0] == 0))?;
+                    if k == 0 {
+                        days.clone_from(&own);
+                    }
+                    &own
+                };
+                self.pay_on(days, &seen, &mut paid)?;
+                if !rule.slopes.is_empty() {
+                    let controls = self.controls(&scenario.legs, days, &seen);
+                    for (slope, own) in rule.slopes.iter().zip(controls) {
+                        (paid.iter_mut().zip(own)).for_each(|(x, c)| *x -= slope * c);
+                    }
+                }
+            } else {
+                self.payoff.pay(&seen, &mut paid)?;
+            }
             if let Some(control) = &scenario.control {
                 control.apply(moves(0), &mut paid);
             }
@@ -726,8 +891,375 @@ impl<'a> Plan<'a> {
             paths,
             greeks: greeks(|x| x.0, self.scale),
             greek_errors: greeks(|x| x.1, self.scale.abs()),
+            ..SimulatedValue::default()
         }
     }
+
+    /// Prices of all underlyings on one day, for some paths.
+    fn some<'b>(seen: &Seen<'b>, day: usize) -> Vec<&'b [f64]> {
+        (0..seen.prices.len()).map(|i| seen.on(i, day)).collect()
+    }
+
+    /// Whether the average of every price is its forward.
+    fn has_known_averages(&self) -> bool {
+        (self.routes.iter()).all(|own| own[0].variances().is_some())
+    }
+
+    /// For each underlying, how far its price is above the forward on the day on which each
+    /// path is exercised.
+    fn controls(&self, legs: &[(usize, f64)], days: &[usize], seen: &Seen) -> Vec<Vec<f64>> {
+        let stages: Vec<Option<usize>> = (0..self.days.len())
+            .map(|day| self.places.iter().position(|&p| p == Some(day)))
+            .collect();
+        let one = |(i, &(route, lift)): (usize, &(usize, f64))| {
+            let route = &self.routes[i][route];
+            let own = |(path, &day): (usize, &usize)| {
+                let price = seen.on(i, day)[path];
+                stages[day].map_or(0.0, |stage| route.excess(stage, price, lift))
+            };
+            days.iter().enumerate().map(own).collect()
+        };
+        legs.iter().enumerate().map(one).collect()
+    }
+
+    /// The day on which each path is exercised, which is the last one if not earlier. After a
+    /// move of the market, `at_once` says whether the option was exercised at once without it:
+    /// what it is worth to keep it today is only known there.
+    fn stops(&self, rule: &Rule, seen: &Seen, at_once: Option<bool>) -> Result<Vec<usize>> {
+        let last = self.days.len() - 1;
+        let is_base = at_once.is_none();
+        if at_once == Some(true) && self.days[0] == 0 {
+            return Ok(vec![0; seen.width]);
+        }
+        let mut days = vec![last; seen.width];
+        let mut left: Vec<usize> = (0..seen.width).collect();
+        for day in 0..last {
+            if left.is_empty() {
+                break;
+            }
+            let is_known = matches!(rule.fits[day], Fit::Now(_)) && !is_base;
+            if is_known || matches!(rule.fits[day], Fit::Keep) {
+                continue;
+            }
+            let (prices, _) = gather(&left, &Self::some(seen, day), &vec![0.0; seen.width]);
+            let prices: Vec<&[f64]> = prices.iter().map(Vec::as_slice).collect();
+            let amounts = self.payoff.amounts(&prices)?;
+            let stops = rule.exercises(day, &prices, &amounts, seen.later[day]);
+            for (&path, _) in left.iter().zip(&stops).filter(|x| *x.1) {
+                days[path] = day;
+            }
+            let mut stops = stops.into_iter();
+            left.retain(|_| !stops.next().unwrap_or(false));
+        }
+        Ok(days)
+    }
+
+    /// What paths pay if exercised on these days.
+    fn pay_on(&self, days: &[usize], seen: &Seen, paid: &mut [f64]) -> Result<()> {
+        let mut paths: Vec<Vec<usize>> = vec![Vec::new(); self.days.len()];
+        for (path, &day) in days.iter().enumerate() {
+            paths[day].push(path);
+        }
+        for (day, paths) in paths.iter().enumerate().filter(|x| !x.1.is_empty()) {
+            let (prices, _) = gather(paths, &Self::some(seen, day), paid);
+            let prices: Vec<&[f64]> = prices.iter().map(Vec::as_slice).collect();
+            for (&path, x) in paths.iter().zip(self.payoff.amounts(&prices)?) {
+                paid[path] = x * seen.later[day];
+            }
+        }
+        Ok(())
+    }
+
+    /// Learns when to exercise from paths of their own, from the last day to the first: on
+    /// each, what paths pay from then on is fitted by functions of the prices.
+    fn train(&mut self, engine: &MonteCarloEngine) -> Result<()> {
+        let last = self.days.len() - 1;
+        let dimensions = self.bridge.len() * self.jobs.len();
+        let shape = Shape::new(self.jobs.len(), self.payoff.sorts());
+        if last == 0 {
+            self.rule = Some(Rule {
+                shape,
+                fits: Vec::new(),
+                signed: false,
+                slopes: Vec::new(),
+            });
+            return Ok(());
+        }
+        let count = if engine.random {
+            engine.exercise_paths.next_multiple_of(WIDTH)
+        } else {
+            engine.exercise_paths.next_power_of_two().max(WIDTH)
+        };
+        let draws = Draws::apart(engine, dimensions, TRAINING, !engine.random);
+        let blocks = count / WIDTH;
+        let prices = run(blocks, |block| {
+            let mut normals = vec![0.0; dimensions * WIDTH];
+            draws.fill(0, block * WIDTH, WIDTH, &mut normals);
+            Ok(self.prices(&self.mix(&normals, WIDTH), WIDTH))
+        })?;
+        let on = |block: usize, day: usize| -> Vec<&[f64]> {
+            let own = prices[block].iter();
+            own.map(|p| &p[day * WIDTH..(day + 1) * WIDTH]).collect()
+        };
+        let later = &self.scenarios[0].later;
+        // What each path pays from the current day on.
+        let mut paid = run(blocks, |block| self.payoff.amounts(&on(block, last)))?;
+        let mut rule = Rule {
+            shape,
+            fits: vec![Fit::Keep; last],
+            signed: paid.iter().flatten().any(|&x| x < 0.0),
+            slopes: Vec::new(),
+        };
+        // How far prices are above their forwards on the day of exercise.
+        let legs = vec![(0, 1.0); self.jobs.len()];
+        let known = self.has_known_averages();
+        let above = |block: usize, day: usize| {
+            let seen = Seen {
+                width: WIDTH,
+                prices: prices[block].iter().map(Vec::as_slice).collect(),
+                later,
+            };
+            self.controls(&legs, &[day; WIDTH], &seen)
+        };
+        let mut ends = if known {
+            run(blocks, |block| Ok(above(block, last)))?
+        } else {
+            Vec::new()
+        };
+        for day in (0..last).rev() {
+            let amounts = run(blocks, |block| self.payoff.amounts(&on(block, day)))?;
+            rule.signed |= amounts.iter().flatten().any(|&x| x < 0.0);
+            rule.fits[day] = if self.days[day] == 0 {
+                Fit::Now(paid.iter().flatten().sum::<f64>() / count as f64)
+            } else {
+                // Only paths on which exercise pays something.
+                let chosen = |block: usize| {
+                    let own: &[f64] = &amounts[block];
+                    let which: Vec<usize> = (0..WIDTH).filter(|&i| rule.counts(own[i])).collect();
+                    let (prices, amounts) = gather(&which, &on(block, day), own);
+                    (which, prices, amounts)
+                };
+                let parts = run(blocks, |block| {
+                    let (which, prices, amounts) = chosen(block);
+                    let own: Vec<&[f64]> = prices.iter().map(Vec::as_slice).collect();
+                    let moments = rule.shape.moments(&own, &amounts);
+                    Ok(((which, prices, amounts), moments))
+                })?;
+                let (chosen, moments): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
+                let join = |a: Vec<Moments>, b| a.into_iter().zip(b).map(|(a, b)| a.join(b));
+                let moments = (moments.into_iter()).reduce(|a, b| join(a, b).collect());
+                let moments = moments.unwrap_or_default();
+                if moments.first().is_none_or(|x| x.count == 0.0) {
+                    continue;
+                }
+                let scales = Scales::of(&moments);
+                let parts = run(blocks, |block| {
+                    let (which, prices, amounts) = &chosen[block];
+                    let targets: Vec<f64> = which.iter().map(|&i| paid[block][i]).collect();
+                    let prices: Vec<&[f64]> = prices.iter().map(Vec::as_slice).collect();
+                    let mut columns = rule.shape.columns(&scales, &prices, amounts);
+                    if known {
+                        // What prices do from here on averages zero.
+                        for (end, now) in ends[block].iter().zip(above(block, day)) {
+                            columns.extend(which.iter().map(|&i| end[i] - now[i]));
+                        }
+                    }
+                    Ok(Sums::of(&columns, &targets))
+                })?;
+                let mut sums = Sums::of(&[], &[]);
+                parts.into_iter().for_each(|part| sums.join(part));
+                match sums.weights(&rule.shape) {
+                    Some(weights) => Fit::Later(scales, weights),
+                    None => continue,
+                }
+            };
+            let stops = run(blocks, |block| {
+                let stops = rule.exercises(day, &on(block, day), &amounts[block], later[day]);
+                let is_needed = known && stops.contains(&true);
+                let now = is_needed.then(|| above(block, day));
+                Ok((stops, now.unwrap_or_default()))
+            })?;
+            for (block, (stops, now)) in stops.into_iter().enumerate() {
+                for path in (0..WIDTH).filter(|&i| stops[i]) {
+                    paid[block][path] = amounts[block][path] * later[day];
+                }
+                if !now.is_empty() {
+                    for (end, now) in ends[block].iter_mut().zip(now) {
+                        for path in (0..WIDTH).filter(|&i| stops[i]) {
+                            end[path] = now[path];
+                        }
+                    }
+                }
+            }
+        }
+        if known {
+            let mut controls = vec![Vec::new(); self.jobs.len()];
+            for part in ends {
+                (controls.iter_mut().zip(part)).for_each(|(x, own)| x.extend(own));
+            }
+            rule.slopes = fit_controls(&controls, &paid.concat())[1..].to_vec();
+        }
+        self.rule = Some(rule);
+        Ok(())
+    }
+
+    /// How much more than by the rule the option could be worth at most, for one unit at
+    /// expiry, with its standard error.
+    ///
+    /// Whoever knew the whole path would still gain no more on average than the option is
+    /// worth, once the changes in value of any trading strategy are taken away. The closer
+    /// that strategy is to the option itself, the smaller the bound. Here it follows the option
+    /// with the rule found, whose value on each day comes from paths that start there.
+    fn gap(&self, engine: &MonteCarloEngine, rule: &Rule) -> Result<(f64, f64)> {
+        const TOGETHER: usize = 16;
+        let last = self.days.len() - 1;
+        let dimensions = self.bridge.len() * self.jobs.len();
+        if dimensions == 0 {
+            return Ok((0.0, 0.0));
+        }
+        let draws = Draws::apart(engine, dimensions, OUTER, false);
+        let inner = Philox::new([engine.seed, INNER]);
+        let later = &self.scenarios[0].later;
+        let found = run(OUTER_PATHS / TOGETHER, |block| {
+            let mut normals = vec![0.0; dimensions * TOGETHER];
+            draws.fill(0, block * TOGETHER, TOGETHER, &mut normals);
+            let prices = self.prices(&self.mix(&normals, TOGETHER), TOGETHER);
+            let mut result = vec![f64::NEG_INFINITY; TOGETHER];
+            // Value given up on each path by not exercising in the best way so far.
+            let mut lost = [0.0; TOGETHER];
+            for day in 0..=last {
+                let now: Vec<&[f64]> = (prices.iter())
+                    .map(|p| &p[day * TOGETHER..(day + 1) * TOGETHER])
+                    .collect();
+                if day == last {
+                    (result.iter_mut().zip(&lost)).for_each(|(x, y)| *x = x.max(*y));
+                    break;
+                }
+                let amounts = self.payoff.amounts(&now)?;
+                let stops = rule.exercises(day, &now, &amounts, later[day]);
+                for path in (0..TOGETHER).filter(|&i| rule.counts(amounts[i])) {
+                    // Elsewhere a later day always gives more.
+                    let pays = amounts[path] * later[day];
+                    let start: Vec<f64> = now.iter().map(|own| own[path]).collect();
+                    let id = (block * TOGETHER + path) as u64;
+                    let kept = self.kept(rule, day, &start, &inner, id)?;
+                    let value = if stops[path] { pays } else { kept };
+                    result[path] = result[path].max(pays - value + lost[path]);
+                    if stops[path] {
+                        lost[path] += kept - pays;
+                    }
+                }
+            }
+            Ok(Moments::of(&result))
+        })?;
+        let all = (found.into_iter()).fold(Moments::default(), Moments::join);
+        Ok((all.mean, all.error()))
+    }
+
+    /// Value at expiry of keeping the option after a day on which prices are `start`, and then
+    /// following the rule.
+    fn kept(
+        &self,
+        rule: &Rule,
+        day: usize,
+        start: &[f64],
+        random: &Philox,
+        path: u64,
+    ) -> Result<f64> {
+        let (n, last) = (self.jobs.len(), self.days.len() - 1);
+        let later = &self.scenarios[0].later;
+        let from = self.places.iter().position(|&p| p == Some(day));
+        let mut states: Vec<Vec<f64>> = (self.routes.iter().zip(start))
+            .map(|(routes, &price)| {
+                let state = match from {
+                    Some(stage) => routes[0].resume(stage, price),
+                    None => routes[0].begin(1.0),
+                };
+                vec![state; INNER_PATHS]
+            })
+            .collect();
+        let mut prices = vec![vec![0.0; INNER_PATHS]; n];
+        // What paths pay, and how far prices are above where they are expected then.
+        let mut paid = Vec::with_capacity(INNER_PATHS);
+        let mut controls = vec![Vec::with_capacity(INNER_PATHS); n];
+        let begun: Vec<f64> = (self.routes.iter().zip(start))
+            .map(|(own, &price)| from.map_or(1.0, |s| 1.0 + own[0].excess(s, price, 1.0)))
+            .collect();
+        let known = !rule.slopes.is_empty() && begun.iter().all(|&x| x > 0.0);
+        for stage in from.map_or(0, |s| s + 1)..self.places.len() {
+            let width = states[0].len();
+            if width == 0 {
+                break;
+            }
+            let mut normals = vec![0.0; (n * width).next_multiple_of(4)];
+            for (k, four) in normals.chunks_mut(4).enumerate() {
+                let counter = [path, day as u64, stage as u64, k as u64];
+                for (x, bits) in four.iter_mut().zip(random.draw(counter)) {
+                    *x = unit_interval(bits);
+                }
+            }
+            normals.truncate(n * width);
+            normal_quantiles(&mut normals);
+            let moves = self.correlate(normals, width);
+            for (i, (state, prices)) in states.iter_mut().zip(&mut prices).enumerate() {
+                let z = &moves[i * width..(i + 1) * width];
+                self.routes[i][0].step(stage, z, state, prices);
+            }
+            let Some(now) = self.places[stage] else {
+                continue;
+            };
+            let seen: Vec<&[f64]> = prices.iter().map(Vec::as_slice).collect();
+            let amounts = self.payoff.amounts(&seen)?;
+            let stops = if now == last {
+                vec![true; width]
+            } else {
+                rule.exercises(now, &seen, &amounts, later[now])
+            };
+            for path in (0..width).filter(|&i| stops[i]) {
+                paid.push(amounts[path] * later[now]);
+                if known {
+                    for (i, own) in controls.iter_mut().enumerate() {
+                        let above = self.routes[i][0].excess(stage, seen[i][path], 1.0);
+                        own.push((1.0 + above) / begun[i] - 1.0);
+                    }
+                }
+            }
+            for state in &mut states {
+                let mut stops = stops.iter();
+                state.retain(|_| !stops.next().is_some_and(|&x| x));
+            }
+            let width = states[0].len();
+            prices.iter_mut().for_each(|own| own.truncate(width));
+        }
+        Ok(if known {
+            fit_controls(&controls, &paid)[0]
+        } else {
+            paid.iter().sum::<f64>() / paid.len() as f64
+        })
+    }
+}
+
+/// Days on which an option can be exercised, in order. Every day is too many, so an option
+/// that can be exercised at any time has about as many days as there are steps in a year.
+fn exercise_days(rights: &Rights, jobs: &[Job], per_year: usize) -> Vec<i32> {
+    let end = jobs[0].days;
+    let mut days = BTreeSet::from([end]);
+    match rights {
+        Rights::AtExpiry => {}
+        Rights::On(dates) => {
+            let as_of = jobs[0].market.as_of().unix_days();
+            days.extend(dates.iter().map(|date| date.unix_days() - as_of));
+        }
+        Rights::Always => {
+            let count = (per_year as f64 * f64::from(end) / 365.0).ceil().max(8.0);
+            days.extend((0..count as usize).map(|i| (f64::from(end) * i as f64 / count) as i32));
+            // The last chance before a dividend, and the first one after it.
+            let dividends = jobs.iter().flat_map(|job| &job.dividends);
+            days.extend(dividends.flat_map(|&(day, _)| [day - 1, day]));
+        }
+    }
+    days.retain(|day| (0..=end).contains(day));
+    days.into_iter().collect()
 }
 
 impl MonteCarloEngine {
@@ -810,7 +1342,14 @@ impl MonteCarloEngine {
         if contracts[0].expiry < market.as_of() {
             return Ok(SimulatedValue::default());
         }
-        self.average(&Plan::new(option, &contracts, self, market)?)
+        let plan = Plan::new(option, &contracts, self, market)?;
+        let mut value = self.average(&plan)?;
+        if let (true, Some(rule)) = (self.upper_bound, &plan.rule) {
+            let (gap, error) = plan.gap(self, rule)?;
+            value.upper_bound = Some(value.npv + gap * plan.scale);
+            value.upper_bound_error = Some(hypot(value.standard_error, error * plan.scale));
+        }
+        Ok(value)
     }
 }
 
@@ -826,5 +1365,5 @@ macro_rules! simulated {
     )*};
 }
 
-simulated!(EuropeanOption DigitalOption PayoffOption AsianOption LookbackOption BarrierOption
+simulated!(EuropeanOption AmericanOption BermudanOption DigitalOption PayoffOption AsianOption LookbackOption BarrierOption
     TouchOption RainbowOption SpreadOption BasketOption PathOption);
