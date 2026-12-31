@@ -177,6 +177,9 @@ and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
 | Local volatility | [grid.rs](../crates/oxi-ito/src/grid.rs) | B. Dupire, "Pricing with a smile", Risk 7 (1994), in terms of total implied variance as in J. Gatheral, "The Volatility Surface" (2006) and Theorem 5.1 of [this paper](https://arxiv.org/abs/2608.05198) |
 | Cash dividends with quoted volatilities | [rest.rs](../crates/oxi-ito/src/rest.rs) | H. Buehler, ["Volatility and Dividends II: Consistent Cash Dividends"](https://www.quantitative-research.de/dl/Volatility%20and%20Dividends%20II%20-%20Consistent%20Cash%20Dividends.pdf): the price is the value of future dividends plus a part without jumps |
 | Repair of quotes | [repair.rs](../crates/oxi-ito/src/repair.rs) | C. Hildreth, ["A quadratic programming procedure"](https://ideas.repec.org/a/wly/navlog/v4y1957i1p79-85.html), Naval Research Logistics Quarterly 4 (1957), with the conditions of P. Carr and D. Madan that `volatility_arbitrage` checks |
+| Heston model | [heston.rs](../crates/oxi-ito/src/heston.rs) | S. L. Heston, ["A closed-form solution for options with stochastic volatility with applications to bond and currency options"](https://ideas.repec.org/a/oup/rfinst/v6y1993i2p327-43.html), Review of Financial Studies 6 (1993), in the stable form of H. Albrecher, P. Mayer, W. Schoutens and J. Tistaert, ["The little Heston trap"](https://www.ma.imperial.ac.uk/~ajacquie/IC_Num_Methods/IC_Num_Methods_Docs/Literature/HestonTrap.pdf), Wilmott (2007) |
+| Jumps in the Heston model | [heston.rs](../crates/oxi-ito/src/heston.rs) | D. S. Bates, ["Jumps and stochastic volatility: exchange rate processes implicit in Deutsche mark options"](https://ideas.repec.org/a/oup/rfinst/v9y1996i1p69-107.html), Review of Financial Studies 9 (1996) |
+| Integral for the Heston model | [heston.rs](../crates/oxi-ito/src/heston.rs) | S. Boyarchenko and S. Levendorskii, ["Sinh-acceleration: efficient evaluation of probability distributions, option pricing, and Monte Carlo simulations"](https://arxiv.org/pdf/1808.05295), International Journal of Theoretical and Applied Finance 22 (2019). The choice of the path and the sum over the number of jumps are original to oxi-ito |
 | Exponentials and logarithms | [elementary.rs](../crates/oxi-ito-math/src/elementary.rs) | P. T. P. Tang, "Table-driven implementation of the exponential function", ACM Transactions on Mathematical Software 15 (1989), and the same for the logarithm, 16 (1990) |
 | Random numbers | [random.rs](../crates/oxi-ito-math/src/random.rs) | J. K. Salmon and others, "Parallel random numbers: as easy as 1, 2, 3" (2011); test vectors from [the authors' library](https://github.com/DEShawResearch/random123) |
 | Sobol points | [sobol.rs](../crates/oxi-ito-math/src/sobol.rs) | S. Joe and F. Y. Kuo, [direction numbers](https://web.maths.unsw.edu.au/~fkuo/sobol/) (2008); J. Matousek, "On the L2-discrepancy for anchored boxes" (1998), for scrambling |
@@ -210,6 +213,13 @@ and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
   [simulation.rs](../crates/oxi-ito/src/simulation.rs), and was only tested against finite
   differences. The papers of Kemna and Vorst and of Margrabe, and Glasserman's book, were not
   read; the formulas were derived again.
+- [ ] The formulas for the Heston model and its jumps, in
+  [heston.rs](../crates/oxi-ito/src/heston.rs), were derived again. Of the papers, only
+  summaries were read. They were tested against QuantLib, published values, an integral with 60
+  digits, and with two independent ways to value each option.
+- [ ] Under a Heston model, vega is for one shift in the square roots of both variances, and
+  delta keeps the variance as it is. Both are choices of oxi-ito. Compare them with what your
+  desk does.
 - [ ] The functions in the regression for early exercise and the use of prices on the day of
   exercise as a control are choices of oxi-ito, in
   [exercise.rs](../crates/oxi-ito/src/exercise.rs). They were tested against finite differences,

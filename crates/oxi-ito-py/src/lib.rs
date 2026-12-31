@@ -165,7 +165,7 @@ mod _native {
     #[pymodule_export]
     use super::simulation::{MonteCarlo, PathOption, SimulatedGreeks, SimulatedValue};
     #[pymodule_export]
-    use super::volatility::{Arbitrage, FxPair};
+    use super::volatility::{Arbitrage, FxPair, Heston, Jumps};
     #[pymodule_export]
     use super::{
         Calendar, Index, Market, OvernightSwap, Schedule, SwapValue, TermSwap, TermSwapValue,
@@ -764,7 +764,8 @@ impl Market {
     ///
     /// `volatility` is one number, where 0.2 is 20%; a dictionary of volatilities by
     /// expiry date; a dictionary of such dictionaries by strike for each expiry date;
-    /// or a function of the years to expiry and the strike.
+    /// a function of the years to expiry and the strike; or a `Heston` model, whose
+    /// parameters are then its quotes.
     ///
     /// Between expiries, total variance is linear in time. The first volatility also
     /// applies before its expiry, and the last one after it if `extrapolate` is true.
@@ -793,7 +794,8 @@ impl Market {
     /// Add the same amount to every volatility given for an underlying.
     ///
     /// Between quotes, volatility changes by nearly the same amount.
-    /// Smiles by delta keep their risk reversals and butterflies.
+    /// Smiles by delta keep their risk reversals and butterflies. In a `Heston` model, the
+    /// square roots of both variances change.
     fn with_volatility_shift(&self, underlying: &str, shift: f64) -> PyResult<Self> {
         let market = self.0.with_volatility_shift(underlying, shift);
         market.map(Self).map_err(raise)
@@ -857,7 +859,8 @@ impl Market {
     /// Volatility quotes of an underlying, by label, in the order they were given.
     ///
     /// Labels are "VOL" for a single volatility, or the expiry date, followed by the
-    /// strike or by "ATM", "25RR" or "25BF". A function has no quotes.
+    /// strike or by "ATM", "25RR" or "25BF". Those of a `Heston` model are the names of its
+    /// parameters, such as "MEAN REVERSION". A function has no quotes.
     fn volatility_quotes<'py>(
         &self,
         py: Python<'py>,
@@ -925,6 +928,12 @@ impl Market {
     /// The spot price of an underlying.
     fn spot(&self, underlying: &str) -> PyResult<f64> {
         Ok(self.0.underlying(underlying).map_err(raise)?.spot())
+    }
+
+    /// The `Heston` model of an underlying, or None if its volatility is no model.
+    fn heston(&self, underlying: &str) -> PyResult<Option<volatility::Heston>> {
+        let surface = self.0.volatility_surface(underlying).map_err(raise)?;
+        Ok(surface.heston_model().map(volatility::Heston))
     }
 
     /// The volatility of an underlying up to an expiry date, at a strike or, without

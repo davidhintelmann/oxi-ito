@@ -9,11 +9,11 @@ use std::hint::black_box;
 use criterion::{Criterion, criterion_group, criterion_main};
 use oxi_ito::{
     AmericanOption, AsianEngine, AsianOption, Barrier, BarrierOption, BasketOption, BermudanOption,
-    Bond, Date, DeltaConvention, DeltaSmile, EuropeanOption, FiniteDifferenceEngine, Instrument,
-    Knock, LookbackOption, Market, MonteCarloEngine, OptionKind, OvernightIndex::Estr,
-    OvernightSwap, PricingEngine, RainbowOption, Scenarios, Schedule, SpreadEngine, SpreadOption,
-    TermIndex::Euribor6M, TermSwap, Underlying, VarianceSwap, Volatility, black_price,
-    black_volatility, ladder, price_many, scenarios,
+    Bond, Date, DeltaConvention, DeltaSmile, EuropeanOption, FiniteDifferenceEngine, Heston,
+    Instrument, Jumps, Knock, LookbackOption, Market, MonteCarloEngine, OptionKind,
+    OvernightIndex::Estr, OvernightSwap, PricingEngine, RainbowOption, Scenarios, Schedule,
+    SpreadEngine, SpreadOption, TermIndex::Euribor6M, TermSwap, Underlying, VarianceSwap,
+    Volatility, black_price, black_volatility, ladder, price_many, scenarios,
 };
 
 const QUOTES: [(&str, f64); 13] = [
@@ -298,6 +298,38 @@ fn benches(c: &mut Criterion) {
         b.iter(|| bounded.price(black_box(&early), &by_delta).unwrap())
     });
     let price = black_price(OptionKind::Call, 100.0, 105.0, 0.2, 1.0, 0.98).unwrap();
+    let mut model = Heston {
+        initial_variance: 0.05,
+        mean_reversion: 1.7,
+        long_term_variance: 0.07,
+        volatility_of_variance: 0.6,
+        correlation: -0.65,
+        jumps: None,
+    };
+    let under = |model| {
+        let volatility = Volatility::heston(model).unwrap();
+        shares.with_volatility("ACME", volatility).unwrap()
+    };
+    let heston = under(model);
+    c.bench_function("Heston: price of a European option", |b| {
+        b.iter(|| option.npv(black_box(&heston)).unwrap())
+    });
+    c.bench_function("Heston: price and Greeks", |b| {
+        b.iter(|| option.price(black_box(&heston)).unwrap())
+    });
+    c.bench_function("Heston: sensitivities to the parameters", |b| {
+        b.iter(|| option.volatility_sensitivities(black_box(&heston)).unwrap())
+    });
+    model.jumps = Some(Jumps {
+        per_year: 0.4,
+        mean: -0.12,
+        deviation: 0.15,
+    });
+    let bates = under(model);
+    c.bench_function("Heston with jumps: price and Greeks", |b| {
+        b.iter(|| option.price(black_box(&bates)).unwrap())
+    });
+
     c.bench_function("Black's formula", |b| {
         b.iter(|| black_price(OptionKind::Call, 100.0, black_box(105.0), 0.2, 1.0, 0.98))
     });

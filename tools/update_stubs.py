@@ -50,9 +50,9 @@ REPLACEMENTS = [
     ("correlations: dict | None", "correlations: Mapping[tuple[str, str], npt.ArrayLike] | None", 1),
     ("spots: Incomplete", "spots: npt.ArrayLike", 1),
     ("volatility_shifts: Incomplete", "volatility_shifts: npt.ArrayLike", 1),
-    ("volatility: SupportsFloat | SupportsIndex | dict | Any",
+    ("volatility: SupportsFloat | SupportsIndex | dict | Heston | Any",
      "volatility: float | dict[date, float] | dict[date, dict[float, float]] | "
-     "Callable[[float, float], float]", 1),
+     "Heston | Callable[[float, float], float]", 1),
     ("def black_price(kind: Any, forward: Any, strike: Any, volatility: Any, years: Any, "
      "discount: Any | None",
      "def black_price(kind: npt.ArrayLike, forward: npt.ArrayLike, strike: npt.ArrayLike, "

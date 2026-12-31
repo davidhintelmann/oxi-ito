@@ -9,6 +9,7 @@ use oxi_ito_math::{Reach, Real, Spline};
 use oxi_ito_time::{Date, DayCount};
 
 use crate::curve::additive;
+use crate::heston::{self, Heston};
 use crate::smile::{DeltaSurface, Solved};
 use crate::{Butterfly, DeltaSmile, Error, Result};
 
@@ -41,6 +42,8 @@ enum Shape {
     },
     Delta(Arc<DeltaSurface>),
     Custom(Arc<dyn CustomVolatility>),
+    /// The quotes are the parameters.
+    Heston,
 }
 
 /// How uncertain the price of an underlying is, by expiry and strike.
@@ -214,6 +217,26 @@ impl Volatility {
         Self::build(Shape::Custom(surface), Vec::new())
     }
 
+    /// A price whose variance moves at random, and which can jump.
+    ///
+    /// Where other surfaces hold a volatility for each strike and expiry, this one is a
+    /// model of the price. European options, digital options and variance swaps are worth
+    /// what the model says, and [`Market::volatility`](crate::Market::volatility) gives the
+    /// volatility that belongs to such a price. Options that depend on the path of the
+    /// price have no closed form under this model and are an [`Error::Unsupported`].
+    ///
+    /// The quotes are the parameters of the model, from which sensitivities follow.
+    pub fn heston(model: Heston) -> Result<Self> {
+        let quotes = model.quotes();
+        heston::check(&quotes)?;
+        Ok(Self::build(Shape::Heston, quotes))
+    }
+
+    /// The model, if it is one of [`heston`](Self::heston).
+    pub fn heston_model(&self) -> Option<Heston> {
+        self.is_model().then(|| Heston::from_quotes(&self.quotes))
+    }
+
     /// Joins the strikes of [`by_strike`](Self::by_strike) by a smooth curve.
     pub fn with_cubic_strikes(mut self) -> Result<Self> {
         let Shape::Strikes { cubic, .. } = &mut self.shape else {
@@ -262,7 +285,8 @@ impl Volatility {
     ///
     /// Between quotes, volatility changes by nearly the same amount, because it is
     /// variance that is interpolated. User code changes by exactly that everywhere.
-    /// Smiles by delta keep their risk reversals and butterflies.
+    /// Smiles by delta keep their risk reversals and butterflies. In a
+    /// [`heston`](Self::heston) model, the square roots of both variances change.
     pub fn with_shift(self, shift: f64) -> Result<Self> {
         crate::error::finite("volatility shift", shift)?;
         if let Shape::Custom(inner) = &self.shape {
@@ -271,6 +295,18 @@ impl Volatility {
                 shape: Shape::Custom(Arc::new(Shifted { inner, shift })),
                 ..self
             });
+        }
+        if self.is_model() {
+            if [0, 2]
+                .iter()
+                .any(|&i: &usize| self.quotes[i].sqrt() + shift < 0.0)
+            {
+                return Err(Error::invalid(format!(
+                    "a shift of {shift} makes a volatility negative"
+                )));
+            }
+            let quotes = heston::shift(&self.quotes, shift);
+            return self.with_quotes(&quotes);
         }
         // At the money, followed by a reversal and a butterfly for each level.
         let every = match &self.shape {
@@ -285,6 +321,9 @@ impl Volatility {
     }
 
     fn check_quotes(&self, quotes: &[f64]) -> Result<()> {
+        if self.is_model() {
+            return heston::check(quotes);
+        }
         if matches!(self.shape, Shape::Delta(_)) {
             // Risk reversals and butterflies can be negative.
             for &quote in quotes {
@@ -302,7 +341,8 @@ impl Volatility {
 
     /// The numbers the surface was built from, with a label for each: `VOL` for a
     /// single one, or the expiry, followed by the strike or by `ATM`, `25RR` and
-    /// `25BF`. User code has none.
+    /// `25BF`. The parameters of a [`heston`](Self::heston) model have names such as
+    /// `MEAN REVERSION`. User code has none.
     pub fn quotes(&self) -> Vec<(String, f64)> {
         let labels: Vec<String> = match &self.shape {
             Shape::Flat => vec!["VOL".to_owned()],
@@ -327,6 +367,7 @@ impl Volatility {
                 labels
             }
             Shape::Custom(_) => Vec::new(),
+            Shape::Heston => heston::LABELS.map(str::to_owned).to_vec(),
         };
         labels
             .into_iter()
@@ -344,13 +385,18 @@ impl Volatility {
 
     /// Whether volatility at a strike depends on the forward.
     pub(crate) fn follows_forward(&self) -> bool {
-        matches!(self.shape, Shape::Delta(_))
+        matches!(self.shape, Shape::Delta(_) | Shape::Heston)
+    }
+
+    /// Whether this is a model of the price, rather than volatilities.
+    pub(crate) fn is_model(&self) -> bool {
+        matches!(self.shape, Shape::Heston)
     }
 
     /// One of the expiries for which volatilities were given.
     fn expiry(&self, i: usize) -> Option<Date> {
         match &self.shape {
-            Shape::Flat | Shape::Custom(_) => None,
+            Shape::Flat | Shape::Custom(_) | Shape::Heston => None,
             Shape::Term(dates) => dates.get(i).copied(),
             Shape::Strikes { rows, .. } => rows.get(i).map(|r| r.0),
             Shape::Delta(surface) => surface.rows.get(i).map(|r| r.expiry),
@@ -451,6 +497,14 @@ impl Volatility {
         }
         if let Shape::Custom(surface) = &self.shape {
             return Ok(Slice::Custom(surface.as_ref(), self.years(as_of, expiry)));
+        }
+        if self.is_model() {
+            let years = self.years(as_of, expiry);
+            return Ok(if years > 0.0 {
+                Slice::Model(quotes, years, (query.forward)()?)
+            } else {
+                Slice::Same(quotes[0].sqrt())
+            });
         }
         let after = self.expiries().take_while(|&d| d < expiry).count();
         let next = self.expiry(after);
@@ -573,6 +627,8 @@ pub(crate) enum Slice<'a, T> {
     Custom(&'a dyn CustomVolatility, f64),
     /// By strike over the forward, which comes second.
     Smile(Spline<T>, T),
+    /// The parameters of a model, the years up to expiry and the forward.
+    Model(&'a [T], f64, T),
     On(Row<'a, T>),
     Between([Row<'a, T>; 2], [f64; 3]),
 }
@@ -596,7 +652,7 @@ impl<T: Real> Slice<'_, T> {
             Row::Curve { strikes, .. } => strikes.to_vec(),
         };
         match self {
-            Self::Same(_) | Self::Custom(..) => Vec::new(),
+            Self::Same(_) | Self::Custom(..) | Self::Model(..) => Vec::new(),
             Self::Smile(smile, forward) => {
                 let points = smile.points().iter();
                 points.map(|k| k.value() * forward.value()).collect()
@@ -620,6 +676,9 @@ impl<T: Real> Slice<'_, T> {
                 check(surface.volatility(*years, strike.value())?).map(T::from)
             }
             Self::Smile(smile, forward) => Ok(smile.value(strike / *forward)),
+            Self::Model(quotes, years, forward) => {
+                heston::volatility(quotes, *years, (strike / *forward).ln())
+            }
             Self::On(row) => row.follow(strike),
             Self::Between([before, next], times) => {
                 let (v0, v1) = (before.follow(strike)?, next.follow(strike)?);

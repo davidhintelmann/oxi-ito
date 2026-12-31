@@ -5,7 +5,7 @@ use oxi_ito_math::{exp, ln};
 use oxi_ito_time::Date;
 
 use crate::average::{Expected, choi, geometric, turnbull_wakeman};
-use crate::contract::{Contract, check_level};
+use crate::contract::{Contract, check_level, refuse_model};
 use crate::course::{Average, Course};
 use crate::finite_difference::{FiniteDifferenceEngine, Gridded, Part};
 use crate::path::{self, Outlook, Path, Point, growth, path_methods};
@@ -240,6 +240,9 @@ impl Path for AsianOption {
     fn outlook(&self, market: &Market) -> Result<Outlook> {
         let name = &self.contract.underlying;
         let as_of = market.as_of();
+        if self.last_date() > as_of {
+            refuse_model(market, name, "options on an average have no closed form")?;
+        }
         if self.sees_cash(market)? {
             return self.outlook_with_cash(market);
         }

@@ -282,7 +282,8 @@ print({label: after[label] - before[label] for label in before})
 
 A large change is a reason to look at the quote.
 
-Greeks keep the volatility at the option's strike as it is when the spot price moves.
+Greeks keep the volatility at the option's strike as it is when the spot price moves, unless
+the volatility is a `Heston` model.
 
 For a model of your own, give a function of the years to expiry and the strike:
 
@@ -318,6 +319,52 @@ assert np.allclose(implied, 0.25)
 ```
 
 Prices that no volatility gives come back as NaN.
+
+### Let the volatility itself be random
+
+In a `Heston` model the variance of the price moves at random, usually up when the price falls.
+That explains smiles at all expiries with five numbers. Variances are squares of volatilities per
+year: 0.04 is 20%.
+
+```python
+model = oi.Heston(
+    initial_variance=0.06,
+    mean_reversion=1.5,
+    long_term_variance=0.07,
+    volatility_of_variance=0.6,
+    correlation=-0.7,
+)
+random = shares.with_volatility("ACME", model)
+print(call.price(random).npv)
+print(random.volatility("ACME", date(2027, 3, 19), 80), "at a strike of 80")
+print(call.volatility_sensitivities(random))   # one entry per parameter
+```
+
+Sudden moves are added by `jumps`, which makes it the model of Bates:
+
+```python
+crashes = oi.Jumps(per_year=0.2, mean=-0.15, deviation=0.1)
+jumpy = random.with_volatility("ACME", oi.Heston(
+    initial_variance=0.05,
+    mean_reversion=1.5,
+    long_term_variance=0.06,
+    volatility_of_variance=0.5,
+    correlation=-0.6,
+    jumps=crashes,
+))
+print(call.price(jumpy).npv)
+```
+
+Keep in mind:
+
+- European options, digital options and variance swaps are worth exactly what the model says.
+  Options whose value depends on the path of the price, or on early exercise or cash dividends,
+  raise an `UnsupportedError`.
+- Greeks belong to the model too. Delta keeps the variance as it is, so the smile moves with the
+  spot price. Vega is for one shift in the square roots of both variances, as
+  `with_volatility_shift` makes it.
+- Options on several underlyings and those paid in another currency only take a volatility at
+  their strike or forward from the model.
 
 ## Price other kinds of options
 

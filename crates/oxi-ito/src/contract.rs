@@ -13,9 +13,10 @@ use crate::curve::View;
 use crate::engine::gradient;
 use crate::error::finite;
 use crate::finite_difference::{FiniteDifferenceEngine, no_quotes};
+use crate::heston::{self, ALL, Law, law};
 use crate::quanto::Quanto;
 use crate::underlying::Dividends;
-use crate::{Error, Market, OptionValue, Result, Underlying};
+use crate::{Error, Market, OptionValue, Result, Underlying, Volatility};
 
 /// Checks a strike, a barrier or another price level.
 pub(crate) fn check_level(name: &str, level: f64) -> Result<f64> {
@@ -70,6 +71,27 @@ pub(crate) trait Formula {
     }
 
     fn value<T: Real>(&self, terms: &Terms<T>) -> Result<T>;
+
+    /// Whether [`under`](Self::under) has a value.
+    fn has_law(&self) -> bool {
+        false
+    }
+
+    /// The value at expiry given the distribution of the price then, if that is all it
+    /// depends on.
+    fn under<T: Real>(&self, _forward: T, _law: &Law<T>) -> Option<T> {
+        None
+    }
+}
+
+/// An error for contracts that need more than the distribution of the price at expiry.
+pub(crate) fn refuse_model(market: &Market, name: &str, what: &str) -> Result<()> {
+    if market.volatility_surface(name)?.is_model() {
+        return Err(Error::Unsupported(format!(
+            "{name:?} has the volatility of a Heston model, under which {what}"
+        )));
+    }
+    Ok(())
 }
 
 /// First derivatives of a value for the whole quantity.
@@ -284,6 +306,9 @@ impl Contract {
 
     fn setting<'a>(&self, formula: &impl Formula, market: &'a Market) -> Result<Setting<'a>> {
         let mut set = self.setting_without_volatility(market)?;
+        if !formula.has_law() && self.expiry > market.as_of() {
+            refuse_model(market, &self.underlying, "this option has no closed form")?;
+        }
         let strike = formula.volatility_strike(set.underlying.spot());
         let at = |strike| market.volatility(&self.underlying, self.expiry, Some(strike));
         set.volatility = at(strike)?;
@@ -304,10 +329,44 @@ impl Contract {
         Ok((set.terms(|x, _| x), set.initial))
     }
 
+    /// The model of the price, if the option is to be valued by it. Payouts in another
+    /// currency take the volatility that it gives instead.
+    pub(crate) fn model<'a>(&self, market: &'a Market) -> Option<&'a Volatility> {
+        if self.quanto.is_some() || self.expiry <= market.as_of() {
+            return None;
+        }
+        // If there is none, the usual way finds out what is missing first.
+        let surface = market.volatility_surface(&self.underlying).ok();
+        surface.filter(|s| s.is_model())
+    }
+
+    /// Value under a model, before the discount factor to the day on which the spot price
+    /// is paid.
+    fn modelled<T: Real>(
+        formula: &impl Formula,
+        [spot, carry, interest]: [T; 3],
+        quotes: &[T],
+        years: T,
+    ) -> Result<T> {
+        let forward = spot * carry.exp();
+        let strike = formula.volatility_strike(spot.value());
+        let law = law(quotes, years, -(forward / strike).ln())?;
+        let value = formula.under(forward, &law).ok_or_else(|| {
+            Error::Unsupported("this option has no closed form under a Heston model".to_owned())
+        })?;
+        Ok(value * (-interest).exp())
+    }
+
     /// Net present value only.
     pub(crate) fn npv(&self, formula: &impl Formula, market: &Market) -> Result<f64> {
         if self.expiry < market.as_of() {
             return Ok(0.0);
+        }
+        if let Some(surface) = self.model(market).filter(|_| formula.has_law()) {
+            let set = self.setting_without_volatility(market)?;
+            let own = [set.underlying.spot(), set.carry, set.interest];
+            let value = Self::modelled(formula, own, surface.values(), set.years)?;
+            return Ok(self.units() * set.initial * value);
         }
         let set = self.setting(formula, market)?;
         let value = formula.value(&set.terms(|x, _| x))?;
@@ -335,19 +394,21 @@ impl Contract {
         if self.expiry < market.as_of() {
             return Ok(OptionValue::default());
         }
+        if let Some(surface) = self.model(market).filter(|_| formula.has_law()) {
+            let set = self.setting_without_volatility(market)?;
+            let own = [set.underlying.spot(), set.carry, set.interest];
+            let own: [_; 3] = std::array::from_fn(|i| Curved::<DIRECTIONS>::variable(own[i], i));
+            let quotes = heston::shift(surface.values(), Curved::variable(0.0, 3));
+            let years = Curved::variable(set.years, 4);
+            let value = Self::modelled(formula, own, &quotes, years)?;
+            let [.., vega, aging] = value.slopes();
+            return self.greeks(market, &set, value, vega, aging);
+        }
         let set = self.setting(formula, market)?;
         let value = self.curved(formula, &set)?;
-        let [delta, carry, interest, deviation, other] = value.slopes();
-        let scale = self.units() * set.initial;
+        let [_, carry, _, deviation, other] = value.slopes();
         let root = set.years.sqrt();
-        let start = set.underlying.spot_date(market)?;
-
-        let theta = if set.years > 0.0 {
-            // Rates apply up to delivery and volatility up to expiry.
-            let to_expiry = f64::from(self.expiry.unix_days() - market.as_of().unix_days());
-            let days = f64::from(set.end.unix_days() - start.unix_days());
-            let share = if days > 0.0 { to_expiry / days } else { 0.0 };
-            let rates = (carry * set.carry + interest * set.interest) * share;
+        let aging = if set.years > 0.0 {
             let spread = deviation * set.volatility * root;
             let skew = if formula.needs_skew() {
                 other * set.skew * root
@@ -356,7 +417,7 @@ impl Contract {
             };
             // The deviation moves the carry too, which falls evenly over time.
             let pulled = -carry * set.pull * set.volatility * root;
-            -(rates + 0.5 * (spread + skew + pulled)) / set.years
+            0.5 * (spread + skew + pulled) / set.years
         } else {
             0.0
         };
@@ -364,6 +425,32 @@ impl Contract {
             deviation * root
         } else {
             deviation * root + other * set.root_day
+        };
+        self.greeks(market, &set, value, vega, aging)
+    }
+
+    /// All Greeks, given the derivatives with respect to volatility and to the time over
+    /// which it acts.
+    fn greeks(
+        &self,
+        market: &Market,
+        set: &Setting,
+        value: Curved<DIRECTIONS>,
+        vega: f64,
+        aging: f64,
+    ) -> Result<OptionValue> {
+        let [delta, carry, interest, ..] = value.slopes();
+        let scale = self.units() * set.initial;
+        let start = set.underlying.spot_date(market)?;
+        let theta = if set.years > 0.0 {
+            // Rates apply up to delivery and volatility up to expiry.
+            let to_expiry = f64::from(self.expiry.unix_days() - market.as_of().unix_days());
+            let days = f64::from(set.end.unix_days() - start.unix_days());
+            let share = if days > 0.0 { to_expiry / days } else { 0.0 };
+            let rates = (carry * set.carry + interest * set.interest) * share;
+            -(rates / set.years + aging)
+        } else {
+            0.0
         };
         let growth = set.underlying.discount_curve();
         let growth_years = set.underlying.years_from_spot(market, growth, set.end)?;
@@ -385,7 +472,23 @@ impl Contract {
         })
     }
 
-    fn exposure(&self, formula: &impl Formula, market: &Market) -> Result<Exposure> {
+    pub(crate) fn exposure(&self, formula: &impl Formula, market: &Market) -> Result<Exposure> {
+        if let Some(surface) = self.model(market).filter(|_| formula.has_law()) {
+            let set = self.setting_without_volatility(market)?;
+            let own = [set.underlying.spot(), set.carry, set.interest];
+            let own: [_; 3] = std::array::from_fn(|i| Dual::<WIDTH>::variable(own[i], i));
+            let quotes: Vec<_> = surface.values().iter().map(|&q| Dual::from(q)).collect();
+            let value = Self::modelled(formula, own, &quotes, set.years.into())?;
+            let scale = self.units() * set.initial;
+            // Whatever the forward does to the smile is part of the model.
+            return Ok(Exposure {
+                value: scale * value.value(),
+                carry: scale * value.derivative(1),
+                interest: scale * value.derivative(2),
+                vega: 0.0,
+                skew: 0.0,
+            });
+        }
         let set = self.setting(formula, market)?;
         let value = self.curved(formula, &set)?;
         let [_, carry, interest, deviation, other] = value.slopes();
@@ -428,6 +531,19 @@ impl Contract {
         formula: &impl Formula,
         market: &Market,
     ) -> Result<Vec<f64>> {
+        if let Some(surface) = self.model(market).filter(|_| formula.has_law()) {
+            let set = self.setting_without_volatility(market)?;
+            let own = [set.underlying.spot(), set.carry, set.interest].map(Dual::<ALL>::from);
+            let values = surface.values();
+            let quotes: Vec<_> = (values.iter().enumerate())
+                .map(|(i, &q)| Dual::variable(q, i))
+                .collect();
+            let value = Self::modelled(formula, own, &quotes, set.years.into())?;
+            let scale = self.units() * set.initial;
+            return Ok((0..values.len())
+                .map(|i| scale * value.derivative(i))
+                .collect());
+        }
         let strike = formula.volatility_strike(market.underlying(&self.underlying)?.spot());
         self.follow_volatility(strike, market, || self.exposure(formula, market))
     }
@@ -497,7 +613,7 @@ impl Contract {
                 let initial = View::discount(&views[2], starts[2])?;
                 total += initial * (exposure.value / initial.value());
             }
-            if surface.follows_forward() {
+            if surface.follows_forward() && (exposure.vega, exposure.skew) != (0.0, 0.0) {
                 let quotes: Vec<_> = surface.values().iter().map(|&q| Dual::from(q)).collect();
                 let kept = |expiry: Date| {
                     let date = underlying.settlement(expiry)?;

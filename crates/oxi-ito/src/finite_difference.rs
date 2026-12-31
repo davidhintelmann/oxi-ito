@@ -11,7 +11,7 @@ use oxi_ito_math::{Dual, Real, Spline, brent};
 use oxi_ito_time::{Date, DayCount};
 
 use crate::bootstrap::WIDTH;
-use crate::contract::Contract;
+use crate::contract::{Contract, refuse_model};
 use crate::course::{Course, Extreme, POINTS, slope_at, untouched};
 use crate::curve::View;
 use crate::engine::gradient;
@@ -671,6 +671,12 @@ impl<'a> Job<'a> {
     ) -> Result<Self> {
         let underlying = market.underlying(&contract.underlying)?;
         let surface = market.volatility_surface(&contract.underlying)?;
+        refuse_model(
+            market,
+            &contract.underlying,
+            "only options without early exercise, cash dividends or a dependence on the path \
+             of the price have a value",
+        )?;
         let growth = underlying.discount_curve();
         let days = |date: Date| date.unix_days() - market.as_of().unix_days();
         let dividends = underlying.cash_dividends_between(market.as_of(), contract.expiry);

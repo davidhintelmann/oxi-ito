@@ -38,6 +38,10 @@ links to each source and to the code.
 | Cubic volatility surfaces | Also curved between expiries | Curved between strikes; total variance is linear in time | `surfaces_by_strike_match_quantlib` compares them on the quoted expiries |
 | Strikes for a delta | Nine digits, from an approximate inverse of the normal distribution | Full precision | `deltas_and_strikes_match_quantlib`, `strikes_return_their_delta` |
 | Digital options on a smile | The volatility of the strike only | The slope of the smile counts too, as in a narrow spread of ordinary options | `digitals_follow_the_smile` |
+| Heston and Bates models | About ten ways to integrate, with points and limits that you choose. QuantLib's own tests allow some of them errors of up to 0.2 for a price of 1 | One integral along a path fitted to each option, with as many points as it needs. Prices keep their digits however small they are | `far_strikes` in quantlib_heston.rs, `contours_agree` and `jumps_can_be_counted` in heston.rs |
+| References of `testExponentialFitting4StrikesAndMaturities` | Four of the 44 are noise: 4.3e-39 instead of 3.6e-55, and three of about 1e-48 and 1e-58 | Computed again with 60 digits | `far_strikes` |
+| Greeks under Heston and Bates | None from the engines | Exact, with the variance as given, and derivatives by each parameter | `greeks_match_differences` in tests/heston.rs |
+| Variance swaps under Heston and Bates | Only from strikes that you give | The variance that the model expects, with its jumps | `variance_swaps_match_options` |
 | Double knock-out options with a strike outside the barriers | `AnalyticDoubleBarrierEngine` gives wrong values, unlike QuantLib's Suo-Wang engine for calls and its trees | The payoff between the barriers, whatever the strike | `values_match_quantlib` in barriers.rs, which adds up QuantLib's values of two simpler options |
 | Images for two barriers | Five on each side by default | As many as full precision needs | `two_levels_match_an_independent_series` |
 | Payment on touch at some negative rates | NaN | Integrated over time | `two_levels_match_an_independent_series` |

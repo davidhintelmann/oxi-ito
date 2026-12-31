@@ -1278,6 +1278,63 @@ def early_exercise():
             "correlation": 0.3, "cases": cases}
 
 
+def heston():
+    """European and digital options under the models of Heston and Bates."""
+    today = ql.Date(16, 3, 2026)
+    ql.Settings.instance().evaluationDate = today
+    a365 = ql.Actual365Fixed()
+    rate, dividend, spot = 0.05, 0.03, 100.0
+    curve, paid = (ql.YieldTermStructureHandle(ql.FlatForward(today, r, a365))
+                   for r in (rate, dividend))
+    price = ql.QuoteHandle(ql.SimpleQuote(spot))
+    # Mostly those of testDifferentIntegrals and testAndersenPiterbargPricing.
+    models = {
+        "equity": (0.07, 2.0, 0.04, 0.55, -0.8), "high_correlation": (0.07, 1.0, 0.04, 0.55, 0.9),
+        "calm": (0.07, 1.0, 0.04, 0.025, -0.75), "wild": (0.07, 1.0, 0.04, 2.0, -0.75),
+        "limit": (0.07, 0.4, 0.04, 0.5, 0.8), "rising": (0.1, 1.0, 0.1, 0.75, 0.8),
+    }
+    jumps = (None, (0.1, -0.3, 0.05), (3.0, 0.02, 0.1))
+    integration = ql.AnalyticHestonEngine.AndersenPiterbarg
+    cases = []
+    for name, (v0, kappa, theta, sigma, rho) in models.items():
+        for jump in jumps:
+            if jump and name not in ("equity", "rising"):
+                continue
+            if jump:
+                model = ql.BatesModel(ql.BatesProcess(
+                    curve, paid, price, v0, kappa, theta, sigma, rho, *jump))
+                engine = ql.BatesEngine(model, 1e-14, 10_000_000)
+            else:
+                model = ql.HestonModel(ql.HestonProcess(
+                    curve, paid, price, v0, kappa, theta, sigma, rho))
+                engine = ql.AnalyticHestonEngine(
+                    model, integration,
+                    ql.FourierIntegration.gaussLobatto(1e-12, 1e-12, 1_000_000), 1e-15)
+            values = []
+            for days in (7, 91, 365, 3650):
+                for strike in (60.0, 90.0, 100.0, 115.0, 170.0):
+                    option = ql.VanillaOption(ql.PlainVanillaPayoff(ql.Option.Call, strike),
+                                              ql.EuropeanExercise(today + days))
+                    option.setPricingEngine(engine)
+                    values.append({"expiry": (today + days).ISO(), "strike": strike,
+                                   "call": option.NPV()})
+            cases.append({"name": name, "model": [v0, kappa, theta, sigma, rho], "jumps": jump,
+                          "values": values})
+    # The parameters of testAnalyticPDFHestonEngine.
+    model = ql.HestonModel(ql.HestonProcess(curve, paid, price, 0.1, 4.0, 0.05, 1.0, -0.5))
+    engine = ql.AnalyticPDFHestonEngine(model, 1e-9, 1_000_000)
+    digitals = []
+    for strike in (70.0, 90.0, 100.0, 120.0, 150.0):
+        option = ql.VanillaOption(ql.CashOrNothingPayoff(ql.Option.Call, strike, 1.0),
+                                  ql.EuropeanExercise(today + 181))
+        option.setPricingEngine(engine)
+        digitals.append({"strike": strike, "call": option.NPV()})
+    return {"as_of": today.ISO(), "spot": spot, "rate": rate, "dividend_yield": dividend,
+            "cases": cases,
+            "digitals": {"model": [0.1, 4.0, 0.05, 1.0, -0.5], "expiry": (today + 181).ISO(),
+                         "values": digitals}}
+
+
 def sobol():
     """Checksums of Sobol points in 1,024 dimensions, the first ones and some late ones."""
     result = {}
@@ -1428,7 +1485,7 @@ def main():
                   indexes, overnight, curves, money_market, bonds, european_options,
                   volatility_surfaces, digital_and_barrier_options, american_options,
                   finite_differences, averages_and_extremes, several_underlyings, simulated,
-                  early_exercise, sobol):
+                  early_exercise, heston, sobol):
         path = OUT / f"{build.__name__}.json"
         data = {"quantlib_version": ql.__version__, "script": "tools/generate_fixtures.py",
                 "data": build()}
