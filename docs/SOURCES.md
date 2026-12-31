@@ -227,12 +227,12 @@ and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
 - [ ] Under a Heston model, vega is for one shift in the square roots of both variances, and
   delta keeps the variance as it is. Both are choices of oxi-ito. Compare them with what your
   desk does.
-- [ ] Levenberg's paper was read, and a test checks that steps solve its equations (10). Marquardt's
-  paper was not: his damping was only checked against its description in R. H. Barham and
-  W. Drane, "An algorithm for least squares estimation of nonlinear parameters when some of the
-  parameters are linear", Technometrics 14 (1972), equation (7). The papers of Nielsen, for how
-  damping changes from step to step, and Moré, for scales that never shrink, were not read
-  either. These two affect how fast a fit is found, not which parameters fit best.
+- [ ] The papers on fitting by Levenberg and Nielsen were read. A test checks that steps solve
+  Levenberg's equations (10), and damping changes by Nielsen's rule (2.5) with his values 2, 3
+  and 3. Marquardt's paper was not read: his damping was only checked against its descriptions by
+  Nielsen, equation (1.9), and by R. H. Barham and W. Drane, "An algorithm for least squares
+  estimation of nonlinear parameters when some of the parameters are linear", Technometrics 14
+  (1972), equation (7). Moré's paper, for scales that never shrink, was not read either.
 - [ ] Whether the starting points in [calibration.rs](../crates/oxi-ito/src/calibration.rs) find
   the best fit for your underlyings, and whether quotes should count equally or by vega, is worth
   comparing with your desk.
