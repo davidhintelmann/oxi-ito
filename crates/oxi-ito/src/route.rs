@@ -153,7 +153,7 @@ impl Job<'_> {
             events.entry(day).or_default();
         }
         let moments = match table.per_year {
-            Some(_) if table.is_local => self.moments(&events, 4),
+            Some(_) if table.is_local => self.moments(&events, 4, 1.0),
             Some(per_year) => evenly(&events, per_year),
             None => events.iter().map(|(&d, &e)| (f64::from(d), e)).collect(),
         };

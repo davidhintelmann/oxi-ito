@@ -72,7 +72,7 @@ impl Density {
 }
 
 /// How much closer nodes are near a centre, and how near that is, in deviations.
-const CROWD: f64 = 4.0;
+pub(crate) const CROWD: f64 = 4.0;
 const NEAR: f64 = 0.4;
 
 /// Prices closer than this share are the same.
@@ -81,13 +81,13 @@ const SAME: f64 = 1e-9;
 impl Mesh {
     /// About `count` nodes from one price to another, closer together near the
     /// centres and with a node on each. Other `nodes` only need one of their own.
-    /// `deviation` is that of the logarithm of the price.
+    /// `deviation` is that of the logarithm of the price, and `crowd` how much closer.
     pub(crate) fn new(
         (low, high): (f64, f64),
         spot: f64,
         centres: &[f64],
         nodes: &[f64],
-        deviation: f64,
+        (deviation, crowd): (f64, f64),
         count: usize,
     ) -> Self {
         let middles: Vec<f64> = match centres {
@@ -95,7 +95,7 @@ impl Mesh {
             _ => centres.iter().map(|c| ln(*c)).collect(),
         };
         let density = Density {
-            crowd: CROWD / middles.len() as f64,
+            crowd: crowd / middles.len() as f64,
             near: NEAR * deviation,
             middles,
         };

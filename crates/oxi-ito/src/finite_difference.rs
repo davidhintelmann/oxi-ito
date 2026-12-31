@@ -15,7 +15,9 @@ use crate::contract::Contract;
 use crate::course::{Course, Extreme, POINTS, slope_at, untouched};
 use crate::curve::View;
 use crate::engine::gradient;
-use crate::grid::{Claim, Event, Exercise, Knocked, Mesh, Moment, Spread, Step, Target, calibrate};
+use crate::grid::{
+    self, Claim, Event, Exercise, Knocked, Mesh, Moment, Spread, Step, Target, calibrate,
+};
 use crate::heston::{self, CALM};
 use crate::plane::{self, Stretch, Swing, Variances};
 use crate::quanto::{Pull, QuantoRisk};
@@ -485,8 +487,10 @@ pub(crate) trait Gridded {
 /// With a random variance, steps follow the modified scheme of Craig and Sneyd, which solves for
 /// prices and variances in turn and is accurate to second order. The first two after each kink
 /// are fully implicit. Early exercise is split from the equation (Ikonen and Toivanen). There
-/// are 40 variances for 200 prices on the coarser of the two grids and 80 on the finer, at even
-/// distances of their square roots.
+/// are 40 variances for 200 prices on the coarser of the two grids and 80 on the finer. Their square
+/// roots are evenly spaced close to zero and further apart above. There are up to four times as
+/// many steps as asked for if the variance stays close to zero for long, that is if
+/// $\sigma^2 T / \kappa\theta$ is above 50.
 ///
 /// Curve and volatility sensitivities are exact derivatives of these sums.
 ///
@@ -520,7 +524,7 @@ pub(crate) trait Gridded {
 /// barrier values are within 0.01 of QuantLib 1.44.1 on fine grids. Errors are larger if the
 /// variance is mostly close to zero, that is if $2\kappa\theta/\sigma^2$ is below about 0.2, and
 /// strongly correlated with the price. With 0.04 and a correlation of -0.9, values are up to
-/// 0.02 off after a year and 0.4 after four. Compare a finer grid for such models.
+/// 0.01 off after a year and 0.05 after four. Compare a finer grid for such models.
 ///
 /// With local volatility, European options at the quotes of a surface come back within
 /// 0.01 percentage points of volatility, also with cash dividends. The exception is a
@@ -1089,14 +1093,20 @@ impl<'a> Job<'a> {
 
     /// Moments at which values are computed, with the event at each. `split` cuts
     /// every step in equal parts.
-    pub(crate) fn moments(&self, events: &BTreeMap<i32, Event>, split: usize) -> Vec<(f64, Event)> {
+    pub(crate) fn moments(
+        &self,
+        events: &BTreeMap<i32, Event>,
+        split: usize,
+        more: f64,
+    ) -> Vec<(f64, Event)> {
+        let steps = 0.25 * more * self.engine.steps as f64;
         let whole = f64::from(self.days);
         let few = events.len() <= 20;
         let mut moments = Vec::new();
         let mut start = 0.0;
         for (&day, &event) in events {
             let end = f64::from(day);
-            let share = (0.25 * self.engine.steps as f64 * (end - start) / whole).ceil() as usize;
+            let share = (steps * (end - start) / whole).ceil() as usize;
             // Values bend at the end of each part, so steps are shorter there.
             let count = split * share.max(if few { 8 } else { 1 });
             for i in 1..count {
@@ -1212,7 +1222,12 @@ impl<'a> Job<'a> {
         // Looking at many levels once a day is harder than all the time.
         let is_daily = self.extreme().is_some_and(|e| e.daily);
         let count = self.engine.prices / if is_daily { 1 } else { 2 };
-        let mesh = Mesh::new(range, spot, &centres, &nodes, deviation, count);
+        let crowd = if self.is_random() {
+            plane::CROWD
+        } else {
+            grid::CROWD
+        };
+        let mesh = Mesh::new(range, spot, &centres, &nodes, (deviation, crowd), count);
         Ok((mesh, levels))
     }
 
@@ -1374,7 +1389,12 @@ impl<'a> Job<'a> {
         let mut solutions = Vec::new();
         for (mesh, split) in &meshes {
             let known = RefCell::new(BTreeMap::new());
-            solutions.push(self.steps(source, mesh, &self.moments(&events, *split), &known)?);
+            solutions.push(self.steps(
+                source,
+                mesh,
+                &self.moments(&events, *split, 1.0),
+                &known,
+            )?);
         }
         let mut outcome = Outcome {
             value: T::from(0.0),
@@ -1519,7 +1539,7 @@ impl<'a> Job<'a> {
         let rest = spot - floor.value();
         // The fine grid has half the distance between prices, variances and moments.
         let grids = [2 * coarse, coarse].map(|parts| Variances::new(&plain, years, parts));
-        let moments = self.moments(events, 1);
+        let moments = self.moments(events, 1, plain.haste(years));
         let halved = halves(&moments);
         for (((mesh, _), variances), (moments, share)) in
             (meshes.iter().zip(&grids)).zip([&halved, &moments].into_iter().zip(SHARES))

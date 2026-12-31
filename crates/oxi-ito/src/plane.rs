@@ -9,7 +9,7 @@
 
 //! Finite differences for a price and its random variance.
 
-use oxi_ito_math::{Real, exp};
+use oxi_ito_math::{Real, exp, ln};
 
 use crate::grid::{Claim, Event, Exercise, Mesh};
 use crate::heston::CALM;
@@ -40,7 +40,22 @@ impl<T: Real> Swing<T> {
     }
 }
 
-/// Variances at which values are computed. Their square roots are evenly spaced.
+/// How much closer prices are near a centre. Values bend sharply there while the variance is close
+/// to zero, however large it may become later.
+pub(crate) const CROWD: f64 = 15.0;
+
+impl Swing<f64> {
+    /// How many times more steps some years need than usual. Solving for prices and variances in
+    /// turn is least exact while the variance stays close to zero, which it does for longer the
+    /// more it varies and the less it is pulled up.
+    pub(crate) fn haste(&self, years: f64) -> f64 {
+        let up = (self.speed * self.level).max(1e-12);
+        (0.02 * self.size * self.size * years / up).clamp(1.0, 4.0)
+    }
+}
+
+/// Variances at which values are computed. Their square roots are evenly spaced close to zero, and
+/// then further and further apart.
 ///
 /// The first is zero if the variance often comes close to zero. Otherwise it is above, because
 /// the price does not move at a variance of zero, so nothing smooths values there.
@@ -52,8 +67,16 @@ pub(crate) struct Variances {
 /// How far variances are followed, in deviations of their square roots.
 const REACH: f64 = 5.0;
 
+/// Up to which share of the larger volatility, that of today or later, spacing is about even.
+const EVEN: f64 = 0.5;
+
+/// The number of which a number that is not negative is the hyperbolic sine.
+fn asinh(x: f64) -> f64 {
+    ln(x + (x * x + 1.0).sqrt())
+}
+
 impl Variances {
-    /// `parts` equal parts of all square roots that are likely within some years.
+    /// `parts` parts of all square roots that are likely within some years.
     pub(crate) fn new(swing: &Swing<f64>, years: f64, parts: usize) -> Self {
         let (now, level) = (swing.now.sqrt(), swing.level.sqrt());
         let most = now.max(level).max(1e-2);
@@ -66,8 +89,12 @@ impl Variances {
         // Below one, a variance of zero is reached (W. Feller).
         let ratio = 2.0 * swing.speed * swing.level / (swing.size * swing.size).max(1e-12);
         let shift = ratio.min(1.0);
+        let even = EVEN * most;
+        let (start, end) = (asinh(low / even), asinh(high / even));
         let node = |i: usize| {
-            let root = low + (high - low) * (i as f64 + shift) / (parts as f64 + shift);
+            let share = (i as f64 + shift) / (parts as f64 + shift);
+            let x = start + (end - start) * share;
+            let root = 0.5 * even * (exp(x) - exp(-x));
             root * root
         };
         Self {

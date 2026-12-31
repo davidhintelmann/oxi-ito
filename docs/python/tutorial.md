@@ -424,8 +424,8 @@ Keep in mind:
 - Finite differences are within 0.005 for a price of 100, or 0.01 for American and barrier
   options. They are less exact if the variance is mostly near zero, which is when `2 *
   mean_reversion * long_term_variance / volatility_of_variance**2` is below about 0.2, and
-  strongly correlated with the price. In an extreme case (0.04 and -0.9), they are 0.02 off after
-  a year but up to 0.4 after four. Compare a finer grid then. Simulated deltas with early exercise
+  strongly correlated with the price. In an extreme case (0.04 and -0.9), they are 0.01 off after
+  a year and up to 0.05 after four. Compare a finer grid then. Simulated deltas with early exercise
   can be 0.02 off in such models.
 
 ## Price other kinds of options
