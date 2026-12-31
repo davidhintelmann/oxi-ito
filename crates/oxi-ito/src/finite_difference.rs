@@ -11,11 +11,13 @@ use oxi_ito_math::{Dual, Real, Spline, brent};
 use oxi_ito_time::{Date, DayCount};
 
 use crate::bootstrap::WIDTH;
-use crate::contract::{Contract, refuse_model};
+use crate::contract::Contract;
 use crate::course::{Course, Extreme, POINTS, slope_at, untouched};
 use crate::curve::View;
 use crate::engine::gradient;
 use crate::grid::{Claim, Event, Exercise, Knocked, Mesh, Moment, Spread, Step, Target, calibrate};
+use crate::heston::{self, CALM};
+use crate::plane::{self, Stretch, Swing, Variances};
 use crate::quanto::{Pull, QuantoRisk};
 use crate::rest::{rest_variance, too_much};
 use crate::underlying::Dividends;
@@ -341,6 +343,12 @@ impl Part {
         }
     }
 
+    /// Whether the spot price touches one of its levels now.
+    fn is_touched(&self, spot: f64) -> bool {
+        let levels = self.levels.as_ref();
+        levels.is_some_and(|l| l.counts_now() && l.is_outside(spot))
+    }
+
     pub(crate) fn sold(mut self) -> Self {
         self.sign = -self.sign;
         self
@@ -428,6 +436,11 @@ pub(crate) trait Gridded {
 ///   all European options of the surface at once. Options without a single strike
 ///   always use it on surfaces that depend on the strike.
 ///
+/// Under a [Heston model](crate::Heston) without jumps, the grid has a second dimension for
+/// the variance. That is for all options here but Asian and lookback options and those paid
+/// in another currency. [`MonteCarloEngine`](crate::MonteCarloEngine) values averages and
+/// extremes.
+///
 /// # Assumptions
 ///
 /// - With cash dividends, volatility means one of two things. Volatilities
@@ -442,6 +455,8 @@ pub(crate) trait Gridded {
 /// - Local volatility needs quotes without arbitrage. If those up to the option's expiry
 ///   allow any, the result is an [`Error::InvalidInput`]. See
 ///   [`Market::with_arbitrage_removed`].
+/// - Under a Heston model, the price of the model is that without the known value of dividends
+///   up to expiry, and Greeks hold the variance.
 /// - Greeks hold the volatility at the strike or, for local volatility, the function
 ///   $\sigma(S, t)$ as the spot price moves. Vega is for a shift of all volatilities.
 /// - [Asian](crate::AsianOption) and [lookback](crate::LookbackOption) options have no
@@ -467,18 +482,27 @@ pub(crate) trait Gridded {
 /// is solved for many averages that the prices still to come may need, which are joined at
 /// each date by cubic interpolation. All solutions share the equations of a step.
 ///
+/// With a random variance, steps follow the modified scheme of Craig and Sneyd, which solves for
+/// prices and variances in turn and is accurate to second order. The first two after each kink
+/// are fully implicit. Early exercise is split from the equation (Ikonen and Toivanen). There
+/// are 40 variances for 200 prices on the coarser of the two grids and 80 on the finer, at even
+/// distances of their square roots.
+///
 /// Curve and volatility sensitivities are exact derivatives of these sums.
 ///
 /// # References
 ///
 /// Dupire (1994), "Pricing with a smile". Buehler, "Volatility and dividends II". Wilmott, Dewynne and Howison (1993),
-/// "Option pricing: mathematical models and computation".
+/// "Option pricing: mathematical models and computation". In 't Hout and Foulon (2010), "ADI finite
+/// difference schemes for option pricing in the Heston model with correlation". Ikonen and
+/// Toivanen (2004), "Operator splitting methods for American option pricing".
 ///
 /// # QuantLib counterpart
 ///
 /// `FdBlackScholesVanillaEngine`, with its `Escrowed` model for cash dividends if
 /// volatilities depend on the strike and its `Spot` model otherwise, and
-/// `FdBlackScholesBarrierEngine`.
+/// `FdBlackScholesBarrierEngine`. Under a Heston model, `FdHestonVanillaEngine` and
+/// `FdHestonBarrierEngine`.
 ///
 /// # Tolerance
 ///
@@ -491,6 +515,11 @@ pub(crate) trait Gridded {
 /// European and American values with cash dividends match QuantLib 1.44.1 within 0.0005
 /// then. QuantLib's grid for barriers is 0.005 from its own closed form, and as far from
 /// the values here.
+///
+/// Under a Heston model, values are within 0.005 of exact ones, and usually 0.001. Where the
+/// variance is often close to zero and moves much, such as $\sigma = 1$ with
+/// $\kappa\theta = 0.02$, they can be 0.02 off. American and barrier values are within 0.01 of
+/// QuantLib 1.44.1 on fine grids.
 ///
 /// With local volatility, European options at the quotes of a surface come back within
 /// 0.01 percentage points of volatility, also with cash dividends. The exception is a
@@ -556,7 +585,7 @@ impl FiniteDifferenceEngine {
     }
 
     /// Uses the local volatility of the whole surface instead of one volatility for
-    /// each option.
+    /// each option. It changes nothing for a Heston model, which already describes all of them.
     pub fn with_local_volatility(mut self) -> Self {
         self.local = true;
         self
@@ -610,6 +639,21 @@ struct Outcome<T> {
     settled: bool,
     /// Delta and gamma if what the option remembers does not move with the spot price.
     held: Option<(f64, f64)>,
+    /// With a random variance, how fast the value would fall over time without interest.
+    aging: f64,
+}
+
+impl<T: Real> Outcome<T> {
+    /// Adds what a part pays if the spot price touches one of its levels, and says whether
+    /// it does.
+    fn touch(&mut self, part: &Part, spot: f64) -> bool {
+        let Some(levels) = part.levels.as_ref().filter(|_| part.is_touched(spot)) else {
+            return false;
+        };
+        self.value += T::from((levels.paid.0 + levels.paid.1 * spot) * part.sign);
+        self.delta += levels.paid.1 * part.sign;
+        true
+    }
 }
 
 /// What does not depend on the number type.
@@ -671,21 +715,22 @@ impl<'a> Job<'a> {
     ) -> Result<Self> {
         let underlying = market.underlying(&contract.underlying)?;
         let surface = market.volatility_surface(&contract.underlying)?;
-        refuse_model(
-            market,
-            &contract.underlying,
-            "only options without early exercise, cash dividends or a dependence on the path \
-             of the price have a value",
-        )?;
         let growth = underlying.discount_curve();
         let days = |date: Date| date.unix_days() - market.as_of().unix_days();
         let dividends = underlying.cash_dividends_between(market.as_of(), contract.expiry);
         let dividends: Vec<_> = dividends
             .map(|(date, amount)| (days(date), amount))
             .collect();
-        let strike = option.single_strike().filter(|_| !engine.local);
+        let is_model = surface.is_model();
+        let strike = option
+            .single_strike()
+            .filter(|_| !engine.local && !is_model);
         let mut known = Vec::new();
-        if surface.has_smile() {
+        if is_model {
+            check_model(surface, contract)?;
+            // The model describes the price without the known value of these.
+            known.clone_from(&dividends);
+        } else if surface.has_smile() {
             // One strike follows its own expiry. Local volatility is the same for all
             // options, so it knows of all dividends that the surface covers.
             let last = surface.expiries().last().filter(|_| strike.is_none());
@@ -704,6 +749,13 @@ impl<'a> Job<'a> {
             }
         }
         let (mut parts, course) = (option.parts(), option.course(market)?);
+        if is_model && course.is_some() {
+            return Err(Error::Unsupported(format!(
+                "{:?} has the volatility of a Heston model, under which options on averages, \
+                 highest or lowest prices need the MonteCarloEngine",
+                contract.underlying
+            )));
+        }
         for levels in parts.iter_mut().filter_map(|p| p.levels.as_mut()) {
             levels.today = contract.watches_today(market);
         }
@@ -770,7 +822,7 @@ impl<'a> Job<'a> {
     }
 
     /// Volatility years up to a moment, even within a day.
-    fn years(&self, day: f64) -> Result<f64> {
+    pub(crate) fn years(&self, day: f64) -> Result<f64> {
         let name = &self.contract.underlying;
         let on = |day: f64| Ok(self.market.volatility_years(name, self.date(day as i32)?));
         let whole = day.floor();
@@ -978,6 +1030,24 @@ impl<'a> Job<'a> {
         self.strike.is_none() && self.surface.has_smile()
     }
 
+    /// Whether the variance is random.
+    pub(crate) fn is_random(&self) -> bool {
+        self.surface.is_model()
+    }
+
+    /// Parameters of the random variance.
+    pub(crate) fn swing<T: Real>(&self, source: &Source<T>) -> Result<Swing<T>> {
+        let mut quotes = source.quotes.clone();
+        for i in [0, 2] {
+            // A shift moves volatilities. Without one, a variance of zero has no root to move.
+            if source.shift.value() != 0.0 || self.surface.values()[i] > 0.0 {
+                let root = quotes[i].sqrt() + source.shift;
+                quotes[i] = root * root;
+            }
+        }
+        Swing::new(&quotes).ok_or_else(|| Error::invalid("the model lacks parameters"))
+    }
+
     fn extreme(&self) -> Option<&Extreme> {
         match &self.course {
             Some(Course::Extreme(extreme)) => Some(extreme),
@@ -1084,8 +1154,12 @@ impl<'a> Job<'a> {
             Some(strike) => vec![strike],
             None => vec![price],
         };
-        let variances = self.variances_on(&source, self.days, &strikes)?;
-        let mut deviation = variances[0].sqrt().max(1e-3);
+        let mut deviation = if self.is_random() {
+            self.reach_of_model()?
+        } else {
+            self.variances_on(&source, self.days, &strikes)?[0].sqrt()
+        };
+        deviation = deviation.max(1e-3);
         if self.uses_local() {
             let wings = [-2.0, 2.0].map(|x: f64| price * exp(x * deviation));
             for variance in self.variances_on(&source, self.days, &wings)? {
@@ -1293,6 +1367,9 @@ impl<'a> Job<'a> {
         let (coarse, levels) = self.mesh(&events)?;
         // The coarse mesh has half the nodes and a quarter of the steps.
         let meshes = [(coarse.refined(), 4), (coarse, 1)];
+        if self.is_random() {
+            return self.solve_randomly(source, &events, &meshes);
+        }
         let mut solutions = Vec::new();
         for (mesh, split) in &meshes {
             let known = RefCell::new(BTreeMap::new());
@@ -1304,39 +1381,17 @@ impl<'a> Job<'a> {
             gamma: 0.0,
             settled: self.course.is_none(),
             held: None,
+            aging: 0.0,
         };
-        let exercise = match self.rights {
-            Rights::AtExpiry => Exercise::Never,
-            Rights::On(_) => Exercise::Sometimes,
-            Rights::Always => Exercise::Always,
-        };
-        // Dividends on days on which levels are looked at or the option ends.
-        let last_drop = events.get(&self.days).map_or(0.0, |e| e.drop);
-        let looked = events.values().filter(|e| e.look && e.drop > 0.0);
-        let mut drops: Vec<f64> = looked.map(|e| e.drop).collect();
-        drops.extend(Some(last_drop).filter(|&d| d > 0.0));
         for part in &self.parts {
-            let levels = part.levels.as_ref();
-            if let Some(levels) = levels.filter(|l| l.counts_now() && l.is_outside(spot)) {
-                outcome.value += T::from((levels.paid.0 + levels.paid.1 * spot) * part.sign);
-                outcome.delta += levels.paid.1 * part.sign;
+            if outcome.touch(part, spot) {
                 continue;
             }
             // With this mesh and these steps, the coarse solution has four times the
             // error of the fine one.
             for (i, share) in SHARES.into_iter().enumerate() {
                 let mesh = &meshes[i].0;
-                let (exercised, _) = part.payoff.on(mesh)?;
-                let (_, payoff) = part.payoff.before(last_drop).on(mesh)?;
-                let claim = Claim {
-                    payoff,
-                    exercise,
-                    exercised,
-                    knocked: levels.map(|l| l.on(mesh, 0.0)),
-                    dropped: levels.map_or_else(Vec::new, |l| {
-                        drops.iter().map(|&d| (d, l.on(mesh, d))).collect()
-                    }),
-                };
+                let claim = self.claim(part, mesh, &events)?;
                 let (values, best) = claim.solve(mesh, &solutions[i]);
                 let plain: Vec<f64> = values.iter().map(|x| x.value()).collect();
                 let (delta, gamma) = mesh.slopes(&plain, claim.inside(mesh));
@@ -1370,6 +1425,36 @@ impl<'a> Job<'a> {
                 }
             }
         }
+        self.exercise_now(&mut outcome)?;
+        Ok(outcome)
+    }
+
+    /// One part of the option on a mesh.
+    fn claim(&self, part: &Part, mesh: &Mesh, events: &BTreeMap<i32, Event>) -> Result<Claim> {
+        // Dividends on days on which levels are looked at or the option ends.
+        let last_drop = events.get(&self.days).map_or(0.0, |e| e.drop);
+        let looked = events.values().filter(|e| e.look && e.drop > 0.0);
+        let mut drops: Vec<f64> = looked.map(|e| e.drop).collect();
+        drops.extend(Some(last_drop).filter(|&d| d > 0.0));
+        let levels = part.levels.as_ref();
+        Ok(Claim {
+            payoff: part.payoff.before(last_drop).on(mesh)?.1,
+            exercise: match self.rights {
+                Rights::AtExpiry => Exercise::Never,
+                Rights::On(_) => Exercise::Sometimes,
+                Rights::Always => Exercise::Always,
+            },
+            exercised: part.payoff.on(mesh)?.0,
+            knocked: levels.map(|l| l.on(mesh, 0.0)),
+            dropped: levels.map_or_else(Vec::new, |l| {
+                drops.iter().map(|&d| (d, l.on(mesh, d))).collect()
+            }),
+        })
+    }
+
+    /// Exercises an option at once if today is one of its days and nothing is worth more.
+    fn exercise_now<T: Real>(&self, outcome: &mut Outcome<T>) -> Result<()> {
+        let spot = self.underlying.spot();
         if let Rights::On(dates) = &self.rights
             && dates.contains(&self.market.as_of())
         {
@@ -1377,17 +1462,136 @@ impl<'a> Job<'a> {
             for part in &self.parts {
                 let (now, slope) = part.payoff.at(spot)?;
                 if now * part.sign > outcome.value.value() {
-                    outcome = Outcome {
+                    *outcome = Outcome {
                         value: (now * part.sign).into(),
                         delta: slope * part.sign,
                         gamma: 0.0,
                         settled: true,
                         held: None,
+                        aging: 0.0,
                     };
                 }
             }
         }
+        Ok(())
+    }
+
+    /// About the deviation of the logarithm of the price at expiry, or more if the model
+    /// makes large moves more likely than that says.
+    fn reach_of_model(&self) -> Result<f64> {
+        let quotes = self.surface.values();
+        let years = self
+            .market
+            .volatility_years(&self.contract.underlying, self.contract.expiry);
+        let deviation = heston::expected_variance(quotes, years).sqrt();
+        let mut most = deviation;
+        for place in [-2.0, 2.0] {
+            // Some models give no volatility that far out, which says nothing.
+            if let Ok(found) = heston::volatility(quotes, years, place * deviation) {
+                most = most.max(found * years.sqrt());
+            }
+        }
+        Ok(most)
+    }
+
+    /// Solves for a price with a random variance.
+    fn solve_randomly<T: Real>(
+        &self,
+        source: &Source<T>,
+        events: &BTreeMap<i32, Event>,
+        meshes: &[(Mesh, usize)],
+    ) -> Result<Outcome<T>> {
+        let spot = self.underlying.spot();
+        let swing = self.swing(source)?;
+        let plain = self.swing(&self.plain())?;
+        let years = self.years(f64::from(self.days))?;
+        let coarse = (self.engine.prices / 5).clamp(20, 100);
+        let mut outcome = Outcome {
+            value: T::from(0.0),
+            delta: 0.0,
+            gamma: 0.0,
+            settled: true,
+            held: None,
+            aging: 0.0,
+        };
+        let floor = self.split(&self.known(source)?, T::from(1.0), 0.0, true).1;
+        let rest = spot - floor.value();
+        // The fine grid has half the distance between prices, variances and moments.
+        let grids = [2 * coarse, coarse].map(|parts| Variances::new(&plain, years, parts));
+        let moments = self.moments(events, 1);
+        let halved = halves(&moments);
+        for (((mesh, _), variances), (moments, share)) in
+            (meshes.iter().zip(&grids)).zip([&halved, &moments].into_iter().zip(SHARES))
+        {
+            let stretches = self.stretches(source, mesh, moments)?;
+            for part in &self.parts {
+                if part.is_touched(spot) {
+                    continue;
+                }
+                let claim = self.claim(part, mesh, events)?;
+                let found = plane::solve(&claim, mesh, variances, &swing, &stretches);
+                let share = share * part.sign;
+                let values: Vec<T> = found.rows.iter().map(|row| row[mesh.spot]).collect();
+                let inside = claim.inside(mesh);
+                let slopes = found.rows.iter().map(|row| {
+                    let row: Vec<f64> = row.iter().map(|x| x.value()).collect();
+                    mesh.slopes(&row, inside)
+                });
+                let (deltas, gammas): (Vec<f64>, Vec<f64>) = slopes.unzip();
+                let v = plain.now;
+                let [value, by_variance, bend] = variances.read(&values, swing.now);
+                let [delta, across, _] = variances.read(&deltas, v);
+                let [gamma, ..] = variances.read(&gammas, v);
+                outcome.value += value * share;
+                outcome.delta += delta * share;
+                outcome.gamma += gamma * share;
+                let aging = 0.5 * v * rest * rest * gamma
+                    + plain.speed * (plain.level - v) * by_variance.value()
+                    + 0.5 * plain.size * plain.size * v * bend.value()
+                    + plain.correlation * plain.size * v * rest * across;
+                outcome.aging += aging * share;
+                outcome.settled &= *variances.closest(&found.settled, v);
+            }
+        }
+        for part in &self.parts {
+            outcome.touch(part, spot);
+        }
+        self.exercise_now(&mut outcome)?;
         Ok(outcome)
+    }
+
+    /// Steps for a price with a random variance.
+    fn stretches<T: Real>(
+        &self,
+        source: &Source<T>,
+        mesh: &Mesh,
+        moments: &[(f64, Event)],
+    ) -> Result<Vec<Stretch<T>>> {
+        let one = T::from(1.0);
+        let known = self.known(source)?;
+        let mut floor = self.split(&known, one, 0.0, true).1;
+        let (mut growth, mut discount, mut years) = (one, one, 0.0);
+        let mut stretches = Vec::with_capacity(moments.len());
+        for &(day, event) in moments {
+            let next_growth = self.growth(source, day)?;
+            let next_discount = self.discount(source, 2, day)?;
+            let next_years = self.years(day)?;
+            let middle = (floor + self.split(&known, next_growth, day, false).1) * 0.5;
+            floor = self.split(&known, next_growth, day, true).1;
+            let rest = |&price: &f64| {
+                let rest = -middle + price;
+                if rest.value() > 0.0 { rest } else { 0.0.into() }
+            };
+            stretches.push(Stretch {
+                fall: growth / next_growth,
+                discount: next_discount / discount,
+                years: next_years - years,
+                rests: mesh.prices.iter().map(rest).collect(),
+                event,
+            });
+            (growth, discount, years) = (next_growth, next_discount, next_years);
+        }
+        Ok(stretches)
     }
 
     /// The payoff itself, on the expiry date.
@@ -1514,6 +1718,10 @@ impl<'a> Job<'a> {
         let interest = -ln(self.discount(&source, 2, day)?);
         let known = self.known(&source)?;
         let (rest, floor) = self.split(&known, 1.0, 0.0, true);
+        if self.is_random() {
+            let rates = carry * spot * outcome.delta - interest * outcome.value.value();
+            return Ok(-(rates * share / years + outcome.aging));
+        }
         let variance = if self.uses_local() && !self.known.is_empty() {
             let smiles = self.smiles(&source, &known)?;
             smiles.at(self.years(1.0)?, ln((spot - floor) / rest)) / self.years(1.0)?
@@ -1747,6 +1955,37 @@ pub(crate) fn volatility_sensitivities(
         return Ok(vec![0.0; surface.values().len()]);
     }
     Job::new(option, contract, engine, market)?.volatility_sensitivities()
+}
+
+/// The moments and those half way between them.
+fn halves(moments: &[(f64, Event)]) -> Vec<(f64, Event)> {
+    let mut start = 0.0;
+    let both = |&(day, event): &(f64, Event)| {
+        let middle = 0.5 * (start + day);
+        start = day;
+        [(middle, Event::default()), (day, event)]
+    };
+    moments.iter().flat_map(both).collect()
+}
+
+/// An error for what has no value under a model here.
+fn check_model(surface: &Volatility, contract: &Contract) -> Result<()> {
+    let refuse = |what: &str| {
+        Err(Error::Unsupported(format!(
+            "{:?} has the volatility of a Heston model, under which {what}",
+            contract.underlying
+        )))
+    };
+    if contract.quanto.is_some() {
+        return refuse("payouts in another currency have no value here");
+    }
+    if surface.values().get(CALM).is_some_and(|x| *x > 0.0) {
+        return refuse(
+            "jumps are only supported for options that depend on nothing but the price at \
+             expiry; fit a model without jumps",
+        );
+    }
+    Ok(())
 }
 
 /// An error if quotes contradict each other up to the option's expiry. Local volatility

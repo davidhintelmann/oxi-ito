@@ -248,7 +248,7 @@ impl Contract {
         if self.engine.is_some() {
             return Ok(self.engine);
         }
-        if self.watched.is_some() {
+        if self.watched.is_some() || self.model(market).is_some() {
             return Ok(Some(FiniteDifferenceEngine::default()));
         }
         let paid = self.pays_cash(market, market.underlying(&self.underlying)?);
@@ -311,7 +311,11 @@ impl Contract {
         self.refuse_cash(market, market.underlying(&self.underlying)?)?;
         let mut set = self.setting_without_volatility(market)?;
         if !formula.has_law() && self.expiry > market.as_of() {
-            refuse_model(market, &self.underlying, "this option has no closed form")?;
+            refuse_model(
+                market,
+                &self.underlying,
+                "this option needs the MonteCarloEngine",
+            )?;
         }
         let strike = formula.volatility_strike(set.underlying.spot());
         let at = |strike| market.volatility(&self.underlying, self.expiry, Some(strike));
@@ -961,9 +965,9 @@ macro_rules! option_methods {
             },
             |x: &$name, market: &Market| x.contract.volatility_sensitivities(x, market),
             "engine that suits it: the [`FiniteDifferenceEngine`](crate::FiniteDifferenceEngine) \
-             if it was chosen or the underlying pays cash dividends, and closed forms otherwise. Under a \
-             [Heston model](crate::Heston), only options that depend on nothing but the price at \
-             expiry have a value"
+             if it was chosen, the underlying pays cash dividends, or an option under a \
+             [Heston model](crate::Heston) depends on more than the price at expiry, and closed forms \
+             otherwise"
         );
     };
 }

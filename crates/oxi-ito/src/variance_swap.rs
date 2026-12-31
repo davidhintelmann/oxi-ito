@@ -10,10 +10,10 @@ use oxi_ito_math::gauss_legendre;
 use oxi_ito_time::Date;
 
 use crate::average::black_slopes;
-use crate::contract::{Contract, check_level, refuse_model};
+use crate::contract::{Contract, check_level};
 use crate::error::finite;
 use crate::heston::expected_variance;
-use crate::path::{self, Forward, Outlook, Path, Point, growth, path_methods};
+use crate::path::{self, Fall, Forward, Outlook, Path, Point, growth, path_methods};
 use crate::{Error, Market, OptionValue, PricingEngine, Result};
 
 /// A swap of the variance that prices turn out to have against a fixed one.
@@ -360,6 +360,9 @@ fn capped(known: &Outlook, mut rest: Outlook, limit: f64, spread: f64, calms: f6
     for (_, scale) in &mut rest.expected {
         *scale *= keep;
     }
+    for fall in &mut rest.falls {
+        fall.scale *= keep;
+    }
     rest
 }
 
@@ -373,13 +376,6 @@ impl VarianceSwap {
             .collect();
         let surface = market.volatility_surface(name)?;
         if surface.is_model() {
-            if !paid.is_empty() {
-                refuse_model(
-                    market,
-                    name,
-                    "cash dividends before expiry have no closed form",
-                )?;
-            }
             if self.jumps.is_some() && surface.heston_model().is_some_and(|m| m.jumps.is_some()) {
                 return Err(Error::invalid(format!(
                     "jumps are given twice: for the swap and in the model of {name:?}"
@@ -388,6 +384,34 @@ impl VarianceSwap {
             let years = market.volatility_years(name, date);
             to.value += scale * expected_variance(surface.values(), years);
             to.expected.push((date, scale));
+            if paid.is_empty() {
+                return Ok(());
+            }
+            // The model describes the price without the known value of these dividends, which
+            // does not vary. So the variance of the whole price is lower.
+            let from_spot = Forward::new(market, name, date)?;
+            let start = underlying.spot() * growth(market, underlying, date)?;
+            to.value += scale * 2.0 * ln(start / from_spot.value);
+            to.curvature += scale * 2.0 * (from_spot.lever * from_spot.lever - 1.0);
+            from_spot.pass_on(-2.0 * scale, &mut to.points);
+            for (ex, amount) in paid {
+                let from_spot = Forward::new(market, name, ex)?;
+                let fall = Fall {
+                    date: ex,
+                    forward: from_spot.value,
+                    amount,
+                    line: 2.0,
+                    square: f64::from(u8::from(self.dividends_count)),
+                    scale,
+                };
+                let years = market.volatility_years(name, ex);
+                let [value, first, second] = fall.averages(surface.values(), years)?;
+                to.value += scale * value;
+                to.curvature += scale * (second - first) * from_spot.lever * from_spot.lever;
+                to.points.push(Point::growth(ex, scale * first));
+                from_spot.pass_on(scale * first, &mut to.points);
+                to.falls.push(fall);
+            }
             return Ok(());
         }
         let has_smile = market.volatility_surface(name)?.has_smile();
@@ -554,6 +578,7 @@ impl Claim<'_> {
 ///   pay for.
 /// - Under a [Heston model](crate::Heston), the expected variance is that of the model,
 ///   with the squares of its jumps. The volatility of variance for a cap is still its own.
+///   Cash dividends lower it a little, because their known value does not vary.
 /// - The squares of expected returns are left out. They matter little for daily prices, but
 ///   add up for monthly ones.
 /// - The far wings of the smile count. They come from the way

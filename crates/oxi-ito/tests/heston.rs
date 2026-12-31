@@ -259,8 +259,7 @@ fn cash_dividends_lower_the_price_of_the_model() {
         }
     }
     let swap = VarianceSwap::new("ACME", 0.2, &[today(), expiry]).unwrap();
-    let refused = swap.price(&build(heston(), 100.0, rates, today()));
-    assert!(matches!(refused, Err(Error::Unsupported(_))));
+    assert!(swap.price(&build(heston(), 100.0, rates, today())).is_ok());
 }
 
 /// A digital option is the limit of a spread, a put follows from the call, and the
@@ -336,16 +335,6 @@ fn variance_swaps_match_options() {
 fn unsuitable_requests_are_refused() {
     let base = market(heston(), 100.0, 0.04, today());
     let expiry = day(2026, 12, 18);
-    let american = AmericanOption::new("ACME", OptionKind::Put, 100.0, expiry).unwrap();
-    let error = american.price(&base).unwrap_err().to_string();
-    assert!(error.contains("Heston"), "{error}");
-    let barrier = Barrier::above(130.0).unwrap();
-    let barrier =
-        BarrierOption::new("ACME", OptionKind::Call, 100.0, expiry, Knock::Out, barrier).unwrap();
-    assert!(matches!(barrier.price(&base), Err(Error::Unsupported(_))));
-    let european = EuropeanOption::new("ACME", OptionKind::Put, 100.0, expiry).unwrap();
-    let grid = european.with_finite_differences(FiniteDifferenceEngine::default());
-    assert!(matches!(grid.price(&base), Err(Error::Unsupported(_))));
     let asian = AsianOption::new(
         "ACME",
         OptionKind::Call,
@@ -471,5 +460,105 @@ fn published_values() {
                 "{years} {strike}: {found} {expected}"
             );
         }
+    }
+}
+
+/// Cash dividends under a model: Greeks match differences, and a model that hardly moves gives
+/// the value of a smile that says the same.
+#[test]
+fn variance_swaps_with_cash_dividends_are_consistent() {
+    let expiry = day(2026, 12, 18);
+    let dates: Vec<Date> = Calendar::Nyse.business_days(today(), expiry).collect();
+    let cash = [(day(2026, 5, 11), 2.0), (day(2026, 8, 10), 3.0)];
+    let with = |model: Heston, spot: f64, rate: f64, cash: &[(Date, f64)]| {
+        let mut stock = Underlying::new(spot, "USD").unwrap();
+        if !cash.is_empty() {
+            stock = stock.with_cash_dividends(cash).unwrap();
+        }
+        let curve = DiscountCurve::flat(today(), rate, DayCount::Actual365Fixed).unwrap();
+        Market::new(today())
+            .with_curve("USD", curve)
+            .with_underlying("ACME", stock)
+            .with_volatility("ACME", Volatility::heston(model).unwrap())
+            .unwrap()
+    };
+    let moved = |by: f64| {
+        let shift = |v: f64| (v.sqrt() + by).powi(2);
+        Heston {
+            initial_variance: shift(heston().initial_variance),
+            long_term_variance: shift(heston().long_term_variance),
+            ..heston()
+        }
+    };
+    for counts in [false, true] {
+        let mut swap = VarianceSwap::new("ACME", 0.2, &dates).unwrap();
+        if counts {
+            swap = swap.with_dividends_in_returns();
+        }
+        let npv =
+            |by: f64, spot: f64, rate: f64| swap.npv(&with(moved(by), spot, rate, &cash)).unwrap();
+        let value = swap.price(&with(heston(), 100.0, 0.04, &cash)).unwrap();
+        let near = |name: &str, a: f64, b: f64| {
+            assert!(
+                (a - b).abs() < 1e-6 + 1e-5 * b.abs(),
+                "{counts} {name}: {a} {b}"
+            );
+        };
+        let slope = |up: f64, down: f64, h: f64| (up - down) / (2.0 * h);
+        near(
+            "delta",
+            value.delta,
+            slope(npv(0.0, 100.1, 0.04), npv(0.0, 99.9, 0.04), 0.1),
+        );
+        let bend = npv(0.0, 101.0, 0.04) - 2.0 * value.npv + npv(0.0, 99.0, 0.04);
+        near("gamma", value.gamma, bend);
+        near(
+            "vega",
+            value.vega,
+            slope(npv(1e-4, 100.0, 0.04), npv(-1e-4, 100.0, 0.04), 1e-4),
+        );
+        near(
+            "rho",
+            value.rho,
+            slope(npv(0.0, 100.0, 0.0401), npv(0.0, 100.0, 0.0399), 1e-4),
+        );
+        let by_quote = swap
+            .volatility_sensitivities(&with(heston(), 100.0, 0.04, &cash))
+            .unwrap();
+        let bumped = |by: f64| {
+            let model = Heston {
+                correlation: heston().correlation + by,
+                ..heston()
+            };
+            swap.npv(&with(model, 100.0, 0.04, &cash)).unwrap()
+        };
+        near(
+            "correlation",
+            by_quote[4],
+            slope(bumped(1e-3), bumped(-1e-3), 1e-3),
+        );
+        // Prices whose variance hardly moves, against options at all strikes.
+        let calm = Heston {
+            initial_variance: 0.04,
+            long_term_variance: 0.04,
+            volatility_of_variance: 1e-5,
+            jumps: None,
+            ..heston()
+        };
+        let model = swap.fair_strike(&with(calm, 100.0, 0.04, &cash)).unwrap();
+        let plain = with(calm, 100.0, 0.04, &cash);
+        let smiles: Vec<(Date, Vec<(f64, f64)>)> = [cash[0].0, cash[1].0, expiry]
+            .map(|date| (date, vec![(80.0, 0.2), (100.0, 0.2), (125.0, 0.2)]))
+            .to_vec();
+        let smile = plain
+            .with_volatility("ACME", Volatility::by_strike(&smiles).unwrap())
+            .unwrap();
+        let options = swap.fair_strike(&smile).unwrap();
+        assert!(
+            (model - options).abs() < 2e-5,
+            "{counts}: {model} {options}"
+        );
+        let without = swap.fair_strike(&with(calm, 100.0, 0.04, &[])).unwrap();
+        assert!(counts || model < without);
     }
 }

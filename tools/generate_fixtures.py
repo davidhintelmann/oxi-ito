@@ -1358,6 +1358,57 @@ def heston_with_dividends(today, curve, paid):
                           for days, amount in dividends]}
 
 
+def heston_paths():
+    """American, barrier and geometric Asian options under the model of Heston."""
+    today = ql.Date(16, 3, 2026)
+    ql.Settings.instance().evaluationDate = today
+    a365 = ql.Actual365Fixed()
+    curve, paid = (ql.YieldTermStructureHandle(ql.FlatForward(today, r, a365))
+                   for r in (0.04, 0.01))
+    price = ql.QuoteHandle(ql.SimpleQuote(100.0))
+    models = {"calm": (0.04, 1.5, 0.04, 0.3, -0.9), "equity": (0.05, 1.7, 0.07, 0.6, -0.65),
+              "rising": (0.02, 1.5, 0.03, 0.3, 0.4)}
+    expiry = today + 365
+    # Coarser grids are off by a few cents, mostly for want of variances and of steps.
+    grid = (300, 250, 200, 0, ql.FdmSchemeDesc.ModifiedCraigSneyd())
+    cases = []
+    for name, parameters in models.items():
+        model = ql.HestonModel(ql.HestonProcess(curve, paid, price, *parameters))
+        american = []
+        for kind, strike in ((ql.Option.Put, 90.0), (ql.Option.Put, 110.0),
+                             (ql.Option.Call, 100.0)):
+            option = ql.VanillaOption(ql.PlainVanillaPayoff(kind, strike),
+                                      ql.AmericanExercise(today, expiry))
+            option.setPricingEngine(ql.FdHestonVanillaEngine(model, *grid))
+            american.append({"kind": "put" if kind == ql.Option.Put else "call",
+                             "strike": strike, "npv": option.NPV(), "delta": option.delta(),
+                             "gamma": option.gamma()})
+        barriers = []
+        for label, kind, level in (("down", ql.Barrier.DownOut, 85.0),
+                                   ("up", ql.Barrier.UpOut, 130.0)):
+            option = ql.BarrierOption(kind, level, 2.0,
+                                      ql.PlainVanillaPayoff(ql.Option.Call, 100.0),
+                                      ql.EuropeanExercise(expiry))
+            option.setPricingEngine(ql.FdHestonBarrierEngine(model, *grid))
+            barriers.append({"side": label, "level": level, "rebate": 2.0, "strike": 100.0,
+                             "npv": option.NPV(), "delta": option.delta()})
+        process = ql.HestonProcess(curve, paid, price, *parameters)
+        dates = [today + days for days in (73, 146, 219, 292, 365)]
+        asians = []
+        for strike in (90.0, 100.0, 110.0):
+            option = ql.DiscreteAveragingAsianOption(
+                ql.Average.Geometric, dates, ql.PlainVanillaPayoff(ql.Option.Call, strike),
+                ql.EuropeanExercise(expiry))
+            option.setPricingEngine(
+                ql.AnalyticDiscreteGeometricAveragePriceAsianHestonEngine(process))
+            asians.append({"strike": strike, "npv": option.NPV()})
+        cases.append({"name": name, "model": parameters, "american": american,
+                      "barriers": barriers, "geometric": asians})
+    return {"as_of": today.ISO(), "expiry": expiry.ISO(), "rate": 0.04, "dividend_yield": 0.01,
+            "spot": 100.0, "averaged": [(today + d).ISO() for d in (73, 146, 219, 292, 365)],
+            "cases": cases}
+
+
 def calibration():
     """Quotes of options on the DAX from the tests of QuantLib, and its fits of both models."""
     today = ql.Date(5, 7, 2002)
@@ -1564,7 +1615,7 @@ def main():
                   indexes, overnight, curves, money_market, bonds, european_options,
                   volatility_surfaces, digital_and_barrier_options, american_options,
                   finite_differences, averages_and_extremes, several_underlyings, simulated,
-                  early_exercise, heston, calibration, sobol):
+                  early_exercise, heston, heston_paths, calibration, sobol):
         path = OUT / f"{build.__name__}.json"
         data = {"quantlib_version": ql.__version__, "script": "tools/generate_fixtures.py",
                 "data": build()}

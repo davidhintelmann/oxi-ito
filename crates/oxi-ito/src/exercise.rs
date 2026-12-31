@@ -16,6 +16,9 @@ const FEWEST: usize = 20;
 /// know nothing about what lies beyond the paths they were fitted to.
 const EDGE: f64 = 5.0;
 
+/// Variances far below this, a volatility of about 3%, are all alike.
+const LEAST: f64 = 1e-3;
+
 /// Average and one over the standard deviation.
 #[derive(Debug, Clone, Copy)]
 struct Scale {
@@ -48,20 +51,25 @@ impl Scale {
 ///
 /// They are products of the logarithms of the prices, and powers of what exercise pays. If
 /// only the order of the prices matters and not which underlying has which, products use the
-/// highest price first, and then the next.
+/// highest price first, and then the next. A random variance counts like a further price, with
+/// the logarithm of a little more, because it can be zero.
 #[derive(Debug, Clone)]
 pub(crate) struct Shape {
+    /// How many prices there are. Variances come after them.
     underlyings: usize,
+    variances: usize,
     sorted: bool,
     /// Each product is an earlier one times a logarithm.
     products: Vec<(usize, usize)>,
 }
 
 impl Shape {
-    pub(crate) fn new(underlyings: usize, sorted: bool) -> Self {
-        let n = underlyings;
+    pub(crate) fn new(underlyings: usize, variances: usize, sorted: bool) -> Self {
+        let n = underlyings + variances;
         let degree = match n {
             1 => 5,
+            // Whether to exercise depends much more sharply on a variance close to zero.
+            2 if variances == 1 => 6,
             2 => 4,
             3 | 4 => 3,
             5..=12 => 2,
@@ -82,7 +90,8 @@ impl Shape {
         }
         Self {
             underlyings,
-            sorted: sorted && n > 1,
+            variances,
+            sorted: sorted && underlyings > 1,
             products,
         }
     }
@@ -99,8 +108,12 @@ impl Shape {
     /// Logarithms of prices, first in the order of size if that is what matters.
     fn logarithms(&self, prices: &[&[f64]]) -> Vec<Vec<f64>> {
         let log = |own: &&[f64]| own.iter().map(|&p| ln(p.max(1e-300))).collect();
-        let plain: Vec<Vec<f64>> = prices.iter().map(log).collect();
+        let (prices, variances) = prices.split_at(self.underlyings);
+        let mut plain: Vec<Vec<f64>> = prices.iter().map(log).collect();
+        let log = |own: &&[f64]| own.iter().map(|&v| ln(v + LEAST)).collect();
+        let variances: Vec<Vec<f64>> = variances.iter().map(log).collect();
         if !self.sorted {
+            plain.extend(variances);
             return plain;
         }
         let mut all = plain.clone();
@@ -114,6 +127,7 @@ impl Shape {
                 own[path] = *x;
             }
         }
+        all.extend(variances);
         all.extend(plain);
         all
     }
@@ -150,7 +164,10 @@ impl Shape {
         multiply(first + 1, first, &scaled);
         multiply(first + 2, first + 1, &scaled);
         if self.sorted {
-            for (i, own) in logarithms[self.underlyings..].iter().enumerate() {
+            for (i, own) in logarithms[self.underlyings + self.variances..]
+                .iter()
+                .enumerate()
+            {
                 multiply(first + 3 + 2 * i, 0, own);
                 multiply(first + 4 + 2 * i, first + 3 + 2 * i, own);
             }
@@ -417,7 +434,7 @@ mod tests {
                 .collect();
             let prices: Vec<&[f64]> = prices.iter().map(Vec::as_slice).collect();
             let amounts: Vec<f64> = prices[0].iter().map(|p| 130.0 - p).collect();
-            let shape = Shape::new(n, sorted);
+            let shape = Shape::new(n, 0, sorted);
             let scales = Scales::of(&shape.moments(&prices, &amounts));
             let columns = shape.columns(&scales, &prices, &amounts);
             let mut targets = vec![0.0; 2000];
@@ -444,7 +461,7 @@ mod tests {
 
     #[test]
     fn few_paths_give_simple_rules_or_none() {
-        let shape = Shape::new(1, false);
+        let shape = Shape::new(1, 0, false);
         let fit = |count: usize| {
             let prices: Vec<f64> = (0..count).map(|i| 90.0 + i as f64 / 10.0).collect();
             let amounts: Vec<f64> = prices.iter().map(|p| 100.0 - p).collect();

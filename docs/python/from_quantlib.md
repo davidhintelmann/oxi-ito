@@ -71,6 +71,8 @@ oxi-ito uses its own names. Two ideas differ most:
 | `ql.HestonModel(ql.HestonProcess(rates, dividends, spot, v0, kappa, theta, sigma, rho))` | `market.with_volatility("ACME", Heston(initial_variance=v0, mean_reversion=kappa, long_term_variance=theta, volatility_of_variance=sigma, correlation=rho))` |
 | `ql.BatesModel(ql.BatesProcess(..., lambda, nu, delta))` | the same with `jumps=Jumps(per_year=lambda_, mean=nu, deviation=delta)` |
 | `ql.AnalyticHestonEngine(model)`, `ql.BatesEngine(model)`, `ql.COSHestonEngine(model)` | `EuropeanOption(...).price(market)`; there is nothing to choose |
+| `ql.FdHestonVanillaEngine(model, 200, 200, 80)`, `ql.FdHestonBarrierEngine(...)` | `AmericanOption(...).price(market)`, `BarrierOption(...).price(market)`; `finite_differences=FiniteDifferences(steps=200, prices=200)` for another grid |
+| `ql.MCEuropeanHestonEngine(process, "PseudoRandom", timeStepsPerYear=n, ...)`, `ql.MCDiscreteArithmeticAPHestonEngine(...)` | `MonteCarlo(steps_per_year=n).price(option, market)`, for every option that `MonteCarlo` takes |
 | `model.calibrate(helpers, ql.LevenbergMarquardt(), ql.EndCriteria(...))` with a `ql.HestonModelHelper` for each quote | `market.fit_heston("ACME")`, with `jumps=True` for `ql.BatesModel`; the quotes are those in the market |
 | `helper.calibrationError()` | `fit.quotes`, `fit.error` |
 | `ql.HestonBlackVolSurface(handle)` | `market.volatility("ACME", expiry, strike)` |
@@ -137,8 +139,9 @@ swap.price(market.with_quote("ESTR", "10Y", 0.0340)).npv
 
 ## Not available yet
 
-- Under a Heston model: options that depend on the path of the price or on early exercise,
-  variance swaps with cash dividends, and parameters that change over time.
+- Under a Heston model: options paid in another currency, and parameters that change over time.
+  With jumps, also options that depend on the path of the price or on early exercise, and
+  simulation.
 - Barriers on American options.
 - Finite differences for options on several underlyings.
 - Quanto options other than European, American and barrier options.

@@ -26,7 +26,7 @@ use crate::{Market, invalid, raise, read_date, write_date};
 /// It takes `EuropeanOption`, `AmericanOption`, `BermudanOption`, `DigitalOption`,
 /// `PayoffOption`, `AsianOption`, `RainbowOption`, `SpreadOption`, `BasketOption` and
 /// `PathOption`, as well as `LookbackOption`, `BarrierOption` and `TouchOption` watched daily
-/// or on given dates. Functions of your own are called once for every 1,024 paths or fewer,
+/// or on given dates. Prices can follow a `Heston` model without jumps. Functions of your own are called once for every 1,024 paths or fewer,
 /// and with early exercise once more for each day on which it is possible.
 #[pyclass(frozen, module = "oxi_ito")]
 pub(crate) struct MonteCarlo(oxi_ito::MonteCarloEngine);
@@ -73,6 +73,7 @@ impl MonteCarlo {
     /// `method` is "sobol", for points that fill the space of paths evenly, or "random",
     /// for random numbers, whose error is usually larger. `local_volatility=True` uses the
     /// local volatility that agrees with the whole surface, in `steps_per_year` steps.
+    /// `Heston` models take such steps too, and need no local volatility.
     ///
     /// `greeks=True` also finds how the value changes, which takes several times as long.
     /// The same paths are followed again after small moves of prices, volatilities and rates.

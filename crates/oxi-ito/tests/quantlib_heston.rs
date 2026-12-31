@@ -9,7 +9,7 @@
 //! published values and tolerances, some of them tighter.
 //!
 //! Left out:
-//! - calibration, simulation and finite differences, which are later parts of milestone 4,
+//! - calibration, simulation and finite differences, which have tests of their own,
 //! - parameters that change over time, and Bates with other jumps than lognormal ones,
 //! - `testExpansionOnAlanLewisReference`, `testExpansionOnFordeReference`,
 //!   `testCosHestonCumulants`, `testCharacteristicFct` and all tests of control variates,

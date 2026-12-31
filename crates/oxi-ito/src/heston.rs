@@ -25,6 +25,11 @@ use crate::{Error, Result};
 /// All variances are per year: a variance of 0.04 is a volatility of 20%. Use it with
 /// [`Volatility::heston`](crate::Volatility::heston).
 ///
+/// European and digital options and variance swaps have a closed form. Options that can be
+/// exercised early and those with barriers are valued by
+/// [finite differences](crate::FiniteDifferenceEngine), and averages, extremes, whole paths and
+/// several underlyings by [simulation](crate::MonteCarloEngine). These two do not take jumps.
+///
 /// With cash dividends, the model describes the price without the known value of those up to
 /// an option's expiry, as quotes by strike do.
 ///

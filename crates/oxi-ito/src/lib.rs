@@ -20,8 +20,8 @@
 //! several curves, and European, American, Bermudan, digital, touch, barrier,
 //! Asian and lookback options and variance swaps on shares, indices and currencies, with
 //! volatility by expiry, strike or delta. Options can also depend on several underlyings,
-//! or be paid in another currency at a fixed rate. A [`Heston`] model gives European and
-//! digital options and variance swaps a random variance, and [`Jumps`]; a
+//! or be paid in another currency at a fixed rate. A [`Heston`] model gives prices a
+//! random variance and, for European and digital options and variance swaps, [`Jumps`]; a
 //! [`HestonCalibration`] fits it to quotes. A
 //! [`FiniteDifferenceEngine`] adds cash
 //! dividends, local volatility and payoffs of your own, and a [`MonteCarloEngine`] values
@@ -105,6 +105,7 @@ mod path;
 mod path_option;
 mod payoff;
 mod plan;
+mod plane;
 mod quanto;
 mod repair;
 mod rest;
@@ -113,6 +114,7 @@ mod simulation;
 mod smile;
 mod spec;
 mod swap;
+mod swing;
 mod term_swap;
 mod underlying;
 mod variance_swap;

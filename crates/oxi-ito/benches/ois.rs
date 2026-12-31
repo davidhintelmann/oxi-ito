@@ -320,6 +320,23 @@ fn benches(c: &mut Criterion) {
     c.bench_function("Heston: sensitivities to the parameters", |b| {
         b.iter(|| option.volatility_sensitivities(black_box(&heston)).unwrap())
     });
+    let expiry = today.add_days(365).unwrap();
+    let american = AmericanOption::new("ACME", OptionKind::Put, 105.0, expiry).unwrap();
+    c.bench_function("Heston: value of an American option", |b| {
+        b.iter(|| american.npv(black_box(&heston)).unwrap())
+    });
+    c.bench_function("Heston: American option and Greeks", |b| {
+        b.iter(|| american.price(black_box(&heston)).unwrap())
+    });
+    c.bench_function("Heston: simulate a European option", |b| {
+        b.iter(|| simulation.price(black_box(&option), &heston).unwrap())
+    });
+    c.bench_function("Heston: simulate an average", |b| {
+        b.iter(|| simulation.price(black_box(&average), &heston).unwrap())
+    });
+    c.bench_function("Heston: simulate a Bermudan option", |b| {
+        b.iter(|| simulation.price(black_box(&early), &heston).unwrap())
+    });
     model.jumps = Some(Jumps {
         per_year: 0.4,
         mean: -0.12,
