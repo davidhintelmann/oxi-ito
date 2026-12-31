@@ -913,6 +913,24 @@ shares_book = [
 print(sum(oi.ladder(o, smiles, "ACME", spots, volatility_shifts) for o in shares_book))
 ```
 
+Both also simulate, for options that need it. Every scenario then takes the same random numbers,
+so the differences between scenarios are far more exact than the values:
+
+```python
+quarters_only = oi.AsianOption(
+    "ACME", "call", strike=100, expiry=date(2026, 12, 18),
+    dates=[date(2026, 6, 19), date(2026, 9, 18), date(2026, 12, 18)],
+)
+engine = oi.MonteCarlo(paths=16_384)
+moves = {"spots": {"ACME": [100, 101]}, "volatility_shifts": {"ACME": [0.0, 0.01]}}
+before, after = oi.scenarios(quarters_only, smiles, **moves, simulation=engine)
+print(after - before)
+print(oi.ladder(quarters_only, smiles, "ACME", spots, simulation=engine).round(3))
+```
+
+An engine with `standard_error` instead takes as many paths as each scenario needs, which makes
+differences less exact. Set `paths` for scenarios.
+
 In both, the volatility at each strike stays as it is when the spot price moves. A smile by
 delta moves with the price instead, as currency dealers quote it.
 

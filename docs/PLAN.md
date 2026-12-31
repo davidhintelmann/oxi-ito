@@ -368,6 +368,8 @@ Results: `with_random_variance` adds a Heston model to any surface. European opt
 21. `scenarios` and `ladder` with simulation, using the same random numbers in every scenario.
 22. Tutorials for simulation and Heston, the QuantLib lookup page, benchmarks, then release 0.4.0 after your approval.
 
+Results: every scenario takes the same random numbers, so differences between scenarios are at least five times more exact than the values in the case tested. QuantLib's tests of Sobol points are ported: `testSobol`, both tests of skipping, `testHighDimensionalIntegrals` in 1,000 dimensions and the one on bounds. The others test points or direction numbers that oxi-ito does not have, and are listed with the reason in `sobol_quantlib.rs`.
+
 **Done when**
 
 - Results are identical, to the last bit, on 1 and 8 threads, and for a fixed seed on every platform that CI tests.
@@ -455,6 +457,8 @@ Results: `with_random_variance` adds a Heston model to any surface. European opt
 - Compared with pull request 2, run alternately on one core, the older benchmarks take 0.97 to 1.02 times as long.
 - The price of a European option under a Heston model takes about 16 microseconds, and 59 with its Greeks, or 113 with jumps. For 100,000 random sets of parameters, with expiries from half a day to 60 years, the integral always converged. For 8,000 sets, half of them with jumps, two independent ways to value each option agreed within 4e-12 of the forward or the strike.
 - Fitting a Heston model to the 104 quotes on the DAX in QuantLib's tests takes about 0.2 seconds from all starting points, or 0.02 from the model of the day before. With jumps it takes about 1.8 and 0.05. Errors are as small as QuantLib's. Fits run 2.6 to 2.8 times faster on 8 threads than on 1.
+- At the end of the milestone, simulation is 3.0 to 3.7 times faster on 8 threads than on 1. It is about 3.1 for an option with 12 exercise dates, where single runs gave 2.7 to 3.5. An American option under a Heston model scaled to a surface takes about 0.16 seconds, and 20 scenarios of a simulated average on a smile about 1.2.
+- After pull request 8 the benchmarks of milestones 1 to 3 take as long as after pull request 7. No further ones exceed the limit, apart from differences of about 0.01 between runs.
 - **Still above the limit:** five benchmarks take more than 1.10 times as long as in 0.3.0, because exponentials and logarithms no longer use instructions that differ between processors: implied volatility 1.27, a European option with Greeks 1.21, Black's formula 1.19, a bond yield 1.16 and a bond on a ready curve 1.11. That is about 10 to 100 nanoseconds each for options and up to about 1.2 microseconds for a bond yield. Decided on 2026-12-30: accepted, because results are then the same on every platform. The Z-spread takes 0.66 times as long.
 - **Found while measuring pull request 2, accepted on 2026-12-30:** the pricers that use Choi's method are also slower than in 0.3.0, from the same cause: an average of 52 prices 1.14, a spread 1.13 and a basket of four 1.10. Their values agree with 0.3.0 within 1e-13. Pull request 2 itself slowed nothing down.
 - **Found while measuring pull request 4, accepted on 2026-12-30:** an option on a surface by strike, with Greeks, takes 1.15 times as long as in 0.3.0, about 0.05 microseconds more. Of that, 1.03 comes from pull request 4 and the rest from the exponentials and logarithms above. The other benchmarks take 0.99 to 1.03 times as long as after pull request 3.

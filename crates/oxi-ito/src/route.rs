@@ -404,25 +404,24 @@ fn table(slices: &[Vec<(f64, f64)>], pull: f64, usual: f64) -> Table {
         (all.0.min(own.0), all.1.max(own.1))
     });
     let times: Vec<Vec<(f64, f64)>> = slices.iter().map(|slice| times(slice)).collect();
-    let around = |x: f64, reach: f64| -> f64 {
-        let one = |t: &Vec<(f64, f64)>| {
-            let mean = |reach: f64| (line(t, x + reach) - line(t, x - reach)) / (2.0 * reach);
-            let (near, far) = (mean(reach), mean(2.0 * reach));
-            ((4.0 * near - far) / 3.0).max(0.5 * near).recip()
-        };
-        times.iter().map(one).sum()
-    };
     // The usual length of a move from the middle.
     let mut reach = 0.02;
     for _ in 0..6 {
-        reach = (around(0.0, reach) * usual).sqrt();
+        let all = times.iter().map(|t| Window::new(t, reach).at(0.0));
+        reach = (all.sum::<f64>() * usual).sqrt();
     }
     let step = (end - start) / COUNT as f64;
-    let values = (0..=COUNT).map(|i| around(start + step * i as f64, reach));
+    let mut values = vec![0.0; COUNT + 1];
+    for t in &times {
+        let mut window = Window::new(t, reach);
+        for (i, value) in values.iter_mut().enumerate() {
+            *value += window.at(start + step * i as f64);
+        }
+    }
     Table {
         start,
         density: step.recip(),
-        values: values.collect(),
+        values,
         pull,
     }
 }
@@ -439,12 +438,48 @@ fn times(slice: &[(f64, f64)]) -> Vec<(f64, f64)> {
     all
 }
 
-/// A straight line between points, and beyond them.
-fn line(points: &[(f64, f64)], x: f64) -> f64 {
-    let after = points.partition_point(|point| point.0 < x);
-    let k = after.min(points.len() - 1).max(1);
-    let ((x0, y0), (x1, y1)) = (points[k - 1], points[k]);
-    y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+/// The variance around one place after another, in rising order.
+struct Window<'a> {
+    reach: f64,
+    /// At the ends of the narrow and the wide part.
+    ends: [Line<'a>; 4],
+}
+
+impl<'a> Window<'a> {
+    fn new(times: &'a [(f64, f64)], reach: f64) -> Self {
+        let line = || Line {
+            points: times,
+            next: 1,
+        };
+        Self {
+            reach,
+            ends: [line(), line(), line(), line()],
+        }
+    }
+
+    fn at(&mut self, x: f64) -> f64 {
+        let reach = self.reach;
+        let [a, b, c, d] = &mut self.ends;
+        let near = (b.at(x + reach) - a.at(x - reach)) / (2.0 * reach);
+        let far = (d.at(x + 2.0 * reach) - c.at(x - 2.0 * reach)) / (4.0 * reach);
+        ((4.0 * near - far) / 3.0).max(0.5 * near).recip()
+    }
+}
+
+/// A straight line between points, and beyond them, for one place after another.
+struct Line<'a> {
+    points: &'a [(f64, f64)],
+    next: usize,
+}
+
+impl Line<'_> {
+    fn at(&mut self, x: f64) -> f64 {
+        while self.next + 1 < self.points.len() && self.points[self.next].0 < x {
+            self.next += 1;
+        }
+        let ((x0, y0), (x1, y1)) = (self.points[self.next - 1], self.points[self.next]);
+        y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+    }
 }
 
 impl Route {

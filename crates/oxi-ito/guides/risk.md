@@ -46,6 +46,11 @@ scenarios.
 all at once. [`ladder`](crate::ladder) values an instrument, or any of its Greeks, for every
 pair of a spot price and a volatility shift.
 
+Options without another method can be simulated in each scenario, by
+[`Scenarios::values`](crate::Scenarios::values) with a
+[`MonteCarloEngine`](crate::MonteCarloEngine). All scenarios then take the same random numbers,
+so differences between them are far more exact than the values.
+
 # Sensitivities
 
 [`quote_sensitivities`](crate::OvernightSwap::quote_sensitivities) returns the

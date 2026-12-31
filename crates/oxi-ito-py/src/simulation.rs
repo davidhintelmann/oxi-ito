@@ -30,7 +30,7 @@ use crate::{Market, invalid, raise, read_date, write_date};
 /// one scaled to a surface by `Market.with_random_variance`. Functions of your own are called once for every 1,024 paths or fewer,
 /// and with early exercise once more for each day on which it is possible.
 #[pyclass(frozen, module = "oxi_ito")]
-pub(crate) struct MonteCarlo(oxi_ito::MonteCarloEngine);
+pub(crate) struct MonteCarlo(pub(crate) oxi_ito::MonteCarloEngine);
 
 macro_rules! simulated {
     ($($name:ident)*) => {
@@ -402,7 +402,7 @@ enum Names {
 /// is the spot price, unless it is among them. If volatility depends on the strike, local
 /// volatility is used, because the option has no strike of its own.
 #[pyclass(frozen, module = "oxi_ito")]
-pub(crate) struct PathOption(oxi_ito::PathOption);
+pub(crate) struct PathOption(pub(crate) oxi_ito::PathOption);
 
 #[pymethods]
 impl PathOption {

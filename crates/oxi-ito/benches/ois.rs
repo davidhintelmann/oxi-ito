@@ -297,6 +297,14 @@ fn benches(c: &mut Criterion) {
         let bounded = simulation.with_upper_bound();
         b.iter(|| bounded.price(black_box(&early), &by_delta).unwrap())
     });
+    let falls: Vec<f64> = (0..20).map(|i| 100.0 - f64::from(i)).collect();
+    let moves = Scenarios::new().with_spots("ACME", &falls);
+    c.bench_function("20 scenarios of a simulated average", |b| {
+        b.iter(|| {
+            let value = |m: &Market| Ok(simulation.price(&average, m)?.npv);
+            moves.values(black_box(&by_delta), value).unwrap()
+        })
+    });
     let price = black_price(OptionKind::Call, 100.0, 105.0, 0.2, 1.0, 0.98).unwrap();
     let mut model = Heston {
         initial_variance: 0.05,

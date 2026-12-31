@@ -2761,7 +2761,7 @@ def black_volatility(kind: npt.ArrayLike, price: npt.ArrayLike, forward: npt.Arr
     intrinsic value.
     """
 
-def ladder(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption | AsianOption | LookbackOption | VarianceSwap | RainbowOption | SpreadOption | BasketOption, market: Market, underlying: str, spots: npt.ArrayLike, volatility_shifts: npt.ArrayLike | None = None, *, measure: str = "npv") -> npt.NDArray[np.float64]:
+def ladder(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption | AsianOption | LookbackOption | VarianceSwap | RainbowOption | SpreadOption | BasketOption | PathOption, market: Market, underlying: str, spots: npt.ArrayLike, volatility_shifts: npt.ArrayLike | None = None, *, measure: str = "npv", simulation: MonteCarlo | None = None) -> npt.NDArray[np.float64]:
     """
     Value an instrument over a range of spot prices and volatilities of one underlying,
     on all available threads.
@@ -2776,6 +2776,9 @@ def ladder(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Depo
 
     Moving the spot price leaves the volatility at each strike as it is, or at each delta
     for smiles by delta.
+
+    Give `simulation=MonteCarlo(...)` to value options by simulation, with the same random
+    numbers at every point. Greeks other than theta are then found as with `greeks=True`.
     """
 
 def price_many(instruments: Sequence[OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption | AsianOption | LookbackOption | VarianceSwap | RainbowOption | SpreadOption | BasketOption], market: Market) -> npt.NDArray[np.float64]:
@@ -2787,7 +2790,7 @@ def price_many(instruments: Sequence[OvernightSwap | TermSwap | Bond | FloatingR
     Returns their NPVs in order.
     """
 
-def scenarios(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption | AsianOption | LookbackOption | VarianceSwap | RainbowOption | SpreadOption | BasketOption, market: Market, curve: str | Mapping[str, npt.ArrayLike] | None = None, quotes: npt.ArrayLike | None = None, *, spots: Mapping[str, npt.ArrayLike] | None = None, volatility_shifts: Mapping[str, npt.ArrayLike] | None = None, volatility_quotes: Mapping[str, npt.ArrayLike] | None = None, correlations: Mapping[tuple[str, str], npt.ArrayLike] | None = None) -> npt.NDArray[np.float64]:
+def scenarios(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption | AsianOption | LookbackOption | VarianceSwap | RainbowOption | SpreadOption | BasketOption | PathOption, market: Market, curve: str | Mapping[str, npt.ArrayLike] | None = None, quotes: npt.ArrayLike | None = None, *, spots: Mapping[str, npt.ArrayLike] | None = None, volatility_shifts: Mapping[str, npt.ArrayLike] | None = None, volatility_quotes: Mapping[str, npt.ArrayLike] | None = None, correlations: Mapping[tuple[str, str], npt.ArrayLike] | None = None, simulation: MonteCarlo | None = None) -> npt.NDArray[np.float64]:
     """
     Value one instrument under many scenarios, on all available threads.
 
@@ -2809,6 +2812,9 @@ def scenarios(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | D
     Scenario `i` takes entry `i` of everything that moves, so all need the same number.
     Moving a spot price leaves the volatility at each strike as it is, or at each delta
     for smiles by delta.
+
+    Give `simulation=MonteCarlo(...)` to value options by simulation. Every scenario takes the
+    same random numbers, so differences between scenarios are more exact than the values.
     """
 
 def year_fraction(start: date, end: date, day_count: str, *, period: tuple[date, date] | None = None) -> float:
