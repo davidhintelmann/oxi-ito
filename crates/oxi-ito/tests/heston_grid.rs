@@ -132,6 +132,25 @@ fn cash_dividends_match_exact_values() {
     }
 }
 
+/// The variance stays close to zero for years here, so values bend sharply. Expected values are
+/// limits of finer grids, which those of QuantLib 1.44.1 approach too: 4.88 and 4.80 for the first
+/// barrier and 11.31 and 11.45 for the second with 400 and 800 prices and steps.
+#[test]
+fn years_close_to_zero_variance() {
+    let market = heston(models()[5]);
+    let expiry = after(1460);
+    for (strike, level, expected) in [(90.0, 120.0, 4.74), (100.0, 130.0, 11.53)] {
+        let barrier = Barrier::above(level).unwrap();
+        let option =
+            BarrierOption::new("A", OptionKind::Call, strike, expiry, Knock::Out, barrier).unwrap();
+        let found = option.price(&market).unwrap().npv;
+        assert!((found - expected).abs() < 0.05, "{level}: {found}");
+    }
+    let american = AmericanOption::new("A", OptionKind::Put, 105.0, expiry).unwrap();
+    let found = american.price(&market).unwrap().npv;
+    assert!((found - 7.72).abs() < 0.02, "{found}");
+}
+
 /// A variance that hardly moves gives the values of a constant volatility.
 #[test]
 fn a_calm_variance_is_a_constant_volatility() {

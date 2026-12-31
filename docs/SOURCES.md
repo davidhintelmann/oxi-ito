@@ -181,6 +181,7 @@ and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
 | Jumps in the Heston model | [heston.rs](../crates/oxi-ito/src/heston.rs) | D. S. Bates, ["Jumps and stochastic volatility: exchange rate processes implicit in Deutsche mark options"](https://ideas.repec.org/a/oup/rfinst/v9y1996i1p69-107.html), Review of Financial Studies 9 (1996) |
 | Integral for the Heston model | [heston.rs](../crates/oxi-ito/src/heston.rs) | S. Boyarchenko and S. Levendorskii, ["Sinh-acceleration: efficient evaluation of probability distributions, option pricing, and Monte Carlo simulations"](https://arxiv.org/pdf/1808.05295), International Journal of Theoretical and Applied Finance 22 (2019). The choice of the path and the sum over the number of jumps are original to oxi-ito |
 | Finite differences for the Heston model | [plane.rs](../crates/oxi-ito/src/plane.rs) | K. J. in 't Hout and S. Foulon, ["ADI finite difference schemes for option pricing in the Heston model with correlation"](https://arxiv.org/abs/0811.3427), International Journal of Numerical Analysis and Modeling 7 (2010), after K. J. in 't Hout and B. D. Welfert, ["Unconditional stability of second-order ADI schemes applied to multi-dimensional diffusion equations with mixed derivative terms"](https://doi.org/10.1016/j.apnum.2008.03.016), Applied Numerical Mathematics 59 (2009). Early exercise: S. Ikonen and J. Toivanen, ["Operator splitting methods for American option pricing"](https://doi.org/10.1016/j.aml.2004.06.010), Applied Mathematics Letters 17 (2004) |
+| Heston models scaled to a surface | [plane.rs](../crates/oxi-ito/src/plane.rs), [swing.rs](../crates/oxi-ito/src/swing.rs) | I. Gyöngy, ["Mimicking the one-dimensional marginal distributions of processes having an Itô differential"](https://doi.org/10.1007/BF00699039), Probability Theory and Related Fields 71 (1986); M. Wyns and K. J. in 't Hout, ["An adjoint method for the exact calibration of stochastic local volatility models"](https://arxiv.org/abs/1609.00232), Journal of Computational Science 24 (2018). The transpose of whole steps, and simulated steps that follow the leverage, are original to oxi-ito |
 | Simulation of the Heston model | [swing.rs](../crates/oxi-ito/src/swing.rs) | L. Andersen, ["Simple and efficient simulation of the Heston stochastic volatility model"](https://ideas.repec.org/a/rsk/journ0/2160370.html), Journal of Computational Finance (2008) |
 | Fitting of models | [least_squares.rs](../crates/oxi-ito/src/least_squares.rs), [calibration.rs](../crates/oxi-ito/src/calibration.rs) | K. Levenberg, ["A method for the solution of certain non-linear problems in least squares"](https://doi.org/10.1090/qam/10666), Quarterly of Applied Mathematics 2 (1944); D. W. Marquardt, ["An algorithm for least-squares estimation of nonlinear parameters"](https://doi.org/10.1137/0111030), Journal of the Society for Industrial and Applied Mathematics 11 (1963); H. B. Nielsen, "Damping parameter in Marquardt's method", Technical University of Denmark, IMM-REP-1999-05 (1999); J. J. Moré, ["The Levenberg-Marquardt algorithm: implementation and theory"](https://doi.org/10.1007/BFb0067700), Lecture Notes in Mathematics 630 (1978). Limits and starting points are original to oxi-ito |
 | Exponentials and logarithms | [elementary.rs](../crates/oxi-ito-math/src/elementary.rs) | P. T. P. Tang, "Table-driven implementation of the exponential function", ACM Transactions on Mathematical Software 15 (1989), and the same for the logarithm, 16 (1990) |
@@ -235,9 +236,19 @@ and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
   covers constant volatility. Its splitting, (8) and (10), is joined to these steps as in method
   (4.4) of L. Boen and K. J. in 't Hout, ["Operator splitting schemes for American options under
   the two-asset Merton jump-diffusion model"](https://arxiv.org/abs/1912.06809) (2019), which was
-  read too. The paper of in 't Hout and Welfert was not. Three things are original to oxi-ito: evenly
-  spaced square roots of variances, two fully implicit steps after each kink where these papers take
+  read too. The paper of in 't Hout and Welfert was not. Four things are original to oxi-ito: square
+  roots of variances that are evenly spaced only near zero, more steps while the variance stays
+  near zero, two fully implicit steps after each kink where these papers take
   four half steps, and joining two grids.
+- [ ] For Heston models scaled to a surface, sections 5 to 8 of the paper by Wyns and in 't Hout
+  were read. The leverage follows its equations (7.1) and (7.2). There, density and values take
+  separate steps through time, and European options match up to the error of these. Here the density
+  takes the transpose of the steps of values. The paper mentions that this matches exactly but
+  can make the expected variance erratic, because such steps end with an explicit part. So the
+  expected variance is taken before that part, from the chances that the moves of a step start
+  from. The paper of Gyöngy was not read; that such a leverage keeps European options is its
+  result as others describe it. The simulated step, with noise on a scale on which the leverage
+  is one, was derived for oxi-ito and is checked by tests only.
 - [ ] With cash dividends, a Heston model describes the price without the known value of those
   up to an option's expiry. That is how quotes by strike are read too. If your desk lets the
   price itself follow the model, its parameters differ.

@@ -1,0 +1,82 @@
+{
+ "quantlib_version": "1.44.1",
+ "script": "tools/generate_fixtures.py",
+ "data": {
+  "as_of": "2026-03-16",
+  "expiry": "2027-03-16",
+  "rate": 0.04,
+  "dividend_yield": 0.01,
+  "spot": 100.0,
+  "volatility": 0.25,
+  "cases": [
+   {
+    "name": "equity",
+    "model": [
+     0.05,
+     1.7,
+     0.07,
+     0.6,
+     -0.65
+    ],
+    "mixing": 1.0,
+    "missed": -0.007297027589116212,
+    "american": [
+     {
+      "strike": 90.0,
+      "npv": 4.42339485541365
+     },
+     {
+      "strike": 110.0,
+      "npv": 14.608364961847009
+     }
+    ],
+    "barriers": [
+     {
+      "side": "up",
+      "level": 130.0,
+      "npv": 2.896230167149697
+     },
+     {
+      "side": "down",
+      "level": 85.0,
+      "npv": 9.973608651554658
+     }
+    ]
+   },
+   {
+    "name": "currency",
+    "model": [
+     0.06,
+     2.0,
+     0.06,
+     0.5,
+     0.2
+    ],
+    "mixing": 0.8,
+    "missed": 0.0014626813224385415,
+    "american": [
+     {
+      "strike": 90.0,
+      "npv": 4.389541134117888
+     },
+     {
+      "strike": 110.0,
+      "npv": 14.467695386524836
+     }
+    ],
+    "barriers": [
+     {
+      "side": "up",
+      "level": 130.0,
+      "npv": 2.305316428723719
+     },
+     {
+      "side": "down",
+      "level": 85.0,
+      "npv": 9.830429761718717
+     }
+    ]
+   }
+  ]
+ }
+}

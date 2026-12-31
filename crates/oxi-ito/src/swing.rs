@@ -31,6 +31,10 @@ pub(crate) struct Leap {
     after: f64,
     spread: f64,
     correlation: f64,
+    years: f64,
+    /// Correlation over the volatility of variance, and that times the speed and years, for a
+    /// leverage other than one.
+    lean: (f64, f64),
     /// Weight of the draw that only the variance has.
     own: f64,
     is_calm: bool,
@@ -68,10 +72,67 @@ impl Leap {
                     1.0 - correlation * correlation
                 },
             correlation,
+            years,
+            lean: (lean, lean * speed * years),
             own: (1.0 - correlation * correlation).max(0.0).sqrt(),
             is_calm,
             expected,
         }
+    }
+
+    /// The same step for a price that moves by a multiple of the volatility.
+    #[inline]
+    fn scaled(&self, leverage: f64) -> Self {
+        let square = leverage * leverage;
+        let half = 0.5 * (self.lean.1 * leverage - 0.5 * self.years * square);
+        Self {
+            drift: self.drift * leverage,
+            before: half - self.lean.0 * leverage,
+            after: half + self.lean.0 * leverage,
+            spread: self.spread * square,
+            ..*self
+        }
+    }
+
+    /// [`step`](Self::step) for a price whose volatility is multiplied by a leverage that depends
+    /// on its logarithm.
+    ///
+    /// On a scale of places on which the leverage is one, noise only adds up, and the drift is
+    /// $-\tfrac12 (L + L') v$. The average of that before and after the step is used, so errors
+    /// fall with the square of the length of steps as far as they come from the leverage.
+    #[inline]
+    pub(crate) fn step_with(
+        &self,
+        leverage: &Leverage,
+        x: f64,
+        v: f64,
+        price: f64,
+        own: f64,
+    ) -> (f64, f64) {
+        let guess = 0.5 * (v + self.base + v * self.kept) * self.years;
+        // Tables are not exact, so moves are those from where they put the price now. Errors
+        // would otherwise add up over the steps.
+        let place = leverage.place(x);
+        let here = leverage.from(place);
+        let lever = leverage.around(place, here, guess).0;
+        let (moved, next) = self.scaled(lever).step(x, v, price, own);
+        let variance = 0.5 * (v + next) * self.years;
+        let noise = (moved - x) / lever + 0.5 * lever * variance;
+        let fall = |place: f64, x: f64| {
+            let (lever, bend) = leverage.around(place, x, variance);
+            0.5 * lever * variance + bend / lever
+        };
+        let first = fall(place, here);
+        let end = place + noise - first;
+        let last = fall(end, leverage.from(end));
+        // Each counts as much as the variance that belongs to it.
+        let share = if v + next > 0.0 {
+            next / (v + next)
+        } else {
+            0.5
+        };
+        let end = place + noise - first * (1.0 - share) - last * share;
+        (x + leverage.from(end) - here, next)
     }
 
     /// Whether the average of the price is its forward from every variance.
@@ -123,6 +184,92 @@ impl Leap {
     }
 }
 
+/// A leverage by the logarithm of the price, and places on a scale on which it is one.
+#[derive(Debug, Clone)]
+pub(crate) struct Leverage {
+    places: Even,
+    logarithms: Even,
+}
+
+impl Leverage {
+    /// From positive leverages at evenly spaced logarithms.
+    pub(crate) fn new(start: f64, step: f64, levers: &[f64]) -> Self {
+        let mut places = Vec::with_capacity(levers.len());
+        let mut place = 0.0;
+        places.push(place);
+        for pair in levers.windows(2) {
+            place += step * 0.5 * (pair[0].recip() + pair[1].recip());
+            places.push(place);
+        }
+        let places = Even::new(start, step, places);
+        // The inverse, on twice as many places.
+        let count = 2 * levers.len();
+        let width = place / count as f64;
+        let mut k = 0;
+        let inverse = (0..=count).map(|i| {
+            let y = width * i as f64;
+            while k + 2 < places.values.len() && places.values[k + 1] < y {
+                k += 1;
+            }
+            let (low, high) = (places.values[k], places.values[k + 1]);
+            start + step * (k as f64 + ((y - low) / (high - low)).min(1.0))
+        });
+        let logarithms = Even::new(0.0, width, inverse.collect());
+        Self { places, logarithms }
+    }
+
+    /// The leverage at a logarithm.
+    pub(crate) fn at(&self, x: f64) -> f64 {
+        let step = self.places.density.recip();
+        2.0 * step / (self.place(x + step) - self.place(x - step))
+    }
+
+    /// The average leverage around a place for moves with some variance, and how much further
+    /// they go up than down.
+    #[inline]
+    fn around(&self, place: f64, x: f64, variance: f64) -> (f64, f64) {
+        let root = variance.max(1e-12).sqrt();
+        let (up, down) = (self.from(place + root), self.from(place - root));
+        (0.5 * (up - down) / root, 0.5 * (up + down) - x)
+    }
+
+    #[inline]
+    fn place(&self, x: f64) -> f64 {
+        self.places.at(x)
+    }
+
+    #[inline]
+    fn from(&self, place: f64) -> f64 {
+        self.logarithms.at(place)
+    }
+}
+
+/// A function given at evenly spaced points, with straight lines between and beyond them.
+#[derive(Debug, Clone)]
+struct Even {
+    start: f64,
+    density: f64,
+    values: Vec<f64>,
+}
+
+impl Even {
+    fn new(start: f64, step: f64, values: Vec<f64>) -> Self {
+        Self {
+            start,
+            density: step.recip(),
+            values,
+        }
+    }
+
+    #[inline]
+    fn at(&self, x: f64) -> f64 {
+        let place = (x - self.start) * self.density;
+        let i = (place.max(0.0) as usize).min(self.values.len() - 2);
+        let (low, high) = (self.values[i], self.values[i + 1]);
+        low + (high - low) * (place - i as f64)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,6 +289,19 @@ mod tests {
             }
         }
         sums.map(|x| x / (COUNT * COUNT) as f64)
+    }
+
+    #[test]
+    fn places_and_logarithms_are_opposites() {
+        let levers: Vec<f64> = (0..=100)
+            .map(|i| 0.5 + (i as f64 * 0.1).sin().abs())
+            .collect();
+        let leverage = Leverage::new(-1.0, 0.02, &levers);
+        for x in [-1.5, -0.99, -0.3, 0.0, 0.41, 1.0, 1.7] {
+            let back = leverage.from(leverage.place(x));
+            assert!((back - x).abs() < 1e-3, "{x} {back}");
+        }
+        assert!((leverage.at(0.0) - levers[50]).abs() < 0.03);
     }
 
     #[test]

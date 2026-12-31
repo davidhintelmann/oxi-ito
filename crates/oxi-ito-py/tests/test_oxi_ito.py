@@ -1905,3 +1905,45 @@ def test_fit_heston():
         quoted.fit_heston("ACME", weights="gamma")
     with pytest.raises(ZeroDivisionError):
         quoted.fit_heston("ACME", weights=lambda day, k: 1 / 0)
+
+
+def test_random_variance_on_a_surface():
+    today = date(2026, 3, 16)
+    smile = {80.0: 0.27, 100.0: 0.23, 120.0: 0.20}
+    quoted = (
+        oi.Market(today)
+        .with_flat_curve("USD", 0.04)
+        .with_underlying("ACME", 100.0, discount_curve="USD")
+        .with_volatility("ACME", {date(2026, 9, 18): smile, date(2027, 3, 19): smile}, strikes="cubic")
+    )
+    model = oi.Heston(
+        initial_variance=0.05,
+        mean_reversion=1.5,
+        long_term_variance=0.06,
+        volatility_of_variance=0.6,
+        correlation=-0.6,
+    )
+    mixed = quoted.with_random_variance("ACME", model, mixing=0.6)
+    found = mixed.random_variance("ACME")
+    assert found is not None
+    assert (found[0].correlation, found[1]) == (-0.6, 0.6)
+    assert quoted.random_variance("ACME") is None and mixed.heston("ACME") is None
+
+    expiry = date(2027, 3, 19)
+    call = oi.EuropeanOption("ACME", "call", strike=100, expiry=expiry)
+    exact = call.price(quoted).npv
+    assert call.price(mixed).npv == exact
+    simulated = oi.MonteCarlo().price(call, mixed)
+    assert simulated.npv == pytest.approx(exact, abs=0.02)
+
+    def knocked(mixing):
+        option = oi.BarrierOption("ACME", "call", "out", strike=100, expiry=expiry, upper=125)
+        return option.price(quoted.with_random_variance("ACME", model, mixing=mixing)).npv
+
+    assert knocked(0.0) < knocked(0.5) < knocked(1.0) < exact
+    american = oi.AmericanOption("ACME", "put", strike=100, expiry=expiry).price(mixed)
+    assert american.npv > oi.EuropeanOption("ACME", "put", strike=100, expiry=expiry).price(mixed).npv
+    with pytest.raises(oi.InvalidInputError, match="mixing"):
+        quoted.with_random_variance("ACME", model, mixing=2)
+    with pytest.raises(oi.InvalidInputError, match="already"):
+        quoted.with_volatility("ACME", model).with_random_variance("ACME", model)

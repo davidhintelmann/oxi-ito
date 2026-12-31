@@ -948,7 +948,7 @@ class FiniteDifferences:
     Give one to an option as `finite_differences`. Options that have no other method, such
     as `BermudanOption` and `PayoffOption`, and all options on an underlying with cash
     dividends, use the default settings by themselves. So do options with barriers or early
-    exercise under a `Heston` model.
+    exercise under a `Heston` model or after `Market.with_random_variance`.
 
     `local_volatility=True` uses the local volatility that agrees with the whole
     volatility surface, found by Dupire's formula, instead of the one volatility of the
@@ -1548,6 +1548,10 @@ class Market:
         """
         Quotes of a curve, by label, in the order they were given.
         """
+    def random_variance(self, /, underlying: str) -> tuple[Heston, float] | None:
+        """
+        The model and the mixing given to `with_random_variance`, or None.
+        """
     def rate(self, /, index: str, fixing_date: date) -> float:
         """
         The rate of an index fixed on a given day.
@@ -1687,6 +1691,21 @@ class Market:
         """
         Change every quote of a curve. Rates follow the order of `quotes(curve)`.
         """
+    def with_random_variance(self, /, underlying: str, model: Heston, *, mixing: SupportsFloat | SupportsIndex = 1.0) -> Market:
+        """
+        Let the volatility of an underlying move at random as in a `Heston` model, scaled so that
+        European options stay worth what the volatilities given for it say.
+
+        This is also known as stochastic local volatility. `mixing` is the share of the model's
+        volatility of variance to use, from 0 to 1. With 0, all moves of volatility come from the
+        price, which is local volatility. With 1 and a model fitted to the same volatilities,
+        nearly all of them come from the model. Quotes for barrier options and touches tell which
+        share is right.
+
+        Options with barriers or early exercise use it by themselves, and all others in
+        `MonteCarlo`. The model needs a variance above zero today and no jumps. Sensitivities to
+        volatilities keep its parameters. A new volatility of the underlying ends it.
+        """
     def with_spot(self, /, underlying: str, spot: SupportsFloat | SupportsIndex) -> Market:
         """
         Change the spot price of an underlying.
@@ -1766,7 +1785,8 @@ class MonteCarlo:
     It takes `EuropeanOption`, `AmericanOption`, `BermudanOption`, `DigitalOption`,
     `PayoffOption`, `AsianOption`, `RainbowOption`, `SpreadOption`, `BasketOption` and
     `PathOption`, as well as `LookbackOption`, `BarrierOption` and `TouchOption` watched daily
-    or on given dates. Prices can follow a `Heston` model without jumps. Functions of your own are called once for every 1,024 paths or fewer,
+    or on given dates. Prices can follow a `Heston` model without jumps, also
+    one scaled to a surface by `Market.with_random_variance`. Functions of your own are called once for every 1,024 paths or fewer,
     and with early exercise once more for each day on which it is possible.
     """
     def __new__(cls, /, *, paths: SupportsIndex = 65536, seed: SupportsIndex = 42, standard_error: SupportsFloat | SupportsIndex | None = None, method: str = "sobol", local_volatility: bool = False, steps_per_year: SupportsIndex = 50, greeks: bool = False, exercise_paths: SupportsIndex = 32768, upper_bound: bool = False) -> MonteCarlo:
@@ -1781,7 +1801,10 @@ class MonteCarlo:
         `method` is "sobol", for points that fill the space of paths evenly, or "random",
         for random numbers, whose error is usually larger. `local_volatility=True` uses the
         local volatility that agrees with the whole surface, in `steps_per_year` steps.
-        `Heston` models take such steps too, and need no local volatility.
+        `Heston` models take such steps too, and need no local volatility. For both a local
+        volatility and `Market.with_random_variance`, give volatilities by strike with
+        `strikes="cubic"`: straight lines between quotes can make simulated values 0.2 too high
+        for a price of 100, however many steps there are.
 
         `greeks=True` also finds how the value changes, which takes several times as long.
         The same paths are followed again after small moves of prices, volatilities and rates.

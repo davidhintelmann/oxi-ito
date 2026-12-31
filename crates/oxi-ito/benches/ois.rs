@@ -328,6 +328,14 @@ fn benches(c: &mut Criterion) {
     c.bench_function("Heston: American option and Greeks", |b| {
         b.iter(|| american.price(black_box(&heston)).unwrap())
     });
+    let smile = |k: f64| (k, 0.22 - 0.001 * (k - 100.0));
+    let smile = [80.0, 100.0, 120.0].map(smile).to_vec();
+    let surface = Volatility::by_strike(&[(expiry, smile)]).unwrap();
+    let blended = surface.with_random_variance(model, 0.6).unwrap();
+    let blended = shares.with_volatility("ACME", blended).unwrap();
+    c.bench_function("Heston on a surface: value of an American option", |b| {
+        b.iter(|| american.npv(black_box(&blended)).unwrap())
+    });
     c.bench_function("Heston: simulate a European option", |b| {
         b.iter(|| simulation.price(black_box(&option), &heston).unwrap())
     });

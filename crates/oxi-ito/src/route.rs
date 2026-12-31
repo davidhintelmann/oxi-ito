@@ -14,7 +14,7 @@ use crate::Result;
 use crate::finite_difference::{Job, Known, Source};
 use crate::grid::{Event, Spread};
 use crate::heston;
-use crate::swing::Leap;
+use crate::swing::{Leap, Leverage};
 
 /// How the price gets from one moment to the next.
 ///
@@ -40,6 +40,8 @@ enum Variance {
     Local(Table),
     /// Random itself.
     Random(Leap),
+    /// Random, and multiplied by the square of a leverage.
+    Scaled(Leap, Leverage),
 }
 
 /// Where some paths are.
@@ -120,7 +122,7 @@ impl Timetable {
         for job in jobs {
             days.extend(job.events()?.into_keys());
         }
-        let is_local = jobs.iter().any(Job::uses_local);
+        let is_local = jobs.iter().any(|j| j.uses_local() && !j.is_random());
         Ok(Self {
             days,
             per_year: (is_local || jobs.iter().any(Job::is_random)).then_some(per_year),
@@ -153,7 +155,7 @@ impl Job<'_> {
             events.entry(day).or_default();
         }
         let moments = match table.per_year {
-            Some(_) if table.is_local => self.moments(&events, 4),
+            Some(_) if table.is_local => self.moments(&events, 4, 1.0),
             Some(per_year) => evenly(&events, per_year),
             None => events.iter().map(|(&d, &e)| (f64::from(d), e)).collect(),
         };
@@ -174,6 +176,9 @@ impl Job<'_> {
         }
         if self.is_random() {
             self.random_stages(source, &moments, &ends, &known, &mut route)?;
+            if self.is_blended() {
+                self.scale_stages(source, &events, &known, &mut route)?;
+            }
         } else if self.uses_local() {
             self.local_stages(source, &moments, &ends, &events, &known, &mut route)?;
         } else {
@@ -263,6 +268,53 @@ impl Job<'_> {
         Ok(())
     }
 
+    /// Adds the leverage that makes a random variance agree with the surface.
+    fn scale_stages(
+        &self,
+        source: &Source<f64>,
+        events: &BTreeMap<i32, Event>,
+        known: &Known<f64>,
+        route: &mut Route,
+    ) -> Result<()> {
+        let mesh = self.mesh(events)?.0.refined();
+        let (moments, stretches) = self.leverage(source, events, &mesh)?;
+        // Steps of the grid: their start, their end, and the leverage by place.
+        let mut slices = Vec::with_capacity(moments.len());
+        let mut start = 0.0;
+        for (&(day, _), stretch) in moments.iter().zip(&stretches) {
+            let growth = self.growth(source, day)?;
+            let (forward, floor) = self.split(known, growth, day, false);
+            // Nodes at the edges do not move.
+            let inner = 1..mesh.len() - 1;
+            let points = inner.filter_map(|k| {
+                let (rest, scaled) = (mesh.prices[k] - floor, stretch.rests[k]);
+                (rest > 0.0 && scaled > 0.0).then(|| (ln(rest / forward), (scaled / rest).powi(2)))
+            });
+            slices.push((start, day, points.collect::<Vec<_>>()));
+            start = day;
+        }
+        let mut start = 0.0;
+        for stage in &mut route.stages {
+            let end = stage.day;
+            let mut parts = Vec::new();
+            for (from, to, points) in &slices {
+                let share = (to.min(end) - from.max(start)) / (end - start);
+                if share > 1e-9 {
+                    parts.push(points.iter().map(|&(x, y)| (x, y * share)).collect());
+                }
+            }
+            let squares = table(&parts, 0.0);
+            let levers: Vec<f64> = squares.values.iter().map(|x| x.sqrt()).collect();
+            let leverage = Leverage::new(squares.start, squares.density.recip(), &levers);
+            if let Variance::Random(leap) = &mut stage.spread {
+                leap.expected *= leverage.at(0.0).powi(2);
+                stage.spread = Variance::Scaled(leap.clone(), leverage);
+            }
+            start = end;
+        }
+        Ok(())
+    }
+
     fn local_stages(
         &self,
         source: &Source<f64>,
@@ -274,7 +326,7 @@ impl Job<'_> {
     ) -> Result<()> {
         let whole = f64::from(self.days);
         let mesh = self.mesh(events)?.0.refined();
-        let steps = self.steps(source, &mesh, moments, &RefCell::new(BTreeMap::new()))?;
+        let steps = self.steps(source, &mesh, moments, &RefCell::new(BTreeMap::new()), None)?;
         let mut start = 0;
         let mut growth = 1.0;
         for &i in ends {
@@ -385,7 +437,7 @@ impl Route {
         let one = |stage: &Stage| match &stage.spread {
             Variance::Same(variance) => *variance,
             Variance::Local(table) => table.at(0.0),
-            Variance::Random(leap) => leap.expected,
+            Variance::Random(leap) | Variance::Scaled(leap, _) => leap.expected,
         };
         self.stages.iter().map(one).sum::<f64>().sqrt()
     }
@@ -399,7 +451,7 @@ impl Route {
     pub(crate) fn is_fair(&self) -> bool {
         self.stages.iter().all(|stage| match &stage.spread {
             Variance::Same(_) => stage.drop == 0.0,
-            Variance::Local(_) => false,
+            Variance::Local(_) | Variance::Scaled(..) => false,
             Variance::Random(leap) => leap.is_fair(),
         })
     }
@@ -521,8 +573,16 @@ impl Route {
                 }
                 self.raise(i, state, prices);
             }
+            Variance::Scaled(leap, leverage) => {
+                let paths = state.iter_mut().zip(&mut states.variances);
+                for ((x, v), (&z, &own)) in paths.zip(z.iter().zip(own)) {
+                    (*x, *v) = leap.step_with(leverage, *x, *v, z, own);
+                }
+                self.raise(i, state, prices);
+            }
         }
     }
+
     /// Prices from their logarithms over the forward at the end of a stage.
     fn raise(&self, stage: usize, logarithms: &[f64], prices: &mut [f64]) {
         prices.copy_from_slice(logarithms);

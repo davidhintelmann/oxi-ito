@@ -15,9 +15,11 @@ use crate::contract::Contract;
 use crate::course::{Course, Extreme, POINTS, slope_at, untouched};
 use crate::curve::View;
 use crate::engine::gradient;
-use crate::grid::{Claim, Event, Exercise, Knocked, Mesh, Moment, Spread, Step, Target, calibrate};
+use crate::grid::{
+    self, Claim, Event, Exercise, Knocked, Mesh, Moment, Spread, Step, Target, calibrate,
+};
 use crate::heston::{self, CALM};
-use crate::plane::{self, Stretch, Swing, Variances};
+use crate::plane::{self, Crowd, Stretch, Swing, Variances};
 use crate::quanto::{Pull, QuantoRisk};
 use crate::rest::{rest_variance, too_much};
 use crate::underlying::Dividends;
@@ -457,6 +459,9 @@ pub(crate) trait Gridded {
 ///   [`Market::with_arbitrage_removed`].
 /// - Under a Heston model, the price of the model is that without the known value of dividends
 ///   up to expiry, and Greeks hold the variance.
+/// - A random variance scaled to a surface is used without asking for local volatility, and
+///   its leverage keeps to prices and dates as local volatility does. Deltas are thus not those
+///   of a surface that moves with the spot price.
 /// - Greeks hold the volatility at the strike or, for local volatility, the function
 ///   $\sigma(S, t)$ as the spot price moves. Vega is for a shift of all volatilities.
 /// - [Asian](crate::AsianOption) and [lookback](crate::LookbackOption) options have no
@@ -485,8 +490,15 @@ pub(crate) trait Gridded {
 /// With a random variance, steps follow the modified scheme of Craig and Sneyd, which solves for
 /// prices and variances in turn and is accurate to second order. The first two after each kink
 /// are fully implicit. Early exercise is split from the equation (Ikonen and Toivanen). There
-/// are 40 variances for 200 prices on the coarser of the two grids and 80 on the finer, at even
-/// distances of their square roots.
+/// are 40 variances for 200 prices on the coarser of the two grids and 80 on the finer. Their square
+/// roots are evenly spaced close to zero and further apart above. There are up to four times as
+/// many steps as asked for if the variance stays close to zero for long, that is if
+/// $\sigma^2 T / \kappa\theta$ is above 50.
+///
+/// If a [random variance is scaled](Volatility::with_random_variance) to a surface, chances of all
+/// prices and variances first move forward from today by the transpose of the same steps, which
+/// gives the leverage at each price and date (after Wyns and in 't Hout). Steps are then short
+/// near today too.
 ///
 /// Curve and volatility sensitivities are exact derivatives of these sums.
 ///
@@ -495,14 +507,15 @@ pub(crate) trait Gridded {
 /// Dupire (1994), "Pricing with a smile". Buehler, "Volatility and dividends II". Wilmott, Dewynne and Howison (1993),
 /// "Option pricing: mathematical models and computation". In 't Hout and Foulon (2010), "ADI finite
 /// difference schemes for option pricing in the Heston model with correlation". Ikonen and
-/// Toivanen (2004), "Operator splitting methods for American option pricing".
+/// Toivanen (2004), "Operator splitting methods for American option pricing". Wyns and in 't Hout
+/// (2018), "An adjoint method for the exact calibration of stochastic local volatility models".
 ///
 /// # QuantLib counterpart
 ///
 /// `FdBlackScholesVanillaEngine`, with its `Escrowed` model for cash dividends if
 /// volatilities depend on the strike and its `Spot` model otherwise, and
 /// `FdBlackScholesBarrierEngine`. Under a Heston model, `FdHestonVanillaEngine` and
-/// `FdHestonBarrierEngine`.
+/// `FdHestonBarrierEngine`, to which `HestonSLVFDMModel` gives a leverage function.
 ///
 /// # Tolerance
 ///
@@ -520,7 +533,11 @@ pub(crate) trait Gridded {
 /// barrier values are within 0.01 of QuantLib 1.44.1 on fine grids. Errors are larger if the
 /// variance is mostly close to zero, that is if $2\kappa\theta/\sigma^2$ is below about 0.2, and
 /// strongly correlated with the price. With 0.04 and a correlation of -0.9, values are up to
-/// 0.02 off after a year and 0.4 after four. Compare a finer grid for such models.
+/// 0.01 off after a year and 0.05 after four. Compare a finer grid for such models.
+///
+/// With a random variance scaled to a surface, European options are within 0.002 of what the
+/// surface says and usually 0.0005, and American and barrier options within 0.01 of finer grids.
+/// Values of QuantLib 1.44.1 differ by up to 0.025.
 ///
 /// With local volatility, European options at the quotes of a surface come back within
 /// 0.01 percentage points of volatility, also with cash dividends. The exception is a
@@ -607,6 +624,9 @@ impl FiniteDifferenceEngine {
         self.local
     }
 }
+
+/// Days since the start at which values are computed, with the event at each.
+type Moments = Vec<(f64, Event)>;
 
 /// Market data in the number type of a calculation.
 pub(crate) struct Source<'a, T> {
@@ -725,10 +745,13 @@ impl<'a> Job<'a> {
         let is_model = surface.is_model();
         let strike = option
             .single_strike()
-            .filter(|_| !engine.local && !is_model);
+            .filter(|_| !engine.local && !surface.says_how());
         let mut known = Vec::new();
-        if is_model {
+        let is_random = is_model || surface.random_variance().is_some_and(|(_, mix)| mix > 0.0);
+        if is_random {
             check_model(surface, contract)?;
+        }
+        if is_model {
             // The model describes the price without the known value of these.
             known.clone_from(&dividends);
         } else if surface.has_smile() {
@@ -750,7 +773,7 @@ impl<'a> Job<'a> {
             }
         }
         let (mut parts, course) = (option.parts(), option.course(market)?);
-        if is_model && course.is_some() {
+        if is_random && course.is_some() {
             return Err(Error::Unsupported(format!(
                 "{:?} has the volatility of a Heston model, under which options on averages, \
                  highest or lowest prices need the MonteCarloEngine",
@@ -1028,16 +1051,27 @@ impl<'a> Job<'a> {
     }
 
     pub(crate) fn uses_local(&self) -> bool {
-        self.strike.is_none() && self.surface.has_smile() && !self.is_random()
+        self.strike.is_none() && self.surface.has_smile() && !self.surface.is_model()
     }
 
     /// Whether the variance is random.
     pub(crate) fn is_random(&self) -> bool {
-        self.surface.is_model()
+        self.surface.is_model() || self.is_blended()
+    }
+
+    /// Whether a random variance is scaled to agree with a surface.
+    pub(crate) fn is_blended(&self) -> bool {
+        let blend = self.surface.random_variance();
+        self.uses_local() && blend.is_some_and(|(_, mixing)| mixing > 0.0)
     }
 
     /// Parameters of the random variance.
     pub(crate) fn swing<T: Real>(&self, source: &Source<T>) -> Result<Swing<T>> {
+        if let Some((model, mixing)) = self.surface.random_variance() {
+            let mut quotes: Vec<T> = model.quotes().into_iter().map(T::from).collect();
+            quotes[3] *= T::from(mixing);
+            return Swing::new(&quotes).ok_or_else(|| Error::invalid("the model lacks parameters"));
+        }
         let mut quotes = source.quotes.clone();
         for i in [0, 2] {
             // A shift moves volatilities. Without one, a variance of zero has no root to move.
@@ -1089,19 +1123,39 @@ impl<'a> Job<'a> {
 
     /// Moments at which values are computed, with the event at each. `split` cuts
     /// every step in equal parts.
-    pub(crate) fn moments(&self, events: &BTreeMap<i32, Event>, split: usize) -> Vec<(f64, Event)> {
+    pub(crate) fn moments(
+        &self,
+        events: &BTreeMap<i32, Event>,
+        split: usize,
+        more: f64,
+    ) -> Vec<(f64, Event)> {
+        let steps = 0.25 * more * self.engine.steps as f64;
         let whole = f64::from(self.days);
         let few = events.len() <= 20;
+        // The chances of prices change fastest at the start, which decides how a random
+        // variance is scaled.
+        let both = self.is_blended();
         let mut moments = Vec::new();
         let mut start = 0.0;
         for (&day, &event) in events {
             let end = f64::from(day);
-            let share = (0.25 * self.engine.steps as f64 * (end - start) / whole).ceil() as usize;
+            let share = (steps * (end - start) / whole).ceil() as usize;
             // Values bend at the end of each part, so steps are shorter there.
             let count = split * share.max(if few { 8 } else { 1 });
             for i in 1..count {
                 let left = 1.0 - i as f64 / count as f64;
-                let left = if few { left * left } else { left };
+                let left = if both && start == 0.0 {
+                    let gone = 1.0 - left;
+                    if gone < 0.5 {
+                        1.0 - 2.0 * gone * gone
+                    } else {
+                        2.0 * left * left
+                    }
+                } else if few {
+                    left * left
+                } else {
+                    left
+                };
                 moments.push((end - (end - start) * left, Event::default()));
             }
             moments.push((end, event));
@@ -1155,7 +1209,7 @@ impl<'a> Job<'a> {
             Some(strike) => vec![strike],
             None => vec![price],
         };
-        let mut deviation = if self.is_random() {
+        let mut deviation = if self.surface.is_model() {
             self.reach_of_model()?
         } else {
             self.variances_on(&source, self.days, &strikes)?[0].sqrt()
@@ -1212,7 +1266,12 @@ impl<'a> Job<'a> {
         // Looking at many levels once a day is harder than all the time.
         let is_daily = self.extreme().is_some_and(|e| e.daily);
         let count = self.engine.prices / if is_daily { 1 } else { 2 };
-        let mesh = Mesh::new(range, spot, &centres, &nodes, deviation, count);
+        let crowd = if self.is_random() {
+            plane::CROWD
+        } else {
+            grid::CROWD
+        };
+        let mesh = Mesh::new(range, spot, &centres, &nodes, (deviation, crowd), count);
         Ok((mesh, levels))
     }
 
@@ -1222,6 +1281,7 @@ impl<'a> Job<'a> {
         mesh: &Mesh,
         moments: &[(f64, Event)],
         seen: &RefCell<BTreeMap<i32, Vec<T>>>,
+        crowd: Option<&mut Crowd<'_, T>>,
     ) -> Result<Vec<Step<T>>> {
         let one = T::from(1.0);
         let whole = f64::from(self.days);
@@ -1341,7 +1401,7 @@ impl<'a> Job<'a> {
             (start, growth, discount) = (day, next_growth, next_discount);
         }
         if local {
-            calibrate(mesh, &mut steps, &first, &targets);
+            calibrate(mesh, &mut steps, &first, &targets, crowd);
             // Local volatility agrees with options paid in the underlying's own currency, so
             // the pull comes on top of it.
             for (step, target) in steps.iter_mut().zip(&targets).filter(|_| pulls) {
@@ -1374,7 +1434,13 @@ impl<'a> Job<'a> {
         let mut solutions = Vec::new();
         for (mesh, split) in &meshes {
             let known = RefCell::new(BTreeMap::new());
-            solutions.push(self.steps(source, mesh, &self.moments(&events, *split), &known)?);
+            solutions.push(self.steps(
+                source,
+                mesh,
+                &self.moments(&events, *split, 1.0),
+                &known,
+                None,
+            )?);
         }
         let mut outcome = Outcome {
             value: T::from(0.0),
@@ -1506,7 +1572,7 @@ impl<'a> Job<'a> {
         let swing = self.swing(source)?;
         let plain = self.swing(&self.plain())?;
         let years = self.years(f64::from(self.days))?;
-        let coarse = (self.engine.prices / 5).clamp(20, 100);
+        let coarse = self.variance_count();
         let mut outcome = Outcome {
             value: T::from(0.0),
             delta: 0.0,
@@ -1519,12 +1585,22 @@ impl<'a> Job<'a> {
         let rest = spot - floor.value();
         // The fine grid has half the distance between prices, variances and moments.
         let grids = [2 * coarse, coarse].map(|parts| Variances::new(&plain, years, parts));
-        let moments = self.moments(events, 1);
+        let moments = self.moments(events, 1, plain.haste(years));
         let halved = halves(&moments);
         for (((mesh, _), variances), (moments, share)) in
             (meshes.iter().zip(&grids)).zip([&halved, &moments].into_iter().zip(SHARES))
         {
-            let stretches = self.stretches(source, mesh, moments)?;
+            let stretches = if self.is_blended() {
+                self.blend(source, mesh, variances, moments)?
+            } else {
+                self.stretches(source, mesh, moments)?
+            };
+            // What varies today, times the leverage.
+            let rest = if self.is_blended() {
+                stretches[0].rests[mesh.spot].value()
+            } else {
+                rest
+            };
             for part in &self.parts {
                 if part.is_touched(spot) {
                     continue;
@@ -1559,6 +1635,47 @@ impl<'a> Job<'a> {
         }
         self.exercise_now(&mut outcome)?;
         Ok(outcome)
+    }
+
+    /// The leverage at the nodes of a mesh, over steps up to the given moments.
+    pub(crate) fn leverage(
+        &self,
+        source: &Source<f64>,
+        events: &BTreeMap<i32, Event>,
+        mesh: &Mesh,
+    ) -> Result<(Moments, Vec<Stretch<f64>>)> {
+        let swing = self.swing(source)?;
+        let years = self.years(f64::from(self.days))?;
+        let moments = self.moments(events, 1, swing.haste(years));
+        let variances = Variances::new(&swing, years, self.variance_count());
+        let stretches = self.blend(source, mesh, &variances, &moments)?;
+        Ok((moments, stretches))
+    }
+
+    /// Variances on the coarse grid.
+    fn variance_count(&self) -> usize {
+        (self.engine.prices / 5).clamp(20, 100)
+    }
+
+    /// Steps for a price whose random variance is scaled to agree with the surface.
+    fn blend<T: Real>(
+        &self,
+        source: &Source<T>,
+        mesh: &Mesh,
+        variances: &Variances,
+        moments: &[(f64, Event)],
+    ) -> Result<Vec<Stretch<T>>> {
+        let mut lengths = Vec::with_capacity(moments.len());
+        let mut years = 0.0;
+        for &(day, _) in moments {
+            let next = self.years(day)?;
+            lengths.push(next - years);
+            years = next;
+        }
+        let mut crowd = Crowd::new(mesh, variances, self.swing(source)?, lengths);
+        let seen = RefCell::new(BTreeMap::new());
+        self.steps(source, mesh, moments, &seen, Some(&mut crowd))?;
+        Ok(crowd.stretches)
     }
 
     /// Steps for a price with a random variance.
@@ -1980,7 +2097,7 @@ fn check_model(surface: &Volatility, contract: &Contract) -> Result<()> {
     if contract.quanto.is_some() {
         return refuse("payouts in another currency have no value here");
     }
-    if surface.values().get(CALM).is_some_and(|x| *x > 0.0) {
+    if surface.is_model() && surface.values().get(CALM).is_some_and(|x| *x > 0.0) {
         return refuse(
             "jumps are only supported for options that depend on nothing but the price at \
              expiry; fit a model without jumps",

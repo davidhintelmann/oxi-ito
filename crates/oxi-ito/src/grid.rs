@@ -10,6 +10,7 @@ use oxi_ito_math::{atan, exp, ln};
 
 use crate::OptionKind;
 use crate::black::black;
+use crate::plane::Crowd;
 
 /// Weights of the values at the node before, at the node and after it.
 type Weights = [f64; 3];
@@ -72,7 +73,7 @@ impl Density {
 }
 
 /// How much closer nodes are near a centre, and how near that is, in deviations.
-const CROWD: f64 = 4.0;
+pub(crate) const CROWD: f64 = 4.0;
 const NEAR: f64 = 0.4;
 
 /// Prices closer than this share are the same.
@@ -81,13 +82,13 @@ const SAME: f64 = 1e-9;
 impl Mesh {
     /// About `count` nodes from one price to another, closer together near the
     /// centres and with a node on each. Other `nodes` only need one of their own.
-    /// `deviation` is that of the logarithm of the price.
+    /// `deviation` is that of the logarithm of the price, and `crowd` how much closer.
     pub(crate) fn new(
         (low, high): (f64, f64),
         spot: f64,
         centres: &[f64],
         nodes: &[f64],
-        deviation: f64,
+        (deviation, crowd): (f64, f64),
         count: usize,
     ) -> Self {
         let middles: Vec<f64> = match centres {
@@ -95,7 +96,7 @@ impl Mesh {
             _ => centres.iter().map(|c| ln(*c)).collect(),
         };
         let density = Density {
-            crowd: CROWD / middles.len() as f64,
+            crowd: crowd / middles.len() as f64,
             near: NEAR * deviation,
             middles,
         };
@@ -250,6 +251,19 @@ impl Mesh {
             total
         };
         self.prices.iter().map(shifted).collect()
+    }
+
+    /// Chances of each node after the price falls by an amount: the opposite of
+    /// [`dropped`](Self::dropped).
+    pub(crate) fn fallen<T: Real>(&self, chances: &[T], drop: f64) -> Vec<T> {
+        let mut fallen = vec![T::from(0.0); chances.len()];
+        for (&price, &chance) in self.prices.iter().zip(chances) {
+            let (first, weights) = self.interpolation(price - drop);
+            for (x, weight) in fallen[first..].iter_mut().zip(weights) {
+                *x += chance * weight;
+            }
+        }
+        fallen
     }
 
     /// Weights of four nodes that give the value at a price.
@@ -676,11 +690,14 @@ const PHASE: f64 = 0.5;
 /// steps so far have missed of the values of European options is added little by
 /// little, so that the mesh returns these values as far as they allow no arbitrage.
 /// Adding it at once would make the spread uneven, which spoils deltas and gammas.
+///
+/// With a random variance, `crowd` takes the steps instead.
 pub(crate) fn calibrate<T: Real>(
     mesh: &Mesh,
     steps: &mut [Step<T>],
     start: &Moment<T>,
     targets: &[Target<T>],
+    mut crowd: Option<&mut Crowd<'_, T>>,
 ) {
     let (prices, count) = (&mesh.prices, mesh.len());
     let zero = T::from(0.0);
@@ -768,18 +785,17 @@ pub(crate) fn calibrate<T: Real>(
             };
         }
         step.spread = Spread::Nodes(spreads);
-        chances = Rows::new(mesh, step).transposed().solve(&chances, |_| None);
-        if step.event.drop > 0.0 {
-            // The opposite of what the drop does to values.
-            let mut dropped = vec![zero; count];
-            for (&price, &chance) in prices.iter().zip(&chances) {
-                let (first, weights) = mesh.interpolation(price - step.event.drop);
-                for (x, weight) in dropped[first..].iter_mut().zip(weights) {
-                    *x += chance * weight;
+        chances = match &mut crowd {
+            Some(crowd) => crowd.advance(mesh, step),
+            None => {
+                let next = Rows::new(mesh, step).transposed().solve(&chances, |_| None);
+                if step.event.drop > 0.0 {
+                    mesh.fallen(&next, step.event.drop)
+                } else {
+                    next
                 }
             }
-            chances = dropped;
-        }
+        };
         start = target.after.as_ref().unwrap_or(end);
         if target.after.is_some() {
             logs = measure(start.floor);

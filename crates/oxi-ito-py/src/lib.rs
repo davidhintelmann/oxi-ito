@@ -804,6 +804,36 @@ impl Market {
         market.map(Self).map_err(raise)
     }
 
+    /// Let the volatility of an underlying move at random as in a `Heston` model, scaled so that
+    /// European options stay worth what the volatilities given for it say.
+    ///
+    /// This is also known as stochastic local volatility. `mixing` is the share of the model's
+    /// volatility of variance to use, from 0 to 1. With 0, all moves of volatility come from the
+    /// price, which is local volatility. With 1 and a model fitted to the same volatilities,
+    /// nearly all of them come from the model. Quotes for barrier options and touches tell which
+    /// share is right.
+    ///
+    /// Options with barriers or early exercise use it by themselves, and all others in
+    /// `MonteCarlo`. The model needs a variance above zero today and no jumps. Sensitivities to
+    /// volatilities keep its parameters. A new volatility of the underlying ends it.
+    #[pyo3(signature = (underlying, model, *, mixing=1.0))]
+    fn with_random_variance(
+        &self,
+        underlying: &str,
+        model: &volatility::Heston,
+        mixing: f64,
+    ) -> PyResult<Self> {
+        let market = self.0.with_random_variance(underlying, model.0, mixing);
+        market.map(Self).map_err(raise)
+    }
+
+    /// The model and the mixing given to `with_random_variance`, or None.
+    fn random_variance(&self, underlying: &str) -> PyResult<Option<(volatility::Heston, f64)>> {
+        let surface = self.0.volatility_surface(underlying).map_err(raise)?;
+        let found = surface.random_variance();
+        Ok(found.map(|(model, mixing)| (volatility::Heston(model), mixing)))
+    }
+
     /// Set the correlation of two underlyings, between -1 and 1.
     ///
     /// It is that of their daily returns, for prices as they are quoted: a share and
