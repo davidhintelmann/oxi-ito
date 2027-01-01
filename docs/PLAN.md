@@ -311,7 +311,7 @@ What needs Monte Carlo waits for milestone 4: lookbacks watched on dates of your
 - The scope grew from five pull requests to seven. If 0.3 is needed sooner, it can be released after pull request 4, with 5 and 6 following in 0.4.
 - FX quoting conventions differ by pair and expiry. Each one needs a published source, listed in `docs/SOURCES.md`.
 
-### Milestone 4 task list (0.4)
+### Milestone 4 (done, released as 0.4.0)
 
 Goal: price by simulation what has no formula, with an error estimate and the same result on any number of threads, and price and calibrate the Heston model, with jumps and with local volatility on top.
 
@@ -397,6 +397,82 @@ Results: every scenario takes the same random numbers, so differences between sc
 
 **Checked at the start** (2026-12-30): QuantLib 1.44.1 is still the latest release. libitofin has had no push since 23 November.
 
+### Milestone 5 task list (0.5)
+
+Goal: price options on interest rates (caps, floors and swaptions, including Bermudan ones) from quoted volatilities, SABR smiles and the Hull-White model.
+
+Work is organised as before: branch `milestone-5`, one pull request for each group, fixtures before code.
+
+**Pull request 1: caps and floors** (done)
+
+1. Bachelier's formula, its implied volatility, and Black's formula with shifted rates, so that rates can be negative.
+2. Volatilities of the rate of one period in `Market`: normal, lognormal or shifted, by date and strike.
+3. Caps, floors and collars on EURIBOR and on overnight rates averaged over each period, with Greeks, the value of each period, implied volatility, and exact sensitivities to curve and volatility quotes.
+
+**Pull request 2: volatilities from quoted caps**
+
+4. Volatilities of single periods solved from quotes for whole caps, by expiry and strike, with sensitivities to the quotes. On overnight rates, a quote acts until the end of each period, while the volatilities solved from it fall during the period. Both can be changed.
+5. Between the ends of two caps, level volatilities joined by short ramps, because straight lines can swing to negative volatilities. Quotes that look wrong are reported and never dropped.
+6. Caps, floors and collars whose strikes change from one period to the next.
+
+**Pull request 3: European swaptions**
+
+7. Volatilities by expiry, swap length and strike in `Market`.
+8. Swaptions on overnight and EURIBOR swaps, settled by delivery or in cash, with Greeks, implied volatility and exact sensitivities.
+
+**Pull request 4: SABR**
+
+9. The formulas of Hagan and others for normal and lognormal volatilities, with shifted rates.
+10. Calibration to quoted smiles, with the solver of milestone 4 and its report of the fit. SABR smiles in the volatilities of tasks 2 and 7. Each smile reports the strikes where its formula implies negative probabilities.
+    - As a second choice, the grid method of P. Hagan and D. Kumar, "Arbitrage Free SABR" (2013), for low strikes and long expiries. The formulas stay the default. The grid needs care: with 500 points and 6 standard deviations, as the paper allows, a 10-year volatility came out at 132 basis points instead of 85. Formula E.5a of the paper has a term, ρνα/4, that does not belong there.
+
+**Pull request 5: Hull-White**
+
+11. The model with one factor, fitted exactly to the curve: bonds, caps, floors and European swaptions in closed form.
+12. Calibration to swaptions or caps, with a volatility that can change over time.
+
+**Pull request 6: Bermudan swaptions and callable bonds**
+
+13. Bermudan swaptions under Hull-White, with Greeks, checked against QuantLib and by simulation.
+14. Callable bonds under Hull-White.
+
+**Pull request 7: scenarios and release**
+
+15. `scenarios` and `ladder` with volatilities of rates. Tutorial, the QuantLib lookup page, benchmarks, then release 0.5.0 after your approval.
+
+**Done when**
+
+- Ported QuantLib tests for caps and floors, swaptions, cap volatilities, SABR, Hull-White and Bermudan swaptions pass at QuantLib's own tolerances. Cases outside this milestone are listed as skipped, with the reason.
+- Closed forms match QuantLib within 1e-12 of the notional on the same curve.
+- Quoted caps and swaptions are repriced from the volatilities solved or fitted to them, exactly or within the error that the report states.
+- A Bermudan swaption with one exercise date has the value of the European one, and with more dates never less than the best of those.
+- Sensitivities to quotes match central differences within 1e-6 relative.
+- Benchmarks of milestones 1 to 4 are no more than 10% slower than in 0.4.0.
+
+**Decisions**
+
+1. **Callable bonds under Hull-White, in group 6?** Decided: yes. They were left out of 0.2 for lack of a model, and need little more than a Bermudan swaption does.
+2. **Constant maturity swaps, whose rate is that of a swap?** Decided: not in 0.5. They need a further adjustment that depends on the whole smile.
+3. **A second factor (G2++)?** Decided: not in 0.5. One factor is the usual choice for Bermudan swaptions, and a second doubles the work of group 5 and slows group 6.
+4. **Caps on Term SOFR?** Decided: after 0.5. They need a new index with its own curve, and its fixings are licensed.
+5. **Floors and caps on each daily rate?** Decided: after 0.5, because each day becomes an option of its own. The Bank of Canada's group recommends such floors for CORRA loans.
+6. **SABR without arbitrage, on a grid?** Decided: yes, in group 4, as a second choice.
+
+**Possible after 0.5**
+
+- Term SOFR as an index with its own curve, and caps on it. Users supply its fixings, which are licensed.
+- Floors and caps on each daily rate.
+- Constant maturity swaps.
+- A second factor for Hull-White (G2++).
+
+**Risks**
+
+- Quotes for caps on overnight rates follow conventions that are not published in one place. A paper settles those for SOFR, and for other currencies only some are known. Each can be chosen, and [SOURCES.md](SOURCES.md) lists the sources.
+- SABR's formula allows arbitrage at low strikes and is inaccurate at long expiries. In a test at 30 years it gave 99 basis points, the grid of task 10 gave 91, and a simulation 72. Fitting to quotes hides much of this near the quoted strikes, but not beyond them.
+- One factor moves all rates together, so a Hull-White model cannot fit all swaptions at once. Calibration is to those that matter for one trade.
+
+**Checked at the start** (2026-12-31): QuantLib 1.44.1 is still the latest release. libitofin has had no push since 23 November.
+
 ## 10. CI and releases
 
 - **Each pull request:** format, clippy, tests on stable and 1.88, doctests, `cargo-deny`, header check, stub check, Python 3.12, 3.14, 3.14t and 3.15 on Linux. Independent jobs run in parallel.
@@ -463,6 +539,11 @@ Results: every scenario takes the same random numbers, so differences between sc
 - **Found while measuring pull request 2, accepted on 2026-12-30:** the pricers that use Choi's method are also slower than in 0.3.0, from the same cause: an average of 52 prices 1.14, a spread 1.13 and a basket of four 1.10. Their values agree with 0.3.0 within 1e-13. Pull request 2 itself slowed nothing down.
 - **Found while measuring pull request 4, accepted on 2026-12-30:** an option on a surface by strike, with Greeks, takes 1.15 times as long as in 0.3.0, about 0.05 microseconds more. Of that, 1.03 comes from pull request 4 and the rest from the exponentials and logarithms above. The other benchmarks take 0.99 to 1.03 times as long as after pull request 3.
 - **Found while measuring pull request 5, accepted on 2026-12-30:** compared with 0.3.0, sensitivities of a European option to curve quotes take 1.18 times as long, about 0.1 microseconds more, and a lookback option with Greeks 1.11. Pull request 5 slowed nothing down: benchmarks take 0.99 to 1.02 times as long as after pull request 4.
+
+**Measured during milestone 5** (same machine, 2026-12-31)
+
+- After pull request 1 the benchmarks of milestones 1 to 3 take 0.98 to 1.04 times as long as in 0.4.0.
+- A 10-year cap on EURIBOR with its Greeks takes about 5 microseconds, and its sensitivities to €STR quotes about 6.
 
 **Not verified**
 

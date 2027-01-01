@@ -35,6 +35,15 @@ oxi-ito uses its own names. Two ideas differ most:
 | `curve.discount(d)` | `market.discount("ESTR", d)` |
 | `ql.MakeOIS(ql.Period("10Y"), index, k)` | `OvernightSwap.from_tenor("10Y", trade_date=today, fixed_rate=k)` |
 | `ql.VanillaSwap(...)`, `ql.MakeVanillaSwap(...)` | `TermSwap.from_tenor("10Y", index="EURIBOR-6M", trade_date=today, fixed_rate=k)` |
+| `ql.Cap(leg, [k])`, `ql.MakeCapFloor(ql.CapFloor.Cap, ql.Period("5Y"), index, k)` | `CapFloor.from_tenor("5Y", index="EURIBOR-6M", trade_date=today, cap=k)` |
+| `ql.Floor(leg, [k])`, `ql.Collar(leg, [cap], [floor])` | the same with `floor=k`, or with `cap` and `floor` |
+| `ql.CappedFlooredOvernightIndexedCoupon(...)` | the option alone: `CapFloor.from_tenor(..., index="SOFR", cap=k)` |
+| `ql.BachelierCapFloorEngine(curve, vol)`, `ql.BlackCapFloorEngine(curve, vol)` | `market.with_caplet_volatility("EURIBOR-6M", 0.008)`, or `kind="lognormal"` with `shift` |
+| `ql.StrippedOptionletAdapter(...)`, `ql.ConstantOptionletVolatility(...)` | `market.with_caplet_volatility("EURIBOR-6M", {date: {strike: volatility}})` |
+| `ql.BlackCompoundingOvernightIndexedCouponPricer(vol, effectiveVolatilityInput)` | the same with the overnight index, and `whole_periods` |
+| `cap.optionletsPrice()`, `cap.optionletsAtmForward()`, `cap.atmRate(curve)` | `[c.npv for c in value.caplets]`, `.forward` of each, `value.fair_rate` |
+| `cap.impliedVolatility(price, ...)` | `cap.implied_volatility(market, price)` |
+| `ql.bachelierBlackFormula(...)`, `ql.bachelierBlackFormulaImpliedVol(...)` | `bachelier_price(...)`, `bachelier_volatility(...)`, also for arrays |
 | `ql.Schedule(dates)` | `Schedule.from_dates(dates, step="6M")` |
 | `ql.FixedRateBond(days, 100, schedule, [0.04], dc)` | `Bond.fixed_rate(0.04, schedule, settlement_days=days)` |
 | `ql.ZeroCouponBond(...)` | `Bond.zero_coupon(maturity)` |
@@ -150,7 +159,9 @@ swap.price(market.with_quote("ESTR", "10Y", 0.0340)).npv
 - Asian options on continuous averages.
 - Lookback options watched continuously for only a part of their life. Lists of dates work.
 - Local volatility from a function of your own together with cash dividends.
-- Caps and floors, on bonds or swaps, and spreads inside the compounding of overnight
+- Caps and floors inside bonds or swaps, or on each daily rate, and spreads inside the compounding of overnight
   rates.
+- Volatilities of single periods worked out from quotes for whole caps, and `scenarios` that move
+  them.
 - Amortizing, callable and inflation bonds.
 - Yields of floating-rate bonds.

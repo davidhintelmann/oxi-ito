@@ -1674,3 +1674,57 @@ pub(crate) fn black_volatility<'py>(
         }
     })
 }
+
+/// Price European options on a forward, by Bachelier's formula.
+///
+/// Every argument can be one value or an array; shapes are matched as NumPy does.
+/// `kind` is "call" or "put", `volatility` is in units of the forward per square root of a
+/// year, so 0.008 is 80 basis points for a rate, `years` the time to expiry and `discount` the
+/// discount factor to payment. Forwards and strikes can be negative. Returns a number if every
+/// argument is one, and an array otherwise.
+#[pyfunction]
+#[pyo3(signature = (kind, forward, strike, volatility, years, discount=None))]
+pub(crate) fn bachelier_price<'py>(
+    py: Python<'py>,
+    kind: &Bound<'py, PyAny>,
+    forward: &Bound<'py, PyAny>,
+    strike: &Bound<'py, PyAny>,
+    volatility: &Bound<'py, PyAny>,
+    years: &Bound<'py, PyAny>,
+    discount: Option<&Bound<'py, PyAny>>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let one = PyFloat::new(py, 1.0).into_any();
+    let numbers = [forward, strike, volatility, years, discount.unwrap_or(&one)];
+    each(py, kind, numbers, |kind, [f, k, v, t, d]| {
+        oxi_ito::bachelier_price(kind, f, k, v, t, d)
+    })
+}
+
+/// Find the volatilities at which `bachelier_price` gives these prices.
+///
+/// Arguments work as in `bachelier_price`. The result is NaN where the price is, and
+/// where the price is below the intrinsic value. It is zero where the price equals the
+/// intrinsic value.
+#[pyfunction]
+#[pyo3(signature = (kind, price, forward, strike, years, discount=None))]
+pub(crate) fn bachelier_volatility<'py>(
+    py: Python<'py>,
+    kind: &Bound<'py, PyAny>,
+    price: &Bound<'py, PyAny>,
+    forward: &Bound<'py, PyAny>,
+    strike: &Bound<'py, PyAny>,
+    years: &Bound<'py, PyAny>,
+    discount: Option<&Bound<'py, PyAny>>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let one = PyFloat::new(py, 1.0).into_any();
+    let numbers = [price, forward, strike, years, discount.unwrap_or(&one)];
+    each(py, kind, numbers, |kind, [p, f, k, t, d]| {
+        if p.is_nan() {
+            return Ok(p);
+        }
+        match oxi_ito::bachelier_volatility(kind, p, f, k, t, d) {
+            Err(Error::ImpossiblePrice(_)) => Ok(f64::NAN),
+            other => other,
+        }
+    })
+}

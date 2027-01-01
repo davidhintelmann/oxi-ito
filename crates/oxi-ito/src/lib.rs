@@ -17,7 +17,7 @@
 //!
 //! It prices overnight indexed swaps in EUR, USD, GBP, JPY, CHF and CAD,
 //! EURIBOR swaps, bonds, deposits, forward rate agreements and futures, on one or
-//! several curves, and European, American, Bermudan, digital, touch, barrier,
+//! several curves, caps and floors, and European, American, Bermudan, digital, touch, barrier,
 //! Asian and lookback options and variance swaps on shares, indices and currencies, with
 //! volatility by expiry, strike or delta. Options can also depend on several underlyings,
 //! or be paid in another currency at a fixed rate. A [`Heston`] model gives prices a
@@ -69,6 +69,7 @@ mod american;
 mod arbitrage;
 mod asian;
 mod average;
+mod bachelier;
 mod barrier;
 mod basket;
 mod batch;
@@ -78,6 +79,8 @@ mod bond;
 mod bootstrap;
 mod bridge;
 mod calibration;
+mod cap_floor;
+mod caplet_volatility;
 mod claim;
 mod complex;
 mod contract;
@@ -126,6 +129,7 @@ pub use accrual::{Averaging, OvernightAccrual};
 pub use american::{AmericanEngine, AmericanOption};
 pub use arbitrage::{Arbitrage, ArbitrageKind};
 pub use asian::{AsianEngine, AsianOption};
+pub use bachelier::{bachelier_price, bachelier_volatility};
 pub use barrier::{Barrier, BarrierEngine, BarrierOption, Knock, TouchOption};
 pub use basket::{
     BasketOption, BasketValue, PairRisk, RainbowOption, SpreadEngine, SpreadOption, UnderlyingRisk,
@@ -135,6 +139,8 @@ pub use bermudan::BermudanOption;
 pub use black::{OptionKind, black_price, black_volatility};
 pub use bond::{Bond, BondRisk, BondValue, Compounding, FloatingRateBond};
 pub use calibration::{FitWeights, FittedQuote, HestonCalibration, HestonFit};
+pub use cap_floor::{CapFloor, CapFloorEngine, CapFloorValue, CapletValue, RateLimits};
+pub use caplet_volatility::{CapletVolatility, VolatilityKind};
 pub use currency::Currency;
 pub use curve::{CustomCurve, DiscountCurve};
 pub use digital::{DigitalEngine, DigitalOption, Payout};
@@ -210,6 +216,9 @@ const _: () = {
     shared::<Scenarios<'static>>();
     shared::<Underlying>();
     shared::<Volatility>();
+    shared::<CapFloor>();
+    shared::<CapFloorValue>();
+    shared::<CapletVolatility>();
     shared::<FxPair>();
     shared::<DeltaSmile>();
     shared::<Arbitrage>();

@@ -1648,6 +1648,140 @@ def several_underlyings():
             "quantos": quantos}
 
 
+def caps_and_floors():
+    """Caps, floors and collars on EURIBOR and overnight rates, and Bachelier's formula."""
+    today = ql.Date(16, 3, 2026)
+    ql.Settings.instance().evaluationDate = today
+    ql.IborCoupon.createIndexedCoupons()
+    day_count, null = ql.Actual365Fixed(), ql.nullDouble()
+    curves = {"ESTR": 0.021, "SOFR": 0.036, "EURIBOR-3M": 0.0225, "EURIBOR-6M": 0.024}
+    handles = {n: ql.YieldTermStructureHandle(ql.FlatForward(today, r, day_count))
+               for n, r in curves.items()}
+    made = {"ESTR": ql.Estr(handles["ESTR"]), "SOFR": ql.Sofr(handles["SOFR"]),
+            "EURIBOR-3M": ql.Euribor3M(handles["EURIBOR-3M"]),
+            "EURIBOR-6M": ql.Euribor6M(handles["EURIBOR-6M"])}
+    fixings = {}
+    for name, index in made.items():
+        index.clearFixings()
+        days = list(index.fixingCalendar().businessDayList(ql.Date(1, 9, 2025), today - 1))
+        rates = [round(curves[name] + 1e-4 * math.sin(i), 8) for i in range(len(days))]
+        index.addFixings(days, rates)
+        fixings[name] = [[d.ISO(), r] for d, r in zip(days, rates)]
+
+    # Volatilities by date and strike, one for each kind.
+    dates = [ql.Date(16, 9, 2026), ql.Date(16, 9, 2028), ql.Date(16, 3, 2032), ql.Date(16, 3, 2037)]
+    strikes = [-0.01, 0.01, 0.02, 0.03, 0.05]
+    kinds = {"normal": (ql.Normal, 0.0, 0.0080, 0.0004),
+             "lognormal": (ql.ShiftedLognormal, 0.0, 0.30, 0.02),
+             "shifted": (ql.ShiftedLognormal, 0.03, 0.17, 0.01)}
+    surfaces, flat = {}, {}
+    for kind, (code, shift, level, step) in kinds.items():
+        own = strikes[1:] if kind == "lognormal" else strikes
+        rows = [[round(level + step * (abs(j - 2) - 0.3 * j - 0.6 * i), 6) for j in range(len(own))]
+                for i in range(len(dates))]
+        quotes = [[ql.QuoteHandle(ql.SimpleQuote(v)) for v in row] for row in rows]
+        stripped = ql.StrippedOptionlet(0, TARGET, ql.Following, made["EURIBOR-6M"], dates, own,
+                                        quotes, day_count, code, shift)
+        surface = ql.StrippedOptionletAdapter(stripped)
+        surface.enableExtrapolation()
+        surfaces[kind] = {"strikes": own, "rows": rows, "shift": shift, "flat": level, "checks": [
+            [d.ISO(), k, surface.volatility(d, k)]
+            for d in (dates[0], ql.Date(1, 7, 2027), dates[2], ql.Date(3, 11, 2035))
+            for k in (0.012, 0.02, 0.0444)]}
+        flat[kind] = ql.OptionletVolatilityStructureHandle(ql.ConstantOptionletVolatility(
+            today, TARGET, ql.Following, level, day_count, code, shift))
+        surfaces[kind]["handle"] = ql.OptionletVolatilityStructureHandle(surface)
+
+    def leg_of(name, start, tenor):
+        index = made[name]
+        mf = ql.ModifiedFollowing
+        schedule = ql.Schedule(start, start + ql.Period(tenor), index.tenor(), TARGET, mf, mf,
+                               ql.DateGeneration.Backward, False)
+        return ql.IborLeg([1e6], schedule, index, index.dayCounter(), ql.ModifiedFollowing)
+
+    term = []
+    spot, seasoned = ql.Date(18, 3, 2026), ql.Date(18, 11, 2025)
+    for name, start, tenor in (("EURIBOR-6M", spot, "5Y"), ("EURIBOR-6M", seasoned, "10Y"),
+                               ("EURIBOR-3M", ql.Date(16, 9, 2026), "2Y")):
+        for limits in ({"cap": 0.03}, {"floor": 0.0175}, {"cap": 0.02, "floor": 0.02},
+                       {"cap": 0.035, "floor": 0.01}):
+            for kind, (code, shift, _, _) in kinds.items():
+                leg = leg_of(name, start, tenor)
+                if "cap" in limits and "floor" in limits:
+                    option = ql.Collar(leg, [limits["cap"]], [limits["floor"]])
+                elif "cap" in limits:
+                    option = ql.Cap(leg, [limits["cap"]])
+                else:
+                    option = ql.Floor(leg, [limits["floor"]])
+                engine = ql.BachelierCapFloorEngine if code == ql.Normal else ql.BlackCapFloorEngine
+                case = {"index": name, "start": start.ISO(), "tenor": tenor, "kind": kind,
+                        **limits}
+                for label, surface in (("flat", flat[kind]), ("smile", surfaces[kind]["handle"])):
+                    option.setPricingEngine(engine(handles["ESTR"], surface))
+                    case[label] = {"npv": option.NPV(), "vega": option.vega(),
+                                   "prices": list(option.optionletsPrice()),
+                                   "deltas": list(option.optionletsDelta()),
+                                   "forwards": list(option.optionletsAtmForward())}
+                case["fair_rate"] = option.atmRate(handles["ESTR"].currentLink())
+                term.append(case)
+
+    overnight = []
+    for name, calendar, lag in (("ESTR", TARGET, 1), ("SOFR", CALENDARS["US-SOFR"], 2)):
+        index, level = made[name], curves[name]
+        # Not started, under way, and starting after the volatilities begin.
+        for start in (ql.Date(18, 3, 2026), ql.Date(16, 1, 2026), ql.Date(17, 9, 2029)):
+            end = calendar.adjust(start + ql.Period("3M"), ql.ModifiedFollowing)
+            for accrual in (("compounded", 0, 0, False), ("compounded", 5, 0, True),
+                            ("compounded", 5, 2, False), ("simple", 0, 0, False)):
+                averaging, lookback, lockout, shifted = accrual
+                pay = calendar.advance(end, lag, ql.Days)
+                coupon = ql.OvernightIndexedCoupon(
+                    pay, 1e6, start, end, index, 1.0, 0.0, ql.Date(), ql.Date(), index.dayCounter(),
+                    False, ql.RateAveraging.Simple if averaging == "simple"
+                    else ql.RateAveraging.Compound, lookback if lookback else ql.nullInt(), lockout,
+                    shifted)
+                for kind in kinds:
+                    for whole in (False, True):
+                        case = {"index": name, "start": start.ISO(), "end": end.ISO(),
+                                "payment_lag": lag, "accrual": accrual_json(accrual),
+                                "kind": kind, "whole_periods": whole, "options": []}
+                        for smile in (False, True):
+                            handle = surfaces[kind]["handle"] if smile else flat[kind]
+                            pricer = (ql.BlackAveragingOvernightIndexedCouponPricer
+                                      if averaging == "simple"
+                                      else ql.BlackCompoundingOvernightIndexedCouponPricer)
+                            pricer = pricer(handle, whole)
+                            for side, strike in (("cap", level + 0.002), ("floor", level - 0.001)):
+                                capped = ql.CappedFlooredOvernightIndexedCoupon(
+                                    coupon, *((strike, null) if side == "cap" else (null, strike)))
+                                capped.setPricer(pricer)
+                                rate = capped.rate()
+                                # Forward rates come from the coupon without its option.
+                                forward = coupon.rate()
+                                paid = coupon.accrualPeriod() * 1e6 * handles[name].discount(pay)
+                                value = (forward - rate) if side == "cap" else (rate - forward)
+                                case["options"].append({"smile": smile, "side": side,
+                                                        "strike": strike, "forward": forward,
+                                                        "npv": value * paid})
+                        overnight.append(case)
+    for surface in surfaces.values():
+        del surface["handle"]
+
+    rng = random.Random(21)
+    formula = []
+    for _ in range(300):
+        forward = rng.uniform(-0.01, 0.06)
+        deviation = 10 ** rng.uniform(-4, -1.3)
+        strike = forward + deviation * rng.uniform(-5, 5)
+        kind = rng.choice(("call", "put"))
+        option = ql.Option.Call if kind == "call" else ql.Option.Put
+        formula.append([kind, forward, strike, deviation,
+                        ql.bachelierBlackFormula(option, strike, forward, deviation, 0.97)])
+    return {"as_of": today.ISO(), "notional": 1e6, "curves": curves, "fixings": fixings,
+            "dates": [d.ISO() for d in dates], "surfaces": surfaces, "term": term,
+            "overnight": overnight, "formula": formula}
+
+
 def close(a, b):
     """Compare nested JSON values, allowing tiny numeric noise."""
     if isinstance(a, dict) and isinstance(b, dict):
@@ -1668,7 +1802,8 @@ def main():
                   indexes, overnight, curves, money_market, bonds, european_options,
                   volatility_surfaces, digital_and_barrier_options, american_options,
                   finite_differences, averages_and_extremes, several_underlyings, simulated,
-                  early_exercise, heston, heston_paths, local_heston, calibration, sobol):
+                  early_exercise, heston, heston_paths, local_heston, calibration, sobol,
+                  caps_and_floors):
         path = OUT / f"{build.__name__}.json"
         data = {"quantlib_version": ql.__version__, "script": "tools/generate_fixtures.py",
                 "data": build()}

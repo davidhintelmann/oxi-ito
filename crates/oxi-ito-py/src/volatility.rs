@@ -47,6 +47,11 @@ where
     table.iter().map(one).collect()
 }
 
+/// Whether a table holds volatilities by strike for each date.
+pub(crate) fn strikes_of(table: &Bound<'_, PyDict>) -> bool {
+    table.values().iter().any(|v| v.is_instance_of::<PyDict>())
+}
+
 impl VolatilityInput<'_> {
     pub(crate) fn read(&self, strikes: &str) -> PyResult<Volatility> {
         let cubic = match strikes {
@@ -61,8 +66,7 @@ impl VolatilityInput<'_> {
         let volatility = match self {
             Self::Flat(volatility) => Volatility::flat(*volatility),
             Self::Table(table) => {
-                let by_strike = table.values().iter().any(|v| v.is_instance_of::<PyDict>());
-                if by_strike {
+                if strikes_of(table) {
                     let mut smiles = Vec::new();
                     for (date, smile) in pairs::<Bound<'_, PyDict>>(table)? {
                         let smile: PyResult<Vec<(f64, f64)>> = smile

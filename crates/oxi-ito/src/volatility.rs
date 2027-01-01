@@ -98,7 +98,7 @@ fn check(volatility: f64) -> Result<f64> {
     }
 }
 
-fn check_order(expiries: impl Iterator<Item = Date>) -> Result<()> {
+pub(crate) fn check_order(expiries: impl Iterator<Item = Date>) -> Result<()> {
     let expiries: Vec<Date> = expiries.collect();
     if expiries.is_empty() {
         return Err(Error::invalid("give a volatility for at least one expiry"));

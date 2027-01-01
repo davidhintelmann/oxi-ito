@@ -226,6 +226,63 @@ print(sold.price(rates).price, sold.price(rates).npv)
 
 All of these also have `quote_sensitivities`.
 
+## Price caps and floors
+
+A cap pays what a floating rate exceeds its strike by, in each of several periods. A floor pays
+what the rate falls short of its strike by. The market needs volatilities of the rate:
+
+```python
+capped = euros.with_caplet_volatility(
+    "EURIBOR-6M", {date(2027, 3, 16): 0.0072, date(2029, 3, 16): 0.0080, date(2036, 3, 16): 0.0074}
+)
+cap = oi.CapFloor.from_tenor(
+    "5Y", index="EURIBOR-6M", trade_date=start, cap=0.03, notional=1_000_000,
+    discount_curve="ESTR",
+)
+value = cap.price(capped)
+print(value.npv, value.vega * 1e-4)
+for caplet in value.caplets:
+    print(caplet.start, caplet.forward, caplet.npv)
+```
+
+These volatilities are normal: they measure absolute moves of the rate, so 0.0080 is 80 basis
+points in a year. Quotes of relative moves are `kind="lognormal"`, with a `shift` if rates can be
+negative. Volatilities can also depend on the strike, as `{date: {strike: volatility}}`. Each one
+belongs to the rate of one period, and not to a whole cap.
+
+Give `floor` for a floor, or both strikes for a collar, which is a cap bought and a floor sold.
+On an overnight index, each period pays on the average of its rates:
+
+```python
+floor = oi.CapFloor.from_tenor(
+    "2Y", index="ESTR", trade_date=start, floor=0.02, notional=1_000_000, payment_lag=1
+)
+averaged = euros.with_caplet_volatility("ESTR", 0.0075)
+print(floor.price(averaged).npv, floor.quote_sensitivities(averaged, "ESTR"))
+```
+
+That average becomes known bit by bit, so its volatility falls to zero during each period. If your
+volatilities already take this into account, pass `whole_periods=True`. Caps on SOFR typically pay
+two business days after each period: pass `payment_lag=2`. Swaps usually pay after one day on €STR and
+CORRA, none on SONIA, and two on SARON and TONA.
+
+The volatility at which a cap has a given price:
+
+```python
+print(cap.implied_volatility(capped, value.npv))
+print(cap.implied_volatility(capped, value.npv, kind="lognormal", shift=0.02))
+```
+
+This is the volatility as quoted for a whole cap. On overnight rates it ignores that the average
+becomes known bit by bit, so it is lower than the volatility of the rate before each period. Pass
+`whole_periods=False` for that one:
+
+```python
+price = floor.price(averaged).npv
+print(floor.implied_volatility(averaged, price))
+print(floor.implied_volatility(averaged, price, whole_periods=False))  # 0.0075
+```
+
 ## Price options
 
 An option names its underlying. The market holds the spot price, how the underlying

@@ -95,7 +95,7 @@ pub(crate) fn black<T: Real>(
     }
 }
 
-fn check(name: &str, x: f64, zero_allowed: bool) -> Result<()> {
+pub(crate) fn check(name: &str, x: f64, zero_allowed: bool) -> Result<()> {
     if x.is_finite() && (x > 0.0 || zero_allowed && x == 0.0) {
         return Ok(());
     }

@@ -18,8 +18,9 @@ use crate::plan::Clock;
 use crate::smile::Solved;
 use crate::volatility::{Query, Slice};
 use crate::{
-    CurveInput, CurveSpec, DeltaConvention, DiscountCurve, Error, Heston, OisCurve, OptionKind,
-    OvernightIndex, RateIndex, Result, TermCurve, TermIndex, Underlying, Volatility,
+    CapletVolatility, CurveInput, CurveSpec, DeltaConvention, DiscountCurve, Error, Heston,
+    OisCurve, OptionKind, OvernightIndex, RateIndex, Result, TermCurve, TermIndex, Underlying,
+    Volatility,
 };
 
 /// Published rates of one index by date.
@@ -99,6 +100,7 @@ struct Data {
     prices: BTreeMap<String, Arc<Fixings>>,
     underlyings: BTreeMap<String, Underlying>,
     volatilities: BTreeMap<String, Surface>,
+    caplets: BTreeMap<RateIndex, CapletVolatility>,
     correlations: Arc<Correlations>,
 }
 
@@ -201,6 +203,7 @@ impl fmt::Debug for Market {
             .field("fixings", &self.0.fixings.keys())
             .field("underlyings", &self.0.underlyings.keys())
             .field("volatilities", &self.0.volatilities.keys())
+            .field("caplet_volatilities", &self.0.caplets.keys())
             .finish()
     }
 }
@@ -215,6 +218,7 @@ impl Market {
             prices: BTreeMap::new(),
             underlyings: BTreeMap::new(),
             volatilities: BTreeMap::new(),
+            caplets: BTreeMap::new(),
             correlations: Arc::default(),
         }))
     }
@@ -445,6 +449,72 @@ impl Market {
             return Ok(self.clone()); // smiles already solved stay so
         }
         self.with_volatility(underlying, old.clone().with_shift(shift)?)
+    }
+
+    /// Adds or replaces the volatilities of the rates of an index, one period at a time.
+    ///
+    /// Their dates must be after the evaluation date.
+    pub fn with_caplet_volatility(
+        &self,
+        index: impl Into<RateIndex>,
+        volatility: CapletVolatility,
+    ) -> Result<Self> {
+        volatility.check_from(self.0.as_of)?;
+        Ok(self.change(|m| {
+            m.caplets.insert(index.into(), volatility);
+        }))
+    }
+
+    /// Changes every caplet volatility of an index, given in the order of
+    /// [`CapletVolatility::quotes`].
+    pub fn with_caplet_volatility_quotes(
+        &self,
+        index: impl Into<RateIndex>,
+        quotes: &[f64],
+    ) -> Result<Self> {
+        let index = index.into();
+        let old = self.caplet_volatility_surface(index)?.clone();
+        self.with_caplet_volatility(index, old.with_quotes(quotes)?)
+    }
+
+    /// Adds the same amount to every caplet volatility of an index.
+    pub fn with_caplet_volatility_shift(
+        &self,
+        index: impl Into<RateIndex>,
+        shift: f64,
+    ) -> Result<Self> {
+        let index = index.into();
+        let old = self.caplet_volatility_surface(index)?.clone();
+        self.with_caplet_volatility(index, old.with_shift(shift)?)
+    }
+
+    /// The caplet volatilities of an index as they were given.
+    pub fn caplet_volatility_surface(
+        &self,
+        index: impl Into<RateIndex>,
+    ) -> Result<&CapletVolatility> {
+        let index = index.into();
+        let found = self.0.caplets.get(&index);
+        found.ok_or_else(|| Error::MissingVolatility(index.name().to_owned()))
+    }
+
+    /// The volatility of the rate of one period, at a strike. [`CapletVolatility`] says which date
+    /// of the period to give.
+    pub fn caplet_volatility(
+        &self,
+        index: impl Into<RateIndex>,
+        date: Date,
+        strike: f64,
+    ) -> Result<f64> {
+        let surface = self.caplet_volatility_surface(index)?;
+        finite("strike", strike)?;
+        if date < self.0.as_of {
+            return Err(Error::OutOfRange(format!(
+                "{date} is before the market date {}",
+                self.0.as_of
+            )));
+        }
+        Ok(surface.blend(&surface.shares(self.0.as_of, date, strike)?))
     }
 
     /// Sets the correlation between two underlyings, such as shares, indices or
