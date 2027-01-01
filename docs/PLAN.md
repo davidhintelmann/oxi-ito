@@ -415,10 +415,10 @@ Work is organised as before: branch `milestone-5`, one pull request for each gro
 5. Between the ends of two caps, level volatilities joined by short ramps, because straight lines can swing to negative volatilities. Unusual quotes are reported and never dropped.
 6. Caps, floors and collars whose strikes change from one period to the next.
 
-**Pull request 3: European swaptions**
+**Pull request 3: European swaptions** (done)
 
-7. Volatilities by expiry, swap length and strike in `Market`.
-8. Swaptions on overnight and EURIBOR swaps, settled by delivery or in cash, with Greeks, implied volatility and exact sensitivities.
+7. Volatilities by expiry, swap length and strike in `Market`, also as smiles by distance from the forward rate on top of a table at the money.
+8. Swaptions on overnight and EURIBOR swaps, settled by delivery or in cash, with Greeks, implied volatility and exact sensitivities. In cash, both by the value of the swap and by the older formula of the par yield.
 
 **Pull request 4: SABR**
 
@@ -545,6 +545,7 @@ Work is organised as before: branch `milestone-5`, one pull request for each gro
 - After pull request 1 the benchmarks of milestones 1 to 3 take 0.98 to 1.04 times as long as in 0.4.0.
 - A 10-year cap on EURIBOR with its Greeks takes about 5 microseconds, and its sensitivities to €STR quotes about 6.
 - After pull request 2 they take 0.99 to 1.04 times as long as in 0.4.0. Solving 70 quotes for whole caps, 10 lengths with 7 strikes each, takes about 0.26 milliseconds.
+- After pull request 3 they take 0.98 to 1.03 times as long as in 0.4.0. A 5-year option on a 10-year EURIBOR swap with its Greeks takes about 5 microseconds, and its sensitivities to €STR quotes about 7.
 
 **Not verified**
 

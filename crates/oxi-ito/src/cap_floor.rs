@@ -505,7 +505,7 @@ impl CapFloor {
                 let deviation = volatility.next().map_or(0.0, |v| v.deviation);
                 let value = volatilities
                     .kind
-                    .value(option, forward, strike, deviation)?;
+                    .value(option, forward, strike, deviation.into())?;
                 total += weight * value * count;
             }
         }

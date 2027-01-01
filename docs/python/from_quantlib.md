@@ -46,6 +46,14 @@ oxi-ito uses its own names. Two ideas differ most:
 | `ql.Cap(leg, [k1, k2, k3])` | `CapFloor.from_tenor(..., cap=[k1, k2, k3])` |
 | `cap.optionletsPrice()`, `cap.optionletsAtmForward()`, `cap.atmRate(curve)` | `[c.npv for c in value.caplets]`, `.forward` of each, `value.fair_rate` |
 | `cap.impliedVolatility(price, ...)` | `cap.implied_volatility(market, price)` |
+| `ql.Swaption(swap, ql.EuropeanExercise(d))` | `Swaption(swap, expiry=d)` |
+| `ql.Settlement.Cash` with `CollateralizedCashPrice` or `ParYieldCurve` | `settlement="cash"` or `"par_yield"` |
+| `ql.BachelierSwaptionEngine(curve, vol)`, `ql.BlackSwaptionEngine(curve, vol)` | `market.with_swaption_volatility("EURIBOR-6M", 0.008)`, or `kind="lognormal"` with `shift` |
+| `ql.SwaptionVolatilityMatrix(...)` | `market.with_swaption_volatility("EURIBOR-6M", {"1Y": {"10Y": 0.008}})` |
+| `ql.InterpolatedSwaptionVolatilityCube(...)` | the same with `smiles={"1Y": {"10Y": {"ATM+50": 0.0002}}}` |
+| `swaption.annuity()`, `swaption.atmForward()`, `swaption.vega()` | `value.annuity`, `value.forward`, `value.vega` |
+| `swaption.forwardPrice()` | `value.forward_premium`, paid when the swap starts and not at expiry |
+| `swaption.impliedVolatility(price, ...)` | `swaption.implied_volatility(market, price)` |
 | `ql.bachelierBlackFormula(...)`, `ql.bachelierBlackFormulaImpliedVol(...)` | `bachelier_price(...)`, `bachelier_volatility(...)`, also for arrays |
 | `ql.Schedule(dates)` | `Schedule.from_dates(dates, step="6M")` |
 | `ql.FixedRateBond(days, 100, schedule, [0.04], dc)` | `Bond.fixed_rate(0.04, schedule, settlement_days=days)` |

@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import date
 from typing import Any, Final, SupportsFloat, SupportsIndex, final
 
-__all__ = ["__version__", "AmericanOption", "Arbitrage", "AsianOption", "BarrierOption", "BasketOption", "BasketValue", "BermudanOption", "Bond", "BondRisk", "BondValue", "Calendar", "CapFloor", "CapFloorValue", "CapletValue", "Deposit", "DepositValue", "DigitalOption", "EuropeanOption", "FiniteDifferences", "FittedQuote", "FloatingRateBond", "Fra", "FraValue", "FutureValue", "FxPair", "Heston", "HestonFit", "Index", "Jumps", "LookbackOption", "Market", "MonteCarlo", "OptionValue", "OvernightSwap", "PathOption", "PayoffOption", "QuantoRisk", "RainbowOption", "RateFuture", "Schedule", "SimulatedGreeks", "SimulatedValue", "SpreadOption", "SwapValue", "TermSwap", "TermSwapValue", "TouchOption", "VarianceSwap", "bachelier_price", "bachelier_volatility", "black_price", "black_volatility", "ladder", "price_many", "scenarios", "year_fraction"]
+__all__ = ["__version__", "AmericanOption", "Arbitrage", "AsianOption", "BarrierOption", "BasketOption", "BasketValue", "BermudanOption", "Bond", "BondRisk", "BondValue", "Calendar", "CapFloor", "CapFloorValue", "CapletValue", "Deposit", "DepositValue", "DigitalOption", "EuropeanOption", "FiniteDifferences", "FittedQuote", "FloatingRateBond", "Fra", "FraValue", "FutureValue", "FxPair", "Heston", "HestonFit", "Index", "Jumps", "LookbackOption", "Market", "MonteCarlo", "OptionValue", "OvernightSwap", "PathOption", "PayoffOption", "QuantoRisk", "RainbowOption", "RateFuture", "Schedule", "SimulatedGreeks", "SimulatedValue", "SpreadOption", "SwapValue", "Swaption", "SwaptionValue", "TermSwap", "TermSwapValue", "TouchOption", "VarianceSwap", "bachelier_price", "bachelier_volatility", "black_price", "black_volatility", "ladder", "price_many", "scenarios", "year_fraction"]
 
 __version__: Final[str]
 
@@ -1746,6 +1746,19 @@ class Market:
 
         `convention` works as in `EuropeanOption.quoted_delta`.
         """
+    def swaption_volatility(self, /, index: str, expiry: date, length: str, strike: SupportsFloat | SupportsIndex, forward: SupportsFloat | SupportsIndex) -> float:
+        """
+        The volatility of a swap rate up to an expiry date, at a strike. `length` is that of the
+        swap, such as "10Y", and `forward` its forward rate, which matters if strikes were given as
+        distances from it.
+        """
+    def swaption_volatility_quotes(self, /, index: str) -> dict[str, float]:
+        """
+        The volatilities given for swaps on an index, by label, in the order they were given.
+
+        Labels are "VOL" for a single volatility, or expiry, length and strike, such as
+        "5Y 10Y ATM". Those of `smiles` come last and end in "SMILE".
+        """
     @property
     def underlying_names(self, /) -> list[str]:
         """
@@ -1941,6 +1954,38 @@ class Market:
     def with_spot(self, /, underlying: str, spot: SupportsFloat | SupportsIndex) -> Market:
         """
         Change the spot price of an underlying.
+        """
+    def with_swaption_volatility(self, /, index: str, volatility: float | Mapping[Any, Mapping[str, float | Mapping[Any, float]]], *, smiles: Mapping[Any, Mapping[str, Mapping[Any, float]]] | None = None, kind: str = "normal", shift: SupportsFloat | SupportsIndex = 0.0, day_count: str = "ACT/365F", extrapolate: bool = False) -> Market:
+        """
+        Add or replace the volatilities of swaps on an index, for `Swaption`.
+
+        `volatility` is one number, or a dictionary by expiry of dictionaries by length of the swap:
+        `{"1Y": {"5Y": 0.0078, "10Y": 0.0075}}`. An expiry is a date, or a time from the market date.
+        Instead of one number, a swap can have a dictionary by strike. Strikes are rates, or
+        distances from the forward rate in basis points, such as "ATM" and "ATM-50".
+
+        `smiles` is for volatilities given at the money. It has the same form, for fewer swaps if
+        you like, and says how far volatilities at other strikes lie above the one at the money:
+        `{"1Y": {"10Y": {"ATM-50": 0.0003, "ATM+50": 0.0002}}}`.
+
+        Between expiries, lengths and strikes, volatility follows straight lines. It stays the same
+        before the first expiry, below the shortest length and beyond the outer strikes, and if
+        `extrapolate` is true also for later expiries and longer swaps. Volatilities given by
+        distance from the forward rate move with that rate.
+
+        `kind` is "normal", for absolute moves, where 0.008 is 80 basis points in a year; or
+        "lognormal", for relative moves, where 0.2 is 20%. `shift` is added to rates and strikes of
+        lognormal volatilities, so that rates down to `-shift` are possible.
+        """
+    def with_swaption_volatility_quotes(self, /, index: str, values: Sequence[float] | npt.NDArray[np.float64]) -> Market:
+        """
+        Change every volatility given for swaps on an index. Values follow the order of
+        `swaption_volatility_quotes(index)`.
+        """
+    def with_swaption_volatility_shift(self, /, index: str, shift: SupportsFloat | SupportsIndex) -> Market:
+        """
+        Add the same amount to every volatility given for swaps on an index. Those of `smiles`,
+        which are differences, stay as they are.
         """
     def with_term_curve(self, /, index: str, quotes: dict[str, float], *, discount_curve: str | None = None, fixed_step: str = "1Y", fixed_day_count: str = "30/360", interpolation: str = "flat_forward", convexity: dict[str, float] | None = None) -> Market:
         """
@@ -2687,6 +2732,150 @@ class SwapValue:
         """
 
 @final
+class Swaption:
+    """
+    An option to enter a swap on one date.
+
+    An option on a swap that pays the fixed rate is called a payer swaption, and gains when rates
+    rise. One on a swap that receives it is a receiver swaption. The strike is the fixed rate.
+    """
+    def __new__(cls, /, swap: OvernightSwap | TermSwap, *, expiry: date, settlement: str = "delivery") -> Swaption:
+        """
+        Create an option on an `OvernightSwap` or a `TermSwap` that starts on `expiry` or later.
+
+        The swap's notional is that of the option. A negative one means that the option was sold,
+        and does not exchange the legs.
+
+        `settlement` is "delivery" for the swap itself; "cash" for its value with payments
+        discounted as a clearing house does, which ISDA calls collateralized cash price; or
+        "par_yield" for payments discounted at the swap rate, which was usual in euros until
+        November 2018.
+        """
+    def __repr__(self, /) -> str: ...
+    def at_the_money(self, /, market: Market) -> Swaption:
+        """
+        The same option with the fixed rate at which its swap is worth zero in a market.
+        """
+    @staticmethod
+    def dates(expiry: str, *, index: str, trade_date: date) -> tuple[date, date]:
+        """
+        The expiry date of an option traded on a date, and the start of its swap.
+        """
+    @property
+    def expiry(self, /) -> date:
+        """
+        The day on which the option can be exercised.
+        """
+    @property
+    def fixed_rate(self, /) -> float:
+        """
+        The fixed rate of the swap, which is the strike.
+        """
+    @staticmethod
+    def from_tenors(expiry: str, length: str, *, index: str, trade_date: date, fixed_rate: SupportsFloat | SupportsIndex = 0.0, notional: SupportsFloat | SupportsIndex = 1.0, receive_fixed: bool = False, discount_curve: str | None = None, payment_lag: SupportsIndex = 0, settlement: str = "delivery") -> Swaption:
+        """
+        Create an option from its time to expiry and the length of its swap, such as "5Y" and
+        "10Y".
+
+        Expiry is counted from `trade_date`, and the swap starts on the usual spot date after it.
+        The holder can pay `fixed_rate`, or receive it if `receive_fixed` is true. Call
+        `at_the_money` for the forward rate of a market. Payments are discounted on the index's own
+        curve unless `discount_curve` names another. `payment_lag` is for overnight swaps.
+
+        For other terms, build the swap from the result of `dates`.
+        """
+    def implied_volatility(self, /, market: Market, price: SupportsFloat | SupportsIndex, *, kind: str = "normal", shift: SupportsFloat | SupportsIndex = 0.0) -> float:
+        """
+        The volatility at which the option is worth `price`.
+
+        `kind` and `shift` work as in `Market.with_swaption_volatility`. The sign of `price` follows
+        that of the notional. Multiply a premium that is paid when the swap starts by the discount
+        factor to that date first.
+        """
+    @property
+    def notional(self, /) -> float:
+        """
+        The notional.
+        """
+    def price(self, /, market: Market) -> SwaptionValue:
+        """
+        Value the option in a market.
+        """
+    def quote_sensitivities(self, /, market: Market, curve: str) -> dict[str, float]:
+        """
+        Exact derivative of the NPV with respect to each quote of a curve, for the same volatility
+        quotes.
+
+        Values are per unit of quote; multiply by 1e-4 for one basis point of rate. `curve` can be
+        any curve the swap depends on. If volatility was given by distance from the forward rate,
+        it moves with that rate, which is included here but not in `SwaptionValue.delta`.
+        """
+    @property
+    def start(self, /) -> date:
+        """
+        The first day of the swap.
+        """
+    def volatility_sensitivities(self, /, market: Market) -> dict[str, float]:
+        """
+        Exact derivative of the NPV with respect to each volatility given for swaps on the index,
+        as in `Market.swaption_volatility_quotes`.
+        """
+
+@final
+class SwaptionValue:
+    """
+    The value of a `Swaption` and its Greeks, for the whole notional.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def annuity(self, /) -> float:
+        """
+        Value of one unit of rate paid on the fixed dates, as the settlement measures it.
+        """
+    @property
+    def delta(self, /) -> float:
+        """
+        Derivative with respect to the forward rate, at the same discount factors and volatility.
+        Multiply by 1e-4 for one basis point.
+        """
+    @property
+    def forward(self, /) -> float | None:
+        """
+        Forward rate of the swap, without any spread on its floating rate, or None after expiry.
+        """
+    @property
+    def forward_premium(self, /) -> float:
+        """
+        The same value as a premium paid when the swap starts, which is how dealers often quote it.
+        """
+    @property
+    def gamma(self, /) -> float:
+        """
+        Derivative of delta with respect to the forward rate.
+        """
+    @property
+    def npv(self, /) -> float:
+        """
+        Net present value.
+        """
+    @property
+    def strike(self, /) -> float:
+        """
+        Fixed rate less what the spread is worth, which is what the forward rate is compared to.
+        """
+    @property
+    def vega(self, /) -> float:
+        """
+        Derivative with respect to volatility. Multiply by 1e-4 for one basis point of a normal
+        volatility, or by 0.01 for one percentage point of a lognormal one.
+        """
+    @property
+    def volatility(self, /) -> float:
+        """
+        Volatility of the forward rate at this strike. Zero from the expiry date on.
+        """
+
+@final
 class TermSwap:
     """
     A swap of a fixed rate against a term rate such as EURIBOR.
@@ -3013,7 +3202,7 @@ def black_volatility(kind: npt.ArrayLike, price: npt.ArrayLike, forward: npt.Arr
     intrinsic value.
     """
 
-def ladder(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | CapFloor | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption | AsianOption | LookbackOption | VarianceSwap | RainbowOption | SpreadOption | BasketOption | PathOption, market: Market, underlying: str, spots: npt.ArrayLike, volatility_shifts: npt.ArrayLike | None = None, *, measure: str = "npv", simulation: MonteCarlo | None = None) -> npt.NDArray[np.float64]:
+def ladder(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | CapFloor | Swaption | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption | AsianOption | LookbackOption | VarianceSwap | RainbowOption | SpreadOption | BasketOption | PathOption, market: Market, underlying: str, spots: npt.ArrayLike, volatility_shifts: npt.ArrayLike | None = None, *, measure: str = "npv", simulation: MonteCarlo | None = None) -> npt.NDArray[np.float64]:
     """
     Value an instrument over a range of spot prices and volatilities of one underlying,
     on all available threads.
@@ -3033,7 +3222,7 @@ def ladder(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Depo
     numbers at every point. Greeks other than theta are then found as with `greeks=True`.
     """
 
-def price_many(instruments: Sequence[OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | CapFloor | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption | AsianOption | LookbackOption | VarianceSwap | RainbowOption | SpreadOption | BasketOption], market: Market) -> npt.NDArray[np.float64]:
+def price_many(instruments: Sequence[OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | CapFloor | Swaption | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption | AsianOption | LookbackOption | VarianceSwap | RainbowOption | SpreadOption | BasketOption], market: Market) -> npt.NDArray[np.float64]:
     """
     Value many instruments in one market, on all available threads.
 
@@ -3042,7 +3231,7 @@ def price_many(instruments: Sequence[OvernightSwap | TermSwap | Bond | FloatingR
     Returns their NPVs in order.
     """
 
-def scenarios(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | CapFloor | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption | AsianOption | LookbackOption | VarianceSwap | RainbowOption | SpreadOption | BasketOption | PathOption, market: Market, curve: str | Mapping[str, npt.ArrayLike] | None = None, quotes: npt.ArrayLike | None = None, *, spots: Mapping[str, npt.ArrayLike] | None = None, volatility_shifts: Mapping[str, npt.ArrayLike] | None = None, volatility_quotes: Mapping[str, npt.ArrayLike] | None = None, correlations: Mapping[tuple[str, str], npt.ArrayLike] | None = None, simulation: MonteCarlo | None = None) -> npt.NDArray[np.float64]:
+def scenarios(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | CapFloor | Swaption | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption | AsianOption | LookbackOption | VarianceSwap | RainbowOption | SpreadOption | BasketOption | PathOption, market: Market, curve: str | Mapping[str, npt.ArrayLike] | None = None, quotes: npt.ArrayLike | None = None, *, spots: Mapping[str, npt.ArrayLike] | None = None, volatility_shifts: Mapping[str, npt.ArrayLike] | None = None, volatility_quotes: Mapping[str, npt.ArrayLike] | None = None, correlations: Mapping[tuple[str, str], npt.ArrayLike] | None = None, simulation: MonteCarlo | None = None) -> npt.NDArray[np.float64]:
     """
     Value one instrument under many scenarios, on all available threads.
 

@@ -319,6 +319,62 @@ SOFR only. [Sources](https://github.com/davidhintelmann/oxi-ito/blob/main/docs/S
 says how to check it with a quote of your own. If quotes already allow for the rates that become known
 during a period, pass `falling_quotes=True`.
 
+## Price swaptions
+
+A swaption is an option to enter a swap on one date. The market needs volatilities of swap rates, by
+time to expiry and length of the swap:
+
+```python
+at_the_money = {
+    "1Y": {"5Y": 0.0078, "10Y": 0.0075},
+    "5Y": {"5Y": 0.0074, "10Y": 0.0071},
+}
+swaps = euros.with_swaption_volatility("EURIBOR-6M", at_the_money)
+payer = oi.Swaption.from_tenors(
+    "2Y", "7Y", index="EURIBOR-6M", trade_date=start, fixed_rate=0.03, notional=1_000_000,
+    discount_curve="ESTR",
+)
+value = payer.price(swaps)
+print(value.npv, value.forward, value.delta * 1e-4, value.vega * 1e-4)
+```
+
+The holder of this one can pay 3% for seven years, starting in two. Pass `receive_fixed=True` for the right
+to receive it, and a negative `notional` if the option was sold. `payer.at_the_money(swaps)` has the
+forward rate as its strike. For a swap with other terms, such as a spread, build the swap first:
+
+```python
+expiry, first_day = oi.Swaption.dates("2Y", index="EURIBOR-6M", trade_date=start)
+later_swap = oi.TermSwap.from_tenor(
+    "7Y", index="EURIBOR-6M", start=first_day, fixed_rate=0.03, spread=0.001,
+    discount_curve="ESTR",
+)
+print(oi.Swaption(later_swap, expiry=expiry, settlement="cash").price(swaps).npv)
+```
+
+`settlement` is "delivery", "cash" for the value of the swap, or "par_yield" for the formula that was
+usual in euros until November 2018. The first two have the same value.
+
+Volatilities at other strikes are often quoted as differences to the one at the money, by the distance
+of the strike from the forward rate in basis points:
+
+```python
+smiles = {"5Y": {"10Y": {"ATM-100": 0.0009, "ATM-50": 0.0004, "ATM+50": 0.0002, "ATM+100": 0.0005}}}
+smiling = euros.with_swaption_volatility("EURIBOR-6M", at_the_money, smiles=smiles)
+print(payer.price(smiling).volatility)
+print(payer.quote_sensitivities(smiling, "ESTR"), payer.volatility_sensitivities(smiling))
+```
+
+Such a volatility moves with the forward rate. `quote_sensitivities` includes this, while `delta`
+holds the volatility fixed.
+
+Dealers often quote a premium that is paid when the swap starts. That is `value.forward_premium`. For
+the volatility of a quoted one, discount it first:
+
+```python
+premium = value.forward_premium * swaps.discount("ESTR", payer.start)
+print(payer.implied_volatility(swaps, premium))
+```
+
 ## Price options
 
 An option names its underlying. The market holds the spot price, how the underlying

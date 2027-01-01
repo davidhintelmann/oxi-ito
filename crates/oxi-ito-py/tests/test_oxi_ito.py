@@ -2173,3 +2173,95 @@ def test_bachelier_formula():
     found = oi.bachelier_volatility("put", prices, 0.001, strikes, 2.0, 0.99)
     assert found == pytest.approx(0.008, rel=1e-12)
     assert np.isnan(oi.bachelier_volatility("put", 0.01, 0.001, 0.02, 2.0))
+
+
+def test_swaptions():
+    data = json.loads((ROOT / "fixtures/swaptions.json").read_text())["data"]
+    today = date.fromisoformat(data["as_of"])
+    base = oi.Market(today)
+    for name, rate in data["curves"].items():
+        base = base.with_flat_curve(name, rate)
+    markets = {}
+    for kind, surface in data["surfaces"].items():
+        table = {e: dict(zip(data["lengths"], r)) for e, r in zip(data["expiries"], surface["rows"])}
+        smiles = {
+            e: {
+                length: {f"ATM{k * 1e4:+g}": v for k, v in zip(data["offsets"], row) if k}
+                for length, row in zip(data["smile_lengths"], rows)
+            }
+            for e, rows in zip(data["smile_expiries"], surface["spreads"])
+        }
+        given = {"kind": kind if kind == "normal" else "lognormal", "shift": surface["shift"]}
+        for index in ("EURIBOR-6M", "EURIBOR-3M", "ESTR", "SOFR"):
+            for smile in (False, True):
+                markets[index, kind, smile] = base.with_swaption_volatility(
+                    index, table if smile else surface["flat"], smiles=smiles if smile else None, **given
+                )
+    for case in data["cases"]:
+        terms = {
+            "index": case["index"], "start": date.fromisoformat(case["start"]),
+            "fixed_rate": case["rate"], "spread": case["spread"], "notional": 1e6,
+            "receive_fixed": case["receive"],
+        }
+        if case["index"].startswith("EURIBOR"):
+            swap = oi.TermSwap.from_tenor(case["tenor"], discount_curve="ESTR", **terms)
+        else:
+            swap = oi.OvernightSwap.from_tenor(case["tenor"], payment_lag=case["payment_lag"], **terms)
+        for expected in case["values"]:
+            option = oi.Swaption(
+                swap, expiry=date.fromisoformat(case["expiry"]),
+                settlement=expected["settlement"],
+            )
+            value = option.price(markets[case["index"], expected["kind"], expected["smile"]])
+            assert value.npv == pytest.approx(expected["npv"], abs=1e-6)
+            assert value.vega == pytest.approx(expected["vega"], abs=1e-4)
+            assert value.annuity == pytest.approx(expected["annuity"], abs=1e-6)
+
+    # From its tenors, with curves from quotes.
+    market = (
+        oi.Market(today)
+        .with_ois_curve("SOFR", {"1Y": 0.037, "20Y": 0.036})
+        .with_swaption_volatility("SOFR", {
+            "1Y": {"5Y": 0.0095, "10Y": 0.0091},
+            date(2031, 3, 17): {"5Y": 0.0088, "10Y": {"ATM": 0.0085}},
+        })
+    )
+    quotes = market.swaption_volatility_quotes("SOFR")
+    assert list(quotes) == ["1Y 5Y ATM", "1Y 10Y ATM", "2031-03-17 5Y ATM", "2031-03-17 10Y ATM"]
+    option = oi.Swaption.from_tenors(
+        "5Y", "10Y", index="SOFR", trade_date=today, payment_lag=2, notional=1e6
+    ).at_the_money(market)
+    dates = oi.Swaption.dates("5Y", index="SOFR", trade_date=today)
+    assert (option.expiry, option.start) == dates == (date(2031, 3, 17), date(2031, 3, 19))
+    value = option.price(market)
+    assert option.fixed_rate == pytest.approx(value.forward, abs=1e-15)
+    assert value.volatility == 0.0085
+    later = market.discount("SOFR", option.start)
+    assert value.forward_premium * later == pytest.approx(value.npv, rel=1e-14)
+    assert option.implied_volatility(market, value.npv) == pytest.approx(0.0085, abs=1e-14)
+    assert oi.price_many([option], market)[0] == pytest.approx(value.npv, abs=1e-9)
+    assert set(option.quote_sensitivities(market, "SOFR")) == {"1Y", "20Y"}
+    slopes = option.volatility_sensitivities(market)
+    assert slopes["2031-03-17 10Y ATM"] == pytest.approx(value.vega)
+    assert list(slopes) == list(quotes) and slopes["1Y 5Y ATM"] == 0
+    shifted = market.with_swaption_volatility_shift("SOFR", 1e-4)
+    change = option.price(shifted).npv - value.npv
+    assert change == pytest.approx(value.vega * 1e-4, rel=1e-6)
+    doubled = market.with_swaption_volatility_quotes("SOFR", [2 * v for v in quotes.values()])
+    assert option.price(doubled).npv == pytest.approx(2 * value.npv)
+    assert doubled.swaption_volatility("SOFR", option.expiry, "10Y", 0.03, 0.036) == 0.017
+    sold = oi.Swaption.from_tenors("5Y", "10Y", index="SOFR", trade_date=today, notional=-1e6,
+                                   receive_fixed=True, fixed_rate=0.03, settlement="par_yield")
+    assert sold.price(market).npv < 0
+    assert repr(sold).startswith("Swaption(expiry 2031-03-17, receive 0.03 on SOFR 2031-03-19")
+
+    with pytest.raises(oi.InvalidInputError, match="settlement"):
+        oi.Swaption.from_tenors("5Y", "10Y", index="SOFR", trade_date=today, settlement="swap")
+    with pytest.raises(oi.InvalidInputError, match="payment lag"):
+        oi.Swaption.from_tenors("5Y", "10Y", index="EURIBOR-6M", trade_date=today, payment_lag=2)
+    with pytest.raises(oi.InvalidInputError, match="cannot read strike"):
+        base.with_swaption_volatility("SOFR", 0.008, smiles={"1Y": {"5Y": {"50": 0.001}}})
+    with pytest.raises(oi.OutOfRangeError, match="longer than 10Y"):
+        oi.Swaption.from_tenors("5Y", "12Y", index="SOFR", trade_date=today).price(market)
+    with pytest.raises(oi.MissingDataError, match="swaps on EURIBOR-6M"):
+        base.swaption_volatility_quotes("EURIBOR-6M")
