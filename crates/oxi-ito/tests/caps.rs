@@ -649,6 +649,40 @@ fn known_rates_need_no_volatility() {
     );
 }
 
+/// A quoted volatility of a cap on averaged rates acts until the end of each period. The one that
+/// falls during each period is larger for the same price.
+#[test]
+fn implied_volatilities_of_averaged_rates() {
+    let normal = VolatilityKind::Normal;
+    let market = base(&data());
+    let flat = CapletVolatility::flat(0.008).unwrap();
+    let falling = market
+        .with_caplet_volatility(OvernightIndex::Sofr, flat.clone())
+        .unwrap();
+    let whole = market
+        .with_caplet_volatility(OvernightIndex::Sofr, flat.with_whole_periods())
+        .unwrap();
+    let today = market.as_of();
+    let under_way = today.add_days(-20).unwrap();
+    for start in [today, under_way] {
+        for limits in [RateLimits::Cap(0.04), RateLimits::Floor(0.03)] {
+            let option =
+                CapFloor::starting(OvernightIndex::Sofr, start, "2Y".parse().unwrap(), limits)
+                    .unwrap()
+                    .with_payment_lag(2)
+                    .unwrap();
+            let price = option.price(&falling).unwrap().npv;
+            let found = option.implied_falling_volatility(&whole, price, normal);
+            close(found.unwrap(), 0.008, 1e-12, "falling");
+            let quote = option.implied_volatility(&falling, price, normal).unwrap();
+            assert!(quote < 0.0079, "{quote}");
+            let price = option.price(&whole).unwrap().npv;
+            let found = option.implied_volatility(&falling, price, normal);
+            close(found.unwrap(), 0.008, 1e-12, "quoted");
+        }
+    }
+}
+
 #[test]
 fn mistakes_are_reported() {
     let (market, options) = quoted();

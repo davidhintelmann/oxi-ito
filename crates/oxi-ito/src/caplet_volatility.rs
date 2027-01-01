@@ -381,13 +381,6 @@ impl CapletVolatility {
             .sum()
     }
 
-    /// The same quotes with the time and the periods of another surface.
-    pub(crate) fn like(mut self, other: &Self) -> Self {
-        self.day_count = other.day_count;
-        self.whole_periods = other.whole_periods;
-        self
-    }
-
     pub(crate) fn len(&self) -> usize {
         self.quotes.len()
     }

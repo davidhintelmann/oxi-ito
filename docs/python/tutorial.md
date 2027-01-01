@@ -262,13 +262,25 @@ print(floor.price(averaged).npv, floor.quote_sensitivities(averaged, "ESTR"))
 ```
 
 That average becomes known bit by bit, so its volatility falls to zero during each period. If your
-volatilities already take this into account, pass `whole_periods=True`.
+volatilities already take this into account, pass `whole_periods=True`. Caps on SOFR typically pay
+two business days after each period: pass `payment_lag=2`. Swaps usually pay after one day on €STR and
+CORRA, none on SONIA, and two on SARON and TONA.
 
 The volatility at which a cap has a given price:
 
 ```python
 print(cap.implied_volatility(capped, value.npv))
 print(cap.implied_volatility(capped, value.npv, kind="lognormal", shift=0.02))
+```
+
+This is the volatility as quoted for a whole cap. On overnight rates it ignores that the average
+becomes known bit by bit, so it is lower than the volatility of the rate before each period. Pass
+`whole_periods=False` for that one:
+
+```python
+price = floor.price(averaged).npv
+print(floor.implied_volatility(averaged, price))
+print(floor.implied_volatility(averaged, price, whole_periods=False))  # 0.0075
 ```
 
 ## Price options

@@ -2035,6 +2035,10 @@ def test_caps_and_floors():
     assert floor.price(same).npv == value.npv
     whole = base.with_caplet_volatility("SOFR", smiles, whole_periods=True)
     assert floor.price(whole).npv > value.npv
+    single = base.with_caplet_volatility("SOFR", 0.008)
+    price = floor.price(single).npv
+    assert floor.implied_volatility(single, price, whole_periods=False) == pytest.approx(0.008)
+    assert floor.implied_volatility(single, price) < 0.0079
     first = value.caplets[0]
     assert first.start < first.last_fixing < first.end < first.payment
     assert oi.price_many([floor], market)[0] == pytest.approx(value.npv, abs=1e-9)

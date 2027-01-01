@@ -199,7 +199,9 @@ impl CapFloor {
         Ok(self)
     }
 
-    /// Sets how many business days after each period of overnight rates its payment falls.
+    /// Sets how many business days after each period of overnight rates its payment falls. Zero
+    /// unless set. Caps on SOFR typically pay after 2. Swaps usually pay after 1 on €STR and CORRA,
+    /// 0 on SONIA, and 2 on SARON and TONA.
     pub fn with_payment_lag(mut self, days: i32) -> Result<Self> {
         self.overnight("a payment lag")?;
         self.payment_lag = swap::check_days("payment lag", days)?;
@@ -275,7 +277,12 @@ impl CapFloor {
         Ok(result)
     }
 
-    /// The single volatility at which all options together are worth `price`.
+    /// The single volatility at which all options together are worth `price`, as quoted for a
+    /// whole cap or floor.
+    ///
+    /// For averaged overnight rates, it is constant until the last fixing of each period, as after
+    /// [`CapletVolatility::with_whole_periods`], whatever the market's volatilities do.
+    /// [`implied_falling_volatility`](Self::implied_falling_volatility) is the alternative.
     ///
     /// Time is measured as the market's volatilities for the index measure it, or in ACT/365F if
     /// it has none. The sign of `price` follows that of the notional. A collar can have one price
@@ -286,6 +293,24 @@ impl CapFloor {
         price: f64,
         kind: VolatilityKind,
     ) -> Result<f64> {
+        let surface = CapletVolatility::flat(0.0)?.with_whole_periods();
+        self.implied(market, price, surface.with_kind(kind)?)
+    }
+
+    /// Like [`implied_volatility`](Self::implied_volatility), for a volatility of averaged
+    /// overnight rates that falls to zero during each period, which [`CapletVolatility`] describes.
+    /// On term rates such as EURIBOR, both are the same.
+    pub fn implied_falling_volatility(
+        &self,
+        market: &Market,
+        price: f64,
+        kind: VolatilityKind,
+    ) -> Result<f64> {
+        self.implied(market, price, CapletVolatility::flat(0.0)?.with_kind(kind)?)
+    }
+
+    fn implied(&self, market: &Market, price: f64, surface: CapletVolatility) -> Result<f64> {
+        let kind = surface.kind();
         if matches!(self.limits, RateLimits::Collar { .. }) {
             return Err(Error::Unsupported(
                 "a collar has no implied volatility".to_owned(),
@@ -295,11 +320,9 @@ impl CapFloor {
         if self.notional == 0.0 {
             return Err(Error::invalid("a notional of zero implies no volatility"));
         }
-        let given = market.caplet_volatility_surface(self.index).ok().cloned();
-        let surface = CapletVolatility::flat(0.0)?.with_kind(kind)?;
-        let surface = match given {
-            Some(given) => surface.like(&given),
-            None => surface,
+        let surface = match market.caplet_volatility_surface(self.index) {
+            Ok(given) => surface.with_day_count(given.day_count())?,
+            Err(_) => surface,
         };
         let plan = self.plan(market)?;
         if plan

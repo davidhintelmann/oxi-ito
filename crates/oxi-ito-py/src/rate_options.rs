@@ -73,7 +73,9 @@ impl CapFloor {
     ///
     /// `step`, `payment_lag`, `averaging`, `lookback`, `lockout` and `observation_shift` are for
     /// overnight rates and work as in `OvernightSwap`. Periods last three months if `step` is left
-    /// out. The index's own curve discounts payments unless `discount_curve` names another.
+    /// out. Caps on SOFR typically pay two business days late, so pass `payment_lag=2` for them.
+    /// Swaps usually pay 1 day late on ESTR and CORRA, 0 on SONIA, and 2 on SARON and TONA. The
+    /// index's own curve discounts payments unless `discount_curve` names another.
     #[staticmethod]
     #[pyo3(signature = (tenor, *, index, cap=None, floor=None, trade_date=None, start=None,
         notional=1.0, first_period=None, discount_curve=None, step=None, payment_lag=0,
@@ -183,9 +185,12 @@ impl CapFloor {
 
     /// The single volatility at which all options together are worth `price`.
     ///
-    /// `kind` and `shift` work as in `Market.with_caplet_volatility`. The sign of `price` follows
-    /// that of the notional. A collar has no implied volatility.
-    #[pyo3(signature = (market, price, *, kind="normal", shift=0.0))]
+    /// `kind`, `shift` and `whole_periods` work as in `Market.with_caplet_volatility`, except that
+    /// `whole_periods` is true unless you change it, because volatilities of whole caps are quoted
+    /// that way. Pass False for the volatility of an averaged overnight rate before its period. On
+    /// EURIBOR it makes no difference. The sign of `price` follows that of the notional. A collar
+    /// has no implied volatility.
+    #[pyo3(signature = (market, price, *, kind="normal", shift=0.0, whole_periods=true))]
     fn implied_volatility(
         &self,
         py: Python<'_>,
@@ -193,10 +198,17 @@ impl CapFloor {
         price: f64,
         kind: &str,
         shift: f64,
+        whole_periods: bool,
     ) -> PyResult<f64> {
         let kind = read_kind(kind, shift)?;
-        py.detach(|| self.0.implied_volatility(&market.0, price, kind))
-            .map_err(raise)
+        py.detach(|| {
+            if whole_periods {
+                self.0.implied_volatility(&market.0, price, kind)
+            } else {
+                self.0.implied_falling_volatility(&market.0, price, kind)
+            }
+        })
+        .map_err(raise)
     }
 
     fn __repr__(&self) -> String {
