@@ -10,6 +10,7 @@ mod instruments;
 mod options;
 mod rate_options;
 mod simulation;
+mod swaptions;
 mod volatility;
 
 use std::str::FromStr;
@@ -171,6 +172,8 @@ mod _native {
     use super::rate_options::{CapFloor, CapFloorValue, CapletValue};
     #[pymodule_export]
     use super::simulation::{MonteCarlo, PathOption, SimulatedGreeks, SimulatedValue};
+    #[pymodule_export]
+    use super::swaptions::{Swaption, SwaptionValue};
     #[pymodule_export]
     use super::volatility::{Arbitrage, FxPair, Heston, Jumps};
     #[pymodule_export]
@@ -1070,6 +1073,94 @@ impl Market {
         market.map(Self).map_err(raise)
     }
 
+    /// Add or replace the volatilities of swaps on an index, for `Swaption`.
+    ///
+    /// `volatility` is one number, or a dictionary by expiry of dictionaries by length of the swap:
+    /// `{"1Y": {"5Y": 0.0078, "10Y": 0.0075}}`. An expiry is a date, or a time from the market date.
+    /// Instead of one number, a swap can have a dictionary by strike. Strikes are rates, or
+    /// distances from the forward rate in basis points, such as "ATM" and "ATM-50".
+    ///
+    /// `smiles` is for volatilities given at the money. It has the same form, for fewer swaps if
+    /// you like, and says how far volatilities at other strikes lie above the one at the money:
+    /// `{"1Y": {"10Y": {"ATM-50": 0.0003, "ATM+50": 0.0002}}}`.
+    ///
+    /// Between expiries, lengths and strikes, volatility follows straight lines. It stays the same
+    /// before the first expiry, below the shortest length and beyond the outer strikes, and if
+    /// `extrapolate` is true also for later expiries and longer swaps. Volatilities given by
+    /// distance from the forward rate move with that rate.
+    ///
+    /// `kind` is "normal", for absolute moves, where 0.008 is 80 basis points in a year; or
+    /// "lognormal", for relative moves, where 0.2 is 20%. `shift` is added to rates and strikes of
+    /// lognormal volatilities, so that rates down to `-shift` are possible.
+    #[pyo3(signature = (index, volatility, *, smiles=None, kind="normal", shift=0.0,
+        day_count="ACT/365F", extrapolate=false))]
+    #[allow(clippy::too_many_arguments)]
+    fn with_swaption_volatility(
+        &self,
+        index: &str,
+        volatility: swaptions::SwaptionInput<'_>,
+        smiles: Option<&Bound<'_, PyDict>>,
+        kind: &str,
+        shift: f64,
+        day_count: &str,
+        extrapolate: bool,
+    ) -> PyResult<Self> {
+        let index: RateIndex = index.parse().map_err(raise)?;
+        let mut volatility = volatility.read(smiles, kind, shift, day_count)?;
+        if extrapolate {
+            volatility = volatility.with_extrapolation();
+        }
+        let market = self.0.with_swaption_volatility(index, volatility);
+        market.map(Self).map_err(raise)
+    }
+
+    /// The volatility of a swap rate up to an expiry date, at a strike. `length` is that of the
+    /// swap, such as "10Y", and `forward` its forward rate, which matters if strikes were given as
+    /// distances from it.
+    fn swaption_volatility(
+        &self,
+        index: &str,
+        expiry: &Bound<'_, PyDate>,
+        length: &str,
+        strike: f64,
+        forward: f64,
+    ) -> PyResult<f64> {
+        let index: RateIndex = index.parse().map_err(raise)?;
+        let (expiry, length) = (read_date(expiry)?, read(length)?);
+        let found = (self.0).swaption_volatility(index, expiry, length, strike, forward);
+        found.map_err(raise)
+    }
+
+    /// The volatilities given for swaps on an index, by label, in the order they were given.
+    ///
+    /// Labels are "VOL" for a single volatility, or expiry, length and strike, such as
+    /// "5Y 10Y ATM". Those of `smiles` come last and end in "SMILE".
+    fn swaption_volatility_quotes<'py>(
+        &self,
+        py: Python<'py>,
+        index: &str,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let index: RateIndex = index.parse().map_err(raise)?;
+        let surface = self.0.swaption_volatility_surface(index).map_err(raise)?;
+        labelled(py, surface.quotes())
+    }
+
+    /// Change every volatility given for swaps on an index. Values follow the order of
+    /// `swaption_volatility_quotes(index)`.
+    fn with_swaption_volatility_quotes(&self, index: &str, values: Vec<f64>) -> PyResult<Self> {
+        let index: RateIndex = index.parse().map_err(raise)?;
+        let market = self.0.with_swaption_volatility_quotes(index, &values);
+        market.map(Self).map_err(raise)
+    }
+
+    /// Add the same amount to every volatility given for swaps on an index. Those of `smiles`,
+    /// which are differences, stay as they are.
+    fn with_swaption_volatility_shift(&self, index: &str, shift: f64) -> PyResult<Self> {
+        let index: RateIndex = index.parse().map_err(raise)?;
+        let market = self.0.with_swaption_volatility_shift(index, shift);
+        market.map(Self).map_err(raise)
+    }
+
     /// Change one volatility quote. `volatility_quotes` lists the labels.
     fn with_volatility_quote(&self, underlying: &str, label: &str, value: f64) -> PyResult<Self> {
         let market = self.0.with_volatility_quote(underlying, label, value);
@@ -1701,6 +1792,7 @@ enum AnyInstrument<'py> {
     Fra(Bound<'py, instruments::Fra>),
     RateFuture(Bound<'py, instruments::RateFuture>),
     CapFloor(Bound<'py, rate_options::CapFloor>),
+    Swaption(Bound<'py, swaptions::Swaption>),
     EuropeanOption(Bound<'py, options::EuropeanOption>),
     AmericanOption(Bound<'py, options::AmericanOption>),
     DigitalOption(Bound<'py, options::DigitalOption>),
@@ -1776,6 +1868,7 @@ impl AnyInstrument<'_> {
             Self::Fra(x) => &x.get().0,
             Self::RateFuture(x) => &x.get().0,
             Self::CapFloor(x) => &x.get().0,
+            Self::Swaption(x) => &x.get().0,
             Self::EuropeanOption(x) => &x.get().0,
             Self::AmericanOption(x) => &x.get().0,
             Self::DigitalOption(x) => &x.get().0,

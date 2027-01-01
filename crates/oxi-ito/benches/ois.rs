@@ -13,8 +13,9 @@ use oxi_ito::{
     EuropeanOption, FiniteDifferenceEngine, Heston, HestonCalibration, Instrument, Jumps, Knock,
     LookbackOption, Market, MonteCarloEngine, OptionKind, OvernightIndex::Estr, OvernightSwap,
     PricingEngine, RainbowOption, RateLimits, Scenarios, Schedule, SpreadEngine, SpreadOption,
-    TermIndex::Euribor6M, TermSwap, Underlying, VarianceSwap, Volatility, black_price,
-    black_volatility, ladder, price_many, scenarios,
+    Swaption, SwaptionStrike, SwaptionVolatility, Tenor, TermIndex::Euribor6M, TermSwap,
+    Underlying, VarianceSwap, Volatility, black_price, black_volatility, ladder, price_many,
+    scenarios,
 };
 
 const QUOTES: [(&str, f64); 13] = [
@@ -405,6 +406,42 @@ fn benches(c: &mut Criterion) {
     c.bench_function("10-year cap: curve sensitivities", |b| {
         b.iter(|| cap.quote_sensitivities(black_box(&rates), "ESTR").unwrap())
     });
+    let years = |n: i32| format!("{n}Y").parse().unwrap();
+    let rows: Vec<_> = [1, 2, 5, 10, 20]
+        .map(|expiry| {
+            let row: [(Tenor, f64); 5] =
+                [1, 2, 5, 10, 30].map(|length| (years(length), 0.0081 - 1e-5 * f64::from(expiry)));
+            (years(expiry).into(), row.to_vec())
+        })
+        .to_vec();
+    let smile = [-100.0, -50.0, 50.0, 100.0]
+        .map(|k: f64| (SwaptionStrike::FromForward(k * 1e-4), 1e-5 * k.abs()));
+    let smiles = vec![(years(5).into(), vec![(years(10), smile.to_vec())])];
+    let volatility = SwaptionVolatility::at_the_money(&rows)
+        .and_then(|v| v.with_smiles(&smiles))
+        .unwrap();
+    let swaps = Market::new(today)
+        .with_ois_curve(Estr, &[("1Y", 0.0201), ("20Y", 0.0256)])
+        .and_then(|m| m.with_term_curve(index, "ESTR", &[("DEP-6M", 0.0213), ("20Y", 0.0271)]))
+        .and_then(|m| m.with_swaption_volatility(index, volatility))
+        .unwrap();
+    let swaption = Swaption::from_tenors(index, today, years(5), years(10))
+        .and_then(|s| s.with_fixed_rate(0.03))
+        .unwrap()
+        .with_discount_curve("ESTR");
+    c.bench_function("5-year option on a 10-year swap: price and Greeks", |b| {
+        b.iter(|| swaption.price(black_box(&swaps)).unwrap())
+    });
+    c.bench_function(
+        "5-year option on a 10-year swap: curve sensitivities",
+        |b| {
+            b.iter(|| {
+                swaption
+                    .quote_sensitivities(black_box(&swaps), "ESTR")
+                    .unwrap()
+            })
+        },
+    );
     // 70 quotes: 10 lengths with 7 strikes each.
     let smiles: Vec<_> = (1..=10)
         .map(|years| {

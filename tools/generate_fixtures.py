@@ -1931,6 +1931,114 @@ def cap_quotes():
     return {"cases": result, "changing": changing}
 
 
+def swaptions():
+    """European swaptions on EURIBOR and overnight swaps, by delivery and in cash."""
+    today = ql.Date(16, 3, 2026)
+    ql.Settings.instance().evaluationDate = today
+    ql.IborCoupon.createIndexedCoupons()
+    day_count, mf = ql.Actual365Fixed(), ql.ModifiedFollowing
+    curves = {"ESTR": 0.021, "SOFR": 0.036, "EURIBOR-6M": 0.024, "EURIBOR-3M": 0.0225}
+    handles = {n: ql.YieldTermStructureHandle(ql.FlatForward(today, r, day_count))
+               for n, r in curves.items()}
+    term = {"EURIBOR-6M": ql.Euribor6M(handles["EURIBOR-6M"]),
+            "EURIBOR-3M": ql.Euribor3M(handles["EURIBOR-3M"])}
+    overnight = {"ESTR": ql.Estr(handles["ESTR"]), "SOFR": ql.Sofr(handles["SOFR"])}
+
+    # Volatilities at the money, and how far those of other strikes lie from them, for fewer swaps.
+    expiries, lengths = ["1M", "1Y", "5Y", "10Y", "20Y"], ["1Y", "2Y", "5Y", "10Y", "30Y"]
+    smile_expiries, smile_lengths = ["1Y", "10Y"], ["2Y", "10Y", "30Y"]
+    offsets = [-0.01, -0.005, 0.0, 0.005, 0.01]
+    kinds = {"normal": (ql.Normal, 0.0, 0.0080, 0.0006),
+             "lognormal": (ql.ShiftedLognormal, 0.0, 0.30, 0.03),
+             "shifted": (ql.ShiftedLognormal, 0.03, 0.15, 0.01)}
+    base = ql.EuriborSwapIsdaFixA(ql.Period("10Y"), handles["EURIBOR-6M"], handles["ESTR"])
+    short = ql.EuriborSwapIsdaFixA(ql.Period("1Y"), handles["EURIBOR-6M"], handles["ESTR"])
+    surfaces, used = {}, {}
+    for kind, (code, shift, level, step) in kinds.items():
+        rows = [[round(level * (1 + 0.1 * math.sin(i + 2 * j)) - step * 0.2 * i, 8)
+                 for j in range(len(lengths))] for i in range(len(expiries))]
+        spreads = [[[round(step * (200 * abs(k) - 40 * k) * (1 - 0.1 * i - 0.15 * j), 8)
+                     for k in offsets] for j in range(len(smile_lengths))]
+                   for i in range(len(smile_expiries))]
+        matrix = ql.SwaptionVolatilityMatrix(
+            TARGET, mf, [ql.Period(t) for t in expiries], [ql.Period(t) for t in lengths],
+            ql.Matrix(rows), day_count, True, code,
+            ql.Matrix([[shift] * len(lengths)] * len(expiries)))
+        cube = ql.InterpolatedSwaptionVolatilityCube(
+            ql.SwaptionVolatilityStructureHandle(matrix),
+            [ql.Period(t) for t in smile_expiries], [ql.Period(t) for t in smile_lengths], offsets,
+            [[ql.QuoteHandle(ql.SimpleQuote(v)) for v in row]
+             for table in spreads for row in table], base, short, False)
+        checks = []
+        for date in (ql.Date(16, 3, 2027), ql.Date(20, 9, 2029), ql.Date(17, 3, 2031)):
+            for months in (24, 84, 120, 264):
+                length = ql.Period(months, ql.Months)
+                forward = cube.atmStrike(date, length)
+                own = [matrix.volatility(date, length, 0.0)]
+                own += [cube.volatility(date, length, forward + x) for x in (-0.0072, 0.0, 0.0031)]
+                checks.append([date.ISO(), f"{months}M", forward, own])
+        surfaces[kind] = {"shift": shift, "flat": level, "rows": rows, "spreads": spreads,
+                          "checks": checks}
+        used[kind] = (code, shift, level, ql.SwaptionVolatilityStructureHandle(cube))
+
+    settlements = {
+        "delivery": (ql.Settlement.Physical, ql.Settlement.PhysicalOTC),
+        "cash": (ql.Settlement.Cash, ql.Settlement.CollateralizedCashPrice),
+        "par_yield": (ql.Settlement.Cash, ql.Settlement.ParYieldCurve)}
+
+    def values(swap, expiry, discount, smile):
+        result = []
+        for kind, (code, shift, level, cube) in used.items():
+            for settlement, method in settlements.items():
+                option = ql.Swaption(swap, ql.EuropeanExercise(expiry), *method)
+                normal = code == ql.Normal
+                engine = ql.BachelierSwaptionEngine if normal else ql.BlackSwaptionEngine
+                if smile:
+                    option.setPricingEngine(engine(discount, cube))
+                else:
+                    quote = ql.QuoteHandle(ql.SimpleQuote(level))
+                    option.setPricingEngine(engine(discount, quote, day_count) if normal
+                                            else engine(discount, quote, day_count, shift))
+                result.append({
+                    "kind": kind, "smile": smile, "settlement": settlement, "npv": option.NPV(),
+                    "annuity": option.annuity(), "forward": option.atmForward(),
+                    "strike": option.strike(), "vega": option.vega(), "delta": option.delta(),
+                    "deviation": option.stdDev()})
+        return result
+
+    cases = []
+    for name, expiry, tenor in (("EURIBOR-6M", "3M", "5Y"), ("EURIBOR-6M", "2Y", "7Y"),
+                                ("EURIBOR-6M", "5Y", "10Y"), ("EURIBOR-6M", "9Y", "30Y"),
+                                ("EURIBOR-3M", "1Y", "1Y")):
+        date = TARGET.advance(today, ql.Period(expiry), mf)
+        start = TARGET.advance(date, 2, ql.Days)
+        for receive in (False, True):
+            for rate, spread in ((0.0275, 0.0), (0.02, 0.0), (0.03, 0.002)):
+                swap = term_swap(term[name], handles["ESTR"], start, tenor, rate, spread, receive)
+                case = {"index": name, "expiry": date.ISO(), "start": start.ISO(), "tenor": tenor,
+                        "rate": rate, "spread": spread, "receive": receive, "payment_lag": 0}
+                # Before the first expiry of the smiles QuantLib goes on in straight lines.
+                smiles = (False, True) if expiry in ("2Y", "5Y", "9Y") else (False,)
+                case["values"] = [v for s in smiles for v in values(swap, date, handles["ESTR"], s)]
+                cases.append(case)
+    for name, calendar, lag in (("ESTR", TARGET, 1), ("SOFR", CALENDARS["US-SOFR"], 2),
+                                ("SOFR", CALENDARS["US-SOFR"], 0)):
+        for expiry, tenor in (("6M", "2Y"), ("5Y", "10Y")):
+            date = calendar.advance(today, ql.Period(expiry), mf)
+            start = calendar.advance(date, 2, ql.Days)
+            for receive in (False, True):
+                for rate, spread in ((0.03, 0.0), (0.0325, 0.001)):
+                    swap = make(handles[name], overnight[name], start, tenor, rate, spread, lag,
+                                receive)
+                    cases.append({
+                        "index": name, "expiry": date.ISO(), "start": start.ISO(), "tenor": tenor,
+                        "rate": rate, "spread": spread, "receive": receive, "payment_lag": lag,
+                        "values": values(swap, date, handles[name], False)})
+    return {"as_of": today.ISO(), "notional": 1e6, "curves": curves, "expiries": expiries,
+            "lengths": lengths, "smile_expiries": smile_expiries, "smile_lengths": smile_lengths,
+            "offsets": offsets, "surfaces": surfaces, "cases": cases}
+
+
 def close(a, b):
     """Compare nested JSON values, allowing tiny numeric noise."""
     if isinstance(a, dict) and isinstance(b, dict):
@@ -1952,7 +2060,7 @@ def main():
                   volatility_surfaces, digital_and_barrier_options, american_options,
                   finite_differences, averages_and_extremes, several_underlyings, simulated,
                   early_exercise, heston, heston_paths, local_heston, calibration, sobol,
-                  caps_and_floors, cap_quotes):
+                  caps_and_floors, cap_quotes, swaptions):
         path = OUT / f"{build.__name__}.json"
         data = {"quantlib_version": ql.__version__, "script": "tools/generate_fixtures.py",
                 "data": build()}

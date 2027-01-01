@@ -3,7 +3,8 @@
 
 Start with `Market`, which holds the evaluation date, curves and fixings. Swaps
 (`OvernightSwap`, `TermSwap`), bonds (`Bond`, `FloatingRateBond`), `Deposit`, `Fra`
-and `RateFuture` are priced against it, as are caps and floors (`CapFloor`) and options (`EuropeanOption`,
+and `RateFuture` are priced against it, as are caps and floors (`CapFloor`), swaptions
+(`Swaption`) and options (`EuropeanOption`,
 `AmericanOption`, `BermudanOption`, `DigitalOption`, `BarrierOption`, `TouchOption`,
 `AsianOption`, `LookbackOption`, `PayoffOption`), options on several underlyings
 (`RainbowOption`, `SpreadOption`, `BasketOption`) and `VarianceSwap`. `MonteCarlo` values
@@ -69,6 +70,8 @@ from ._native import (
     SimulatedValue,
     SpreadOption,
     SwapValue,
+    Swaption,
+    SwaptionValue,
     TermSwap,
     TermSwapValue,
     TouchOption,
@@ -134,6 +137,8 @@ __all__ = [
     "SimulatedValue",
     "SpreadOption",
     "SwapValue",
+    "Swaption",
+    "SwaptionValue",
     "TermSwap",
     "TermSwapValue",
     "TouchOption",

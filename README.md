@@ -8,7 +8,7 @@ Markets are immutable snapshots, so they can be shared between threads. Curve
 code is differentiable, so quote sensitivities need no bumping.
 
 **Status:** early. It prices overnight indexed swaps in EUR, USD, GBP, JPY,
-CHF and CAD, EURIBOR swaps, caps and floors, bonds, deposits, forward rate agreements and futures, on
+CHF and CAD, EURIBOR swaps, caps, floors and swaptions, bonds, deposits, forward rate agreements and futures, on
 several curves at once, and European, American, Bermudan, digital, barrier, Asian and
 lookback options and variance swaps on shares and currencies, with cash dividends, local
 volatility, payoffs of your own and simulation. Heston models value these too, with

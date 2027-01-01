@@ -66,21 +66,21 @@ impl VolatilityKind {
         kind: OptionKind,
         forward: T,
         strike: f64,
-        deviation: f64,
+        deviation: T,
     ) -> Result<T> {
         let one = T::from(1.0);
-        if deviation == 0.0 {
+        if deviation.value() == 0.0 {
             // Known rates can be anything, whatever the kind.
             return Ok(bachelier::bachelier(kind, forward, strike, one * 0.0, one));
         }
         Ok(match self {
-            Self::Normal => bachelier::bachelier(kind, forward, strike, deviation.into(), one),
+            Self::Normal => bachelier::bachelier(kind, forward, strike, deviation, one),
             Self::Lognormal { shift } => {
                 let (moved, level) = Self::shifted(shift, forward, strike)?;
                 if level <= 0.0 {
                     return Ok(bachelier::bachelier(kind, forward, strike, one * 0.0, one));
                 }
-                black(kind, moved, level, deviation.into(), one)
+                black(kind, moved, level, deviation, one)
             }
         })
     }
@@ -170,7 +170,7 @@ pub struct CapletVolatility {
 /// Shares of quotes that make up a volatility.
 pub(crate) type Shares = Vec<(usize, f64)>;
 
-fn check_quote(volatility: f64) -> Result<f64> {
+pub(crate) fn check_quote(volatility: f64) -> Result<f64> {
     if volatility.is_finite() && volatility >= 0.0 {
         return Ok(volatility);
     }
@@ -180,7 +180,7 @@ fn check_quote(volatility: f64) -> Result<f64> {
 }
 
 /// The neighbours of `x` among increasing points, with their shares.
-fn neighbours(x: f64, count: usize, at: impl Fn(usize) -> f64) -> [(usize, f64); 2] {
+pub(crate) fn neighbours(x: f64, count: usize, at: impl Fn(usize) -> f64) -> [(usize, f64); 2] {
     let after = (0..count).take_while(|&i| at(i) <= x).count();
     if after == 0 {
         return [(0, 1.0), (0, 0.0)];

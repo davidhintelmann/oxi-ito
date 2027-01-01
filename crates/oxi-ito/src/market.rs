@@ -7,7 +7,7 @@ use std::fmt;
 use std::sync::{Arc, OnceLock};
 
 use oxi_ito_math::Real;
-use oxi_ito_time::{Date, DayCount};
+use oxi_ito_time::{Date, DayCount, Tenor};
 
 use crate::bootstrap::{Blocks, BuiltCurve, CurvePlan, quoted_clock};
 use crate::cap_quotes::SolvedCaps;
@@ -17,11 +17,12 @@ use crate::engine::clock;
 use crate::error::finite;
 use crate::plan::Clock;
 use crate::smile::Solved;
+use crate::swaption_volatility::{Lookup, Placed, swap_length};
 use crate::volatility::{Query, Slice};
 use crate::{
     CapQuotes, CapletVolatility, CurveInput, CurveSpec, DeltaConvention, DiscountCurve, Error,
-    Heston, OisCurve, OptionKind, OvernightIndex, RateIndex, Result, TermCurve, TermIndex,
-    Underlying, UnusualQuote, Volatility,
+    Heston, OisCurve, OptionKind, OvernightIndex, RateIndex, Result, SwaptionVolatility, TermCurve,
+    TermIndex, Underlying, UnusualQuote, Volatility,
 };
 
 /// Published rates of one index by date.
@@ -113,6 +114,7 @@ struct Data {
     underlyings: BTreeMap<String, Underlying>,
     volatilities: BTreeMap<String, Surface>,
     caplets: BTreeMap<RateIndex, Caplets>,
+    swaptions: BTreeMap<RateIndex, Arc<Placed>>,
     correlations: Arc<Correlations>,
 }
 
@@ -237,6 +239,7 @@ impl fmt::Debug for Market {
             .field("underlyings", &self.0.underlyings.keys())
             .field("volatilities", &self.0.volatilities.keys())
             .field("caplet_volatilities", &self.0.caplets.keys())
+            .field("swaption_volatilities", &self.0.swaptions.keys())
             .finish()
     }
 }
@@ -252,6 +255,7 @@ impl Market {
             underlyings: BTreeMap::new(),
             volatilities: BTreeMap::new(),
             caplets: BTreeMap::new(),
+            swaptions: BTreeMap::new(),
             correlations: Arc::default(),
         }))
     }
@@ -632,6 +636,89 @@ impl Market {
             )));
         }
         Ok(surface.blend(&surface.shares(self.0.as_of, date, strike)?))
+    }
+
+    /// Adds or replaces the volatilities of swaps on an index, for [`Swaption`](crate::Swaption).
+    ///
+    /// Expiries must be after the evaluation date. Those given as tenors are counted from it, on
+    /// the calendar of the index.
+    pub fn with_swaption_volatility(
+        &self,
+        index: impl Into<RateIndex>,
+        volatility: SwaptionVolatility,
+    ) -> Result<Self> {
+        let index = index.into();
+        let placed = Placed::new(volatility, self.0.as_of, index.calendar())?;
+        Ok(self.change(|m| {
+            m.swaptions.insert(index, Arc::new(placed));
+        }))
+    }
+
+    pub(crate) fn swaptions(&self, index: RateIndex) -> Option<&Placed> {
+        self.0.swaptions.get(&index).map(Arc::as_ref)
+    }
+
+    pub(crate) fn placed_swaptions(&self, index: RateIndex) -> Result<&Placed> {
+        let found = self.swaptions(index);
+        found.ok_or_else(|| Error::MissingVolatility(format!("swaps on {index}")))
+    }
+
+    /// The volatilities of swaps on an index as they were given.
+    pub fn swaption_volatility_surface(
+        &self,
+        index: impl Into<RateIndex>,
+    ) -> Result<&SwaptionVolatility> {
+        Ok(&self.placed_swaptions(index.into())?.surface)
+    }
+
+    /// The volatility of a swap rate up to an expiry, at a strike. `forward` is the forward rate
+    /// of that swap, which matters if strikes were given as distances from it.
+    pub fn swaption_volatility(
+        &self,
+        index: impl Into<RateIndex>,
+        expiry: Date,
+        length: Tenor,
+        strike: f64,
+        forward: f64,
+    ) -> Result<f64> {
+        let placed = self.placed_swaptions(index.into())?;
+        finite("strike", strike).and(finite("forward", forward))?;
+        if expiry < self.0.as_of {
+            return Err(Error::OutOfRange(format!(
+                "{expiry} is before the market date {}",
+                self.0.as_of
+            )));
+        }
+        let found = placed.locate(Lookup {
+            expiry,
+            length: swap_length(length)?,
+            strike,
+            forward,
+        })?;
+        placed.surface.blend(&found.shares)
+    }
+
+    /// Changes every volatility given for swaps on an index, in the order of
+    /// [`SwaptionVolatility::quotes`].
+    pub fn with_swaption_volatility_quotes(
+        &self,
+        index: impl Into<RateIndex>,
+        quotes: &[f64],
+    ) -> Result<Self> {
+        let index = index.into();
+        let old = self.swaption_volatility_surface(index)?.clone();
+        self.with_swaption_volatility(index, old.with_quotes(quotes)?)
+    }
+
+    /// Adds the same amount to every volatility given for swaps on an index.
+    pub fn with_swaption_volatility_shift(
+        &self,
+        index: impl Into<RateIndex>,
+        shift: f64,
+    ) -> Result<Self> {
+        let index = index.into();
+        let old = self.swaption_volatility_surface(index)?.clone();
+        self.with_swaption_volatility(index, old.with_shift(shift)?)
     }
 
     /// Sets the correlation between two underlyings, such as shares, indices or

@@ -17,7 +17,7 @@
 //!
 //! It prices overnight indexed swaps in EUR, USD, GBP, JPY, CHF and CAD,
 //! EURIBOR swaps, bonds, deposits, forward rate agreements and futures, on one or
-//! several curves, caps and floors, and European, American, Bermudan, digital, touch, barrier,
+//! several curves, caps, floors and swaptions, and European, American, Bermudan, digital, touch, barrier,
 //! Asian and lookback options and variance swaps on shares, indices and currencies, with
 //! volatility by expiry, strike or delta. Options can also depend on several underlyings,
 //! or be paid in another currency at a fixed rate. A [`Heston`] model gives prices a
@@ -119,6 +119,8 @@ mod simulation;
 mod smile;
 mod spec;
 mod swap;
+mod swaption;
+mod swaption_volatility;
 mod swing;
 mod term_swap;
 mod underlying;
@@ -163,6 +165,8 @@ pub use simulation::{MonteCarloEngine, SimulatedGreeks, SimulatedValue};
 pub use smile::{Butterfly, DeltaSmile};
 pub use spec::{CurveInput, CurveSpec, OisCurve, TermCurve};
 pub use swap::{OvernightSwap, Side};
+pub use swaption::{RateSwap, Swaption, SwaptionEngine, SwaptionSettlement, SwaptionValue};
+pub use swaption_volatility::{SwaptionExpiry, SwaptionStrike, SwaptionVolatility};
 pub use term_swap::{TermSwap, TermSwapValue};
 pub use underlying::Underlying;
 pub use variance_swap::{VarianceSwap, VarianceSwapEngine};
@@ -221,6 +225,9 @@ const _: () = {
     shared::<CapFloor>();
     shared::<CapFloorValue>();
     shared::<CapletVolatility>();
+    shared::<Swaption>();
+    shared::<SwaptionValue>();
+    shared::<SwaptionVolatility>();
     shared::<FxPair>();
     shared::<DeltaSmile>();
     shared::<Arbitrage>();

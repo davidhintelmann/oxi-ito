@@ -95,4 +95,8 @@ links to each source and to the code.
 | Quotes for caps that no volatility fits | An error, or a volatility of zero if you ask for it | An error that names the quote. Doubtful quotes can be listed | `bad_quotes_are_errors`, `unusual_quotes_are_reported_and_used` |
 | Volatilities of caps on overnight rates | Quotes and solved volatilities act over the same time | Quotes hold until the end of each period, and solved volatilities fall during it. Both can be changed | `caps_return_their_quotes` |
 | Implied volatility of caps and floors | Brent's method or Newton's between bounds that you give | Found without bounds. A price that no volatility gives is an error | `quantlib_implied_volatility` in caps.rs |
+| Volatilities of swap rates beyond the outer strikes | Straight lines go on in a cube, and before its first expiry | The same as at the nearest quote | `volatility_follows_expiry_and_length` in swaptions.rs |
+| Curve risks of swaptions with a smile | None exact | Exact, including that a volatility quoted by distance from the forward rate moves with it | `sensitivities_match_differences` in swaptions.rs |
+| Delta of swaptions settled by the par yield | Holds the annuity fixed | Includes that the annuity depends on the swap rate | `quantlib_vega_and_delta` in swaptions.rs |
+| Forward premium of swaptions | Paid on the expiry date | Paid when the swap starts | `relations_hold` in swaptions.rs |
 | Root finders for curves, yields and spreads | Brent and Newton variants | Independent methods; roots agree within tolerance | `bootstrap_matches_quantlib`, `yields_match_quantlib` |
