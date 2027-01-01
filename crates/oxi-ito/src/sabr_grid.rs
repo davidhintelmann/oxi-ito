@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Independent implementation, from P. Hagan and D. Kumar, "Arbitrage Free SABR" (2013), and for the
-// steps in time J. Lawson and D. Swayne, "A simple efficient algorithm for the solution of heat
-// conduction problems" (1976), in the form given by F. Le Floc'h and G. Kennedy, "Finite difference
-// techniques for arbitrage-free SABR" (2017).
+// Independent implementation, from P. Hagan and D. Kumar, "Arbitrage Free SABR" (2013), and
+// F. Le Floc'h and G. Kennedy, "Finite difference techniques for arbitrage-free SABR" (2017), for the
+// cells and the steps in time, which are those of J. Lawson and D. Swayne (1976).
 
 //! Distribution of a rate in the SABR model.
 
@@ -13,12 +12,13 @@ use oxi_ito_math::Real;
 use crate::sabr::{Parameters, power_distance, stretch};
 use crate::{Error, Result};
 
-/// Standard deviations on each side of the forward rate.
-const WIDTH: f64 = 6.0;
+/// Standard deviations on each side of the forward rate. The first that works is used, because the
+/// highest rates of some models are beyond all numbers. Le Floc'h and Kennedy use 4.
+const WIDTHS: [f64; 4] = [6.0, 5.0, 4.0, 3.0];
 /// Cells across the grid.
 const CELLS: usize = 400;
 /// Steps in time.
-const STEPS: u32 = 40;
+const STEPS: u32 = 20;
 
 /// `(exp(x) - 1) / x`, without loss of digits near zero.
 pub(crate) fn growth<T: Real>(x: T) -> T {
@@ -77,6 +77,18 @@ fn too_wide(nu: f64, years: f64) -> Error {
     ))
 }
 
+/// The first result for the widths to try that is no error, or else the last error.
+pub(crate) fn widest<R>(of: impl Fn(f64) -> Result<R>) -> Result<R> {
+    let mut result = of(WIDTHS[0]);
+    for &sides in &WIDTHS[1..] {
+        if result.is_ok() {
+            break;
+        }
+        result = of(sides);
+    }
+    result
+}
+
 impl<T: Real> Density<T> {
     /// Limits of cells that are equally wide when measured in standard deviations, and the cell
     /// in whose middle the forward rate is. With a floor, rates end at zero.
@@ -84,9 +96,9 @@ impl<T: Real> Density<T> {
         p: &Parameters<T>,
         floor: bool,
         years: f64,
-        cells: usize,
+        (sides, cells): (f64, usize),
     ) -> Result<(Vec<T>, usize)> {
-        let reach = WIDTH * years.sqrt();
+        let reach = sides * years.sqrt();
         let nu = p.nu.value();
         // Where the rate is zero. The cells move with it, so their limits have derivatives too.
         let lowest = if !floor || p.beta.value() == 1.0 {
@@ -124,7 +136,12 @@ impl<T: Real> Density<T> {
     }
 
     pub(crate) fn new(p: &Parameters<T>, floor: bool, years: f64) -> Result<Self> {
-        let (edges, place) = Self::edges(p, floor, years, CELLS)?;
+        widest(|sides| Self::within(p, floor, years, sides))
+    }
+
+    /// The distribution up to some standard deviations from the forward rate.
+    fn within(p: &Parameters<T>, floor: bool, years: f64, sides: f64) -> Result<Self> {
+        let (edges, place) = Self::edges(p, floor, years, (sides, CELLS))?;
         let count = edges.len() - 1;
         let zero = T::from(0.0);
         let centres: Vec<T> = edges.windows(2).map(|w| (w[0] + w[1]) * 0.5).collect();
@@ -170,12 +187,19 @@ impl<T: Real> Density<T> {
         let step = years / f64::from(STEPS);
         let part = 1.0 - 0.5 * SQRT_2;
         let mut scratch = vec![zero; count];
+        // How fast each cell empties during an implicit step, and its growth until the next such
+        // step: to the second within a step, and from there to the first of the next.
+        let mut paces = Vec::with_capacity(count);
+        let mut growths = Vec::with_capacity(count);
+        for (&(speed, growing), &width) in speeds.iter().zip(&widths) {
+            let within = (growing * (part * step)).exp();
+            let between = (growing * ((1.0 - part) * step)).exp();
+            paces.push(speed * within / width * (part * step));
+            growths.push((within, between));
+        }
         // One implicit step. Returns what reaches both ends.
-        let mut advance = |masses: &mut [T], until: f64| -> (T, T) {
-            let pace = |i: usize| {
-                let (speed, growing) = speeds[i];
-                speed * (growing * until).exp() / widths[i] * (part * step)
-            };
+        let mut advance = |masses: &mut [T], paces: &[T]| -> (T, T) {
+            let pace = |i: usize| paces[i];
             // Thomas's algorithm. Off the diagonal of row i are minus pace(i - 1) gap(i) and
             // minus pace(i + 1) gap(i + 1).
             let mut before = zero;
@@ -202,12 +226,17 @@ impl<T: Real> Density<T> {
                 pace(count - 1) * masses[count - 1] * gaps[count],
             )
         };
-        for n in 0..STEPS {
-            let start = f64::from(n) * step;
+        for _ in 0..STEPS {
             let mut first = masses;
-            let one = advance(&mut first, start + part * step);
+            let one = advance(&mut first, &paces);
+            for (pace, growth) in paces.iter_mut().zip(&growths) {
+                *pace *= growth.0;
+            }
             let mut second = first.clone();
-            let two = advance(&mut second, start + 2.0 * part * step);
+            let two = advance(&mut second, &paces);
+            for (pace, growth) in paces.iter_mut().zip(&growths) {
+                *pace *= growth.1;
+            }
             // Goes on in a straight line from both to the end of the step.
             let join = |a: T, b: T| b * (SQRT_2 + 1.0) - a * SQRT_2;
             low += join(one.0, one.0 + two.0);

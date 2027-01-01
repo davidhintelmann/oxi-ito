@@ -11,7 +11,7 @@ use std::f64::consts::PI;
 use oxi_ito_math::{Curved, Dual, Real, exp, ln};
 
 use crate::error::finite;
-use crate::sabr_grid::{Density, growth};
+use crate::sabr_grid::{Density, growth, widest};
 use crate::{
     Error, OptionKind, Result, VolatilityKind, bachelier_volatility, black_volatility,
     swaption_volatility::Located,
@@ -26,7 +26,7 @@ pub enum SabrMethod {
     #[default]
     Formula,
     /// The distribution of the rate, computed on a grid. Probabilities are never negative apart
-    /// from rounding. It takes about two milliseconds for each rate.
+    /// from rounding. It takes about a millisecond for each rate.
     Grid,
 }
 
@@ -412,7 +412,7 @@ impl Sabr {
         let (base, p) = self.parameters(kind, forward);
         let normal = kind == VolatilityKind::Normal;
         let floored = self.floor(kind).is_some();
-        let edges = Density::<f64>::edges(&p, floored, years, POINTS)?.0;
+        let edges = widest(|sides| Density::<f64>::edges(&p, floored, years, (sides, POINTS)))?.0;
         // The density, and the probability to end below.
         let at = |k: f64| -> (f64, f64) {
             let k = Curved::<1>::variable(k, 0);

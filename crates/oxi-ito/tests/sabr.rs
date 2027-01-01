@@ -220,6 +220,59 @@ fn grid_matches_known_prices() {
     }
 }
 
+/// Values that Le Floc'h and Kennedy publish in "Finite difference techniques for arbitrage-free
+/// SABR": table C1, at the money, and table 1. The strike of table 1 is not given. Its prices and
+/// volatilities belong to puts at 0.8.
+#[test]
+fn grid_matches_le_floch_and_kennedy() {
+    let kind = Lognormal { shift: 0.0 };
+    let model = sabr(0.35, 0.25, 1.0, -0.1).with_method(SabrMethod::Grid);
+    let found = model.volatility(kind, 1.0, 1.0, 1.0).unwrap();
+    close(found, 0.3772716, 5e-5, "table C1");
+    let model = sabr(1.0, 0.3, 1.0, 0.9).with_method(SabrMethod::Grid);
+    let found = model.volatility(kind, 1.0, 0.8, 10.0).unwrap();
+    close(found, 1.98134, 4e-3, "table 1");
+    let price = black_price(OptionKind::Put, 1.0, 0.8, found, 10.0, 1.0).unwrap();
+    close(price, 0.79845, 3e-5, "price of table 1");
+}
+
+/// With a beta of one, rates can rise beyond all numbers within six standard deviations.
+#[test]
+fn wide_models_have_a_grid() {
+    let kind = Lognormal { shift: 0.0 };
+    // From 4000 cells and 400 steps.
+    for (model, years, expected) in [
+        (
+            sabr(0.25, 1.0, 0.6, -0.5),
+            5.0,
+            [0.349006, 0.245570, 0.280695],
+        ),
+        (
+            sabr(0.2, 1.0, 0.5, -0.3),
+            10.0,
+            [0.281861, 0.212016, 0.265511],
+        ),
+        (
+            sabr(0.2, 1.0, 0.4, 0.0),
+            30.0,
+            [0.289409, 0.260518, 0.309033],
+        ),
+    ] {
+        let model = model.with_method(SabrMethod::Grid);
+        for (strike, expected) in [0.015, 0.03, 0.08].into_iter().zip(expected) {
+            let found = model.volatility(kind, 0.03, strike, years).unwrap();
+            close(found, expected, 5e-5, &format!("{strike} after {years}"));
+        }
+        assert!((model.negative_probabilities(kind, 0.03, years).unwrap()).is_empty());
+        // Fits report them too, for the formula.
+        let formula = model.with_method(SabrMethod::Formula);
+        let smile = [0.015, 0.03, 0.045, 0.08]
+            .map(|k| (k, formula.volatility(kind, 0.03, k, years).unwrap()));
+        let fit = SabrCalibration::new(1.0).fit(kind, 0.03, years, &smile);
+        close(fit.unwrap().model().nu, model.nu, 1e-5, "nu");
+    }
+}
+
 /// How far both approximations are from the model itself, in basis points.
 #[test]
 fn methods_approximate_the_model() {
@@ -860,7 +913,7 @@ fn mistakes_are_reported() {
     let market = rates().with_caplet_volatility(Estr, caps).unwrap();
     assert!(text(free.fit_caplets(&market, Estr, None)).contains("only be fitted to one"));
     // The grid stops where the formula would go on.
-    let wild = sabr(0.05, 0.5, 9.0, 0.0).with_method(SabrMethod::Grid);
+    let wild = sabr(0.05, 0.5, 99.0, 0.0).with_method(SabrMethod::Grid);
     assert!(text(wild.volatility(Normal, 0.03, 0.03, 30.0)).contains("grid"));
 }
 

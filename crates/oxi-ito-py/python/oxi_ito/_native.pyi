@@ -2570,7 +2570,7 @@ class Sabr:
     Volatilities come from the formulas of Hagan and others. They can imply negative probabilities
     at low strikes, and lose accuracy over long times. If `grid` is true, they come from the
     distribution of the rate on a grid instead, which has no negative probabilities and takes about
-    two milliseconds for each rate.
+    a millisecond for each rate.
     """
     def __eq__(self, value: object, /) -> bool: ...
     def __ne__(self, value: object, /) -> bool: ...

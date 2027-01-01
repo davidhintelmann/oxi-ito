@@ -36,7 +36,7 @@ pub(crate) fn kind_of(kind: &str, shift: f64) -> PyResult<VolatilityKind> {
 /// Volatilities come from the formulas of Hagan and others. They can imply negative probabilities
 /// at low strikes, and lose accuracy over long times. If `grid` is true, they come from the
 /// distribution of the rate on a grid instead, which has no negative probabilities and takes about
-/// two milliseconds for each rate.
+/// a millisecond for each rate.
 #[pyclass(frozen, eq, module = "oxi_ito", from_py_object)]
 #[derive(Clone, PartialEq)]
 pub(crate) struct Sabr(pub(crate) oxi_ito::Sabr);

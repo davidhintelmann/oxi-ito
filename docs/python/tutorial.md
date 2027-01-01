@@ -416,7 +416,7 @@ print(low_rates.negative_probabilities(0.03, 15))  # lowest strike, highest stri
 ```
 
 With `grid=True`, for a model or a fit, volatilities come from the distribution of the rate instead. It has
-no such strikes and is closer to the model, but takes about two milliseconds for each rate. Over 10 years
+no such strikes and is closer to the model, but takes about a millisecond for each rate. Over 10 years
 and more, both are still some basis points off the model itself. Fitted parameters make up for that
 near the quotes, but do not use them in another model.
 
