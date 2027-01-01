@@ -11,8 +11,8 @@ and `RateFuture` are priced against it, as are caps and floors (`CapFloor`), swa
 most options by simulation, including `PathOption`, whose payoff is your own, and options on
 several underlyings that can be exercised early. `Heston` describes a price with random
 variance and, with `Jumps`, sudden moves; `Market.fit_heston` finds one for quoted
-volatilities. Rates and volatilities are decimals: 0.03
-is 3%.
+volatilities. `Sabr` does so for interest rates, with `fit_sabr`. Rates and volatilities are
+decimals: 0.03 is 3%.
 
 oxi-ito is a port of QuantLib and is not affiliated with it.
 """
@@ -46,6 +46,7 @@ from ._native import (
     EuropeanOption,
     FiniteDifferences,
     FittedQuote,
+    FittedStrike,
     FloatingRateBond,
     Fra,
     FraValue,
@@ -65,6 +66,9 @@ from ._native import (
     QuantoRisk,
     RainbowOption,
     RateFuture,
+    Sabr,
+    SabrFit,
+    SabrMarketFit,
     Schedule,
     SimulatedGreeks,
     SimulatedValue,
@@ -81,6 +85,7 @@ from ._native import (
     bachelier_volatility,
     black_price,
     black_volatility,
+    fit_sabr,
     ladder,
     price_many,
     scenarios,
@@ -109,6 +114,7 @@ __all__ = [
     "EuropeanOption",
     "FiniteDifferences",
     "FittedQuote",
+    "FittedStrike",
     "FloatingRateBond",
     "Fra",
     "FraValue",
@@ -132,6 +138,9 @@ __all__ = [
     "QuantoRisk",
     "RainbowOption",
     "RateFuture",
+    "Sabr",
+    "SabrFit",
+    "SabrMarketFit",
     "Schedule",
     "SimulatedGreeks",
     "SimulatedValue",
@@ -149,6 +158,7 @@ __all__ = [
     "bachelier_volatility",
     "black_price",
     "black_volatility",
+    "fit_sabr",
     "ladder",
     "price_many",
     "scenarios",

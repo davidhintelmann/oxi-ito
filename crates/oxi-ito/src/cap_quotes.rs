@@ -478,8 +478,8 @@ impl CapQuotes {
                 }
                 if let Some(shorter) = &shorter {
                     for period in periods.iter().filter(|p| !is_new(p)) {
-                        let shares = shorter.shares(as_of, period.date, rate)?;
-                        let volatility = shorter.blend(&shares);
+                        let found = shorter.locate(as_of, period.date, rate, f64::NAN)?;
+                        let (volatility, shares) = (found.level, found.shares);
                         let (value, vega) =
                             period.slopes(self.kind, rate, volatility, period.root)?;
                         target -= value;

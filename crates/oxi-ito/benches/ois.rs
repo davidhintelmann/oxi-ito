@@ -12,10 +12,10 @@ use oxi_ito::{
     Bond, CapFloor, CapQuotes, CapStrike, CapletVolatility, Date, DeltaConvention, DeltaSmile,
     EuropeanOption, FiniteDifferenceEngine, Heston, HestonCalibration, Instrument, Jumps, Knock,
     LookbackOption, Market, MonteCarloEngine, OptionKind, OvernightIndex::Estr, OvernightSwap,
-    PricingEngine, RainbowOption, RateLimits, Scenarios, Schedule, SpreadEngine, SpreadOption,
-    Swaption, SwaptionStrike, SwaptionVolatility, Tenor, TermIndex::Euribor6M, TermSwap,
-    Underlying, VarianceSwap, Volatility, black_price, black_volatility, ladder, price_many,
-    scenarios,
+    PricingEngine, RainbowOption, RateLimits, Sabr, SabrCalibration, SabrMethod, Scenarios,
+    Schedule, SpreadEngine, SpreadOption, Swaption, SwaptionStrike, SwaptionVolatility, Tenor,
+    TermIndex::Euribor6M, TermSwap, Underlying, VarianceSwap, Volatility, VolatilityKind,
+    black_price, black_volatility, ladder, price_many, scenarios,
 };
 
 const QUOTES: [(&str, f64); 13] = [
@@ -442,6 +442,22 @@ fn benches(c: &mut Criterion) {
             })
         },
     );
+    let model = Sabr::new(0.035, 0.5, 0.4, -0.2)
+        .and_then(|m| m.with_shift(0.02))
+        .unwrap();
+    c.bench_function("SABR volatility by formula", |b| {
+        b.iter(|| (black_box(model).volatility(VolatilityKind::Normal, 0.025, 0.035, 5.0)).unwrap())
+    });
+    let grid = model.with_method(SabrMethod::Grid);
+    c.bench_function("SABR volatility on a grid", |b| {
+        b.iter(|| (black_box(grid).volatility(VolatilityKind::Normal, 0.025, 0.035, 5.0)).unwrap())
+    });
+    let smile = [0.0, 0.01, 0.02, 0.025, 0.03, 0.04, 0.06]
+        .map(|k| (k, 0.0075 + 0.9 * (k - 0.022) * (k - 0.022)));
+    let calibration = SabrCalibration::new(0.5).with_shift(0.02);
+    c.bench_function("fit a SABR model to 7 quotes", |b| {
+        b.iter(|| (calibration.fit(VolatilityKind::Normal, 0.025, 5.0, black_box(&smile))).unwrap())
+    });
     // 70 quotes: 10 lengths with 7 strikes each.
     let smiles: Vec<_> = (1..=10)
         .map(|years| {

@@ -10,6 +10,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDate, PyDict};
 
 use crate::instruments::from_dates;
+use crate::sabr::Sabr;
 use crate::volatility::{pairs, strikes_of};
 use crate::{Market, invalid, label_slopes, labelled, raise, read, read_accrual, write_date};
 
@@ -24,6 +25,12 @@ impl CapletInput<'_> {
     pub(crate) fn read(&self) -> PyResult<CapletVolatility> {
         match self {
             Self::Flat(volatility) => CapletVolatility::flat(*volatility),
+            Self::Table(table) if models_of(table) => {
+                let models = pairs::<Sabr>(table)?
+                    .into_iter()
+                    .map(|(date, m)| (date, m.0));
+                CapletVolatility::by_sabr(&models.collect::<Vec<_>>())
+            }
             Self::Table(table) if strikes_of(table) => {
                 let mut smiles = Vec::new();
                 for (date, smile) in pairs::<Bound<'_, PyDict>>(table)? {
@@ -38,6 +45,23 @@ impl CapletInput<'_> {
             Self::Table(table) => CapletVolatility::by_date(&pairs(table)?),
         }
         .map_err(raise)
+    }
+}
+
+/// Whether a table holds SABR models.
+fn models_of(table: &Bound<'_, PyDict>) -> bool {
+    table.values().iter().any(|v| v.is_instance_of::<Sabr>())
+}
+
+/// What volatilities measure. The shift need not be given again for SABR models that have one.
+pub(crate) fn kind_with(
+    kind: &str,
+    shift: f64,
+    model: Option<oxi_ito::Sabr>,
+) -> PyResult<VolatilityKind> {
+    match model {
+        Some(model) if kind == "lognormal" && shift == 0.0 => read_kind(kind, model.shift),
+        _ => read_kind(kind, shift),
     }
 }
 

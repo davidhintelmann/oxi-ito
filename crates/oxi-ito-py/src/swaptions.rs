@@ -10,7 +10,8 @@ use oxi_ito::{
 use pyo3::prelude::*;
 use pyo3::types::{PyDate, PyDict};
 
-use crate::rate_options::read_kind;
+use crate::rate_options::{kind_with, read_kind};
+use crate::sabr::Sabr;
 use crate::{
     Market, OvernightSwap, TermSwap, invalid, label_slopes, labelled, raise, read, read_date,
     write_date,
@@ -36,10 +37,7 @@ fn read_strike(strike: &Bound<'_, PyAny>) -> PyResult<SwaptionStrike> {
 fn read_table(table: &Bound<'_, PyDict>) -> PyResult<Rows> {
     let mut rows = Vec::with_capacity(table.len());
     for (expiry, lengths) in table.iter() {
-        let expiry = match expiry.cast::<PyDate>() {
-            Ok(date) => SwaptionExpiry::On(read_date(date)?),
-            Err(_) => SwaptionExpiry::After(read(&expiry.extract::<String>()?)?),
-        };
+        let expiry = read_expiry(&expiry)?;
         let mut row = Vec::new();
         for (length, smile) in lengths.cast::<PyDict>()?.iter() {
             let smile = if let Ok(smile) = smile.cast::<PyDict>() {
@@ -57,6 +55,34 @@ fn read_table(table: &Bound<'_, PyDict>) -> PyResult<Rows> {
     Ok(rows)
 }
 
+/// SABR models by expiry and length of the swap. None if the table has volatilities instead.
+#[allow(clippy::type_complexity)]
+fn read_models(
+    table: &Bound<'_, PyDict>,
+) -> PyResult<Option<Vec<(SwaptionExpiry, Vec<(Tenor, oxi_ito::Sabr)>)>>> {
+    let mut rows = Vec::with_capacity(table.len());
+    for (expiry, lengths) in table.iter() {
+        let lengths = lengths.cast::<PyDict>()?;
+        if !lengths.values().iter().any(|v| v.is_instance_of::<Sabr>()) {
+            return Ok(None);
+        }
+        let mut row = Vec::with_capacity(lengths.len());
+        for (length, model) in lengths.iter() {
+            let model: Sabr = model.extract().map_err(PyErr::from)?;
+            row.push((read(&length.extract::<String>()?)?, model.0));
+        }
+        rows.push((read_expiry(&expiry)?, row));
+    }
+    Ok(Some(rows))
+}
+
+fn read_expiry(expiry: &Bound<'_, PyAny>) -> PyResult<SwaptionExpiry> {
+    match expiry.cast::<PyDate>() {
+        Ok(date) => Ok(SwaptionExpiry::On(read_date(date)?)),
+        Err(_) => Ok(SwaptionExpiry::After(read(&expiry.extract::<String>()?)?)),
+    }
+}
+
 impl SwaptionInput<'_> {
     pub(crate) fn read(
         &self,
@@ -67,11 +93,15 @@ impl SwaptionInput<'_> {
     ) -> PyResult<SwaptionVolatility> {
         let volatility = match self {
             Self::Flat(volatility) => SwaptionVolatility::flat(*volatility),
-            Self::Table(table) => SwaptionVolatility::by_strike(&read_table(table)?),
+            Self::Table(table) => match read_models(table)? {
+                Some(models) => SwaptionVolatility::by_sabr(&models),
+                None => SwaptionVolatility::by_strike(&read_table(table)?),
+            },
         };
-        let kind = read_kind(kind, shift)?;
-        let volatility = volatility
-            .and_then(|v| v.with_kind(kind))
+        let volatility = volatility.map_err(raise)?;
+        let model = volatility.sabr_models().first().map(|m| m.2);
+        let kind = kind_with(kind, shift, model)?;
+        let volatility = (volatility.with_kind(kind))
             .and_then(|v| v.with_day_count(day_count.parse()?))
             .map_err(raise)?;
         match smiles {

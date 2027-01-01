@@ -32,7 +32,8 @@ REPLACEMENTS = [
      "quotes: Mapping[str, float] | Mapping[str, float | Mapping[Any, float]],", 1),
     (f"SupportsFloat | SupportsIndex | {NUMBERS} | None", "float | Sequence[float] | None", 2),
     ("volatility: SupportsFloat | SupportsIndex | dict, *, smiles: dict | None",
-     "volatility: float | Mapping[Any, Mapping[str, float | Mapping[Any, float]]], *, "
+     "volatility: float | Mapping[Any, Mapping[str, float | Mapping[Any, float]]] | "
+     "Mapping[Any, Mapping[str, Sabr]], *, "
      "smiles: Mapping[Any, Mapping[str, Mapping[Any, float]]] | None", 1),
     ("quotes: dict", "quotes: dict[str, float]", 2),
     ("convexity: dict", "convexity: dict[str, float]", 2),
@@ -47,7 +48,12 @@ REPLACEMENTS = [
      "limits: Mapping[str, float | tuple[float, float]] | None = None", 1),
     ("start: Heston | None = None, strikes: dict | None = None",
      "start: Heston | None = None, strikes: Mapping[date, Sequence[float]] | None = None", 1),
-    (") -> dict:", ") -> dict[str, float]:", 52),
+    ("strikes: SupportsGetItem[int, SupportsFloat | SupportsIndex]",
+     "strikes: Sequence[float] | npt.NDArray[np.float64]", 1),
+    ("def fit_sabr(volatilities: Mapping,", "def fit_sabr(volatilities: Mapping[float, float],", 1),
+    ("weights: Any | None = None, grid", "weights: str | Sequence[float] | None = None, grid", 3),
+    ("def smiles(self, /) -> dict:", "def smiles(self, /) -> dict[str, SabrFit]:", 1),
+    (") -> dict:", ") -> dict[str, float]:", 53),
     # A dictionary of numbers is no dictionary of `SupportsFloat`, but it is such a mapping.
     ("volatility_strikes: dict[str, SupportsFloat | SupportsIndex]",
      "volatility_strikes: Mapping[str, float]", 4),
@@ -66,7 +72,8 @@ REPLACEMENTS = [
      "volatility: float | dict[date, float] | dict[date, dict[float, float]] | "
      "Heston | Callable[[float, float], float]", 1),
     ("volatility: SupportsFloat | SupportsIndex | dict,",
-     "volatility: float | dict[date, float] | dict[date, dict[float, float]],", 1),
+     "volatility: float | dict[date, float] | dict[date, dict[float, float]] | "
+     "dict[date, Sabr],", 1),
     ("def black_price(kind: Any, forward: Any, strike: Any, volatility: Any, years: Any, "
      "discount: Any | None",
      "def black_price(kind: npt.ArrayLike, forward: npt.ArrayLike, strike: npt.ArrayLike, "

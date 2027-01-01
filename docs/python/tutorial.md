@@ -113,10 +113,11 @@ futures (`"FUT-2026-06"`, quoted as a price):
 start = date(2026, 3, 16)
 euros = (
     oi.Market(start)
-    .with_ois_curve("ESTR", {"1Y": 0.0201, "5Y": 0.0229, "10Y": 0.0256}, payment_lag=1)
+    .with_ois_curve("ESTR", {"1Y": 0.0201, "5Y": 0.0229, "10Y": 0.0256, "20Y": 0.0272}, payment_lag=1)
     .with_term_curve(
         "EURIBOR-6M",
-        {"DEP-6M": 0.0213, "FRA-1X7": 0.0214, "2Y": 0.0223, "5Y": 0.0245, "10Y": 0.0271},
+        {"DEP-6M": 0.0213, "FRA-1X7": 0.0214, "2Y": 0.0223, "5Y": 0.0245, "10Y": 0.0271,
+         "20Y": 0.0285},
         discount_curve="ESTR",
     )
 )
@@ -374,6 +375,50 @@ the volatility of a quoted one, discount it first:
 premium = value.forward_premium * swaps.discount("ESTR", payer.start)
 print(payer.implied_volatility(swaps, premium))
 ```
+
+## Model smiles with SABR
+
+Quotes cover a few strikes. A SABR model draws a smooth smile through them, with four numbers: `alpha`
+for its level, `nu` for its bend, `rho` for its tilt, and `beta`, which you choose. Fit one to a smile:
+
+```python
+quotes = {0.005: 0.0083, 0.015: 0.0076, 0.025: 0.0074, 0.035: 0.0077, 0.05: 0.0087}
+fit = oi.fit_sabr(quotes, forward=0.026, years=5, beta=0.5, shift=0.03)
+print(fit.model, fit.largest_error)
+print(fit.model.smile(0.026, [0.01, 0.02, 0.03], 5))
+```
+
+Rates in the model cannot fall below `-shift`. With `beta=0` and normal volatilities there is no lower
+limit.
+
+Fit all smiles of a market, and price with the models:
+
+```python
+fitted = smiling.fit_sabr_swaptions("EURIBOR-6M", beta=0.5, shift=0.03, discount_curve="ESTR")
+for swap_name, report in fitted.smiles.items():
+    print(swap_name, report.model, report.largest_error)
+print(payer.price(fitted.market).npv)
+```
+
+Quotes at the money are returned exactly. `fit_sabr_caps` does the same for caps. You can also give
+models of your own to `with_swaption_volatility` and `with_caplet_volatility`, in place of numbers.
+Sensitivities to volatility quotes are then those to `ALPHA`, `NU`, `RHO`, and `SHIFT`, which is
+added to every volatility.
+
+The formula behind SABR volatilities is an approximation. At low strikes and over long times it can
+imply that some rates have a probability below zero, which would allow arbitrage. Each report says where.
+A narrow range just above the lowest possible rate is usual, and matters only for strikes near it. In
+this example the range is wide:
+
+```python
+low_rates = oi.Sabr(alpha=0.033, beta=0.5, nu=0.35, rho=-0.2)
+print(low_rates.negative_probabilities(0.03, 15))  # lowest strike, highest strike, probability
+```
+
+With `grid=True`, for a model or a fit, volatilities come from the distribution of the rate instead. It has
+no such strikes and is closer to the model, but takes about two milliseconds for each rate. Over 10 years
+and more, both are still some basis points off the model itself. Fitted parameters make up for that
+near the quotes, but do not use them in another model.
 
 ## Price options
 

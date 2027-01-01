@@ -156,7 +156,7 @@ fn solved_volatilities_match_quantlib() {
         if let Some(solved) = case["solved"].as_array() {
             for node in solved {
                 for (&strike, expected) in strikes.iter().zip(list(&node[1])) {
-                    let found = market.caplet_volatility(Euribor6M, date(&node[0]), strike);
+                    let found = market.caplet_volatility(Euribor6M, date(&node[0]), strike, 0.02);
                     let what = format!("{name} {} {strike}", node[0]);
                     close(found.unwrap(), num(expected), 1e-9, &what);
                     compared += 1;
@@ -234,7 +234,7 @@ fn volatility_is_level_between_caps() {
         .iter()
         .map(|c| {
             market
-                .caplet_volatility(Euribor3M, c.last_fixing, 0.03)
+                .caplet_volatility(Euribor3M, c.last_fixing, 0.03, c.forward)
                 .unwrap()
         })
         .collect();
@@ -246,7 +246,9 @@ fn volatility_is_level_between_caps() {
     // Halfway along the ramp between the third and the fourth period.
     let (a, b) = (caplets[2].last_fixing, caplets[3].last_fixing);
     let middle = a.add_days((b.unix_days() - a.unix_days()) / 2).unwrap();
-    let between = market.caplet_volatility(Euribor3M, middle, 0.03).unwrap();
+    let between = market
+        .caplet_volatility(Euribor3M, middle, 0.03, 0.02)
+        .unwrap();
     close(between, (found[0] + found[3]) / 2.0, 3e-5, "ramp");
 }
 

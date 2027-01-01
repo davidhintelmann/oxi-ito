@@ -99,4 +99,9 @@ links to each source and to the code.
 | Curve risks of swaptions with a smile | None exact | Exact, including that a volatility quoted by distance from the forward rate moves with it | `sensitivities_match_differences` in swaptions.rs |
 | Delta of swaptions settled by the par yield | Holds the annuity fixed | Includes that the annuity depends on the swap rate | `quantlib_vega_and_delta` in swaptions.rs |
 | Forward premium of swaptions | Paid on the expiry date | Paid when the swap starts | `relations_hold` in swaptions.rs |
+| SABR formula without a volatility above zero | Returns zero or less | An error that names the strike | `formulas_match_quantlib` in sabr.rs |
+| Normal SABR volatilities with a beta of zero | Rates must be above zero, or need a shift | Rates can be negative | `normal_models_allow_negative_rates` in sabr.rs |
+| SABR without arbitrage | P. Doust's formula with a table of probabilities | The grid of Hagan and Kumar, with cells of one width in standard deviations | `grid_matches_known_prices`, `grid_has_no_arbitrage` in sabr.rs |
+| Calibration of SABR models | Quasi-random restarts, with derivatives by small moves | A few fixed starts, exact derivatives, and a report with strikes of negative probability | `quantlib_smile_is_found_again` in sabr.rs |
+| SABR models for swaptions | Beta can differ from swap to swap. Corrections to the quotes at the money are interpolated | One beta for an index. Alpha is solved for every quote at the money | `swaption_market_is_fitted` in sabr.rs |
 | Root finders for curves, yields and spreads | Brent and Newton variants | Independent methods; roots agree within tolerance | `bootstrap_matches_quantlib`, `yields_match_quantlib` |

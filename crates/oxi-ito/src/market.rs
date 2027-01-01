@@ -620,12 +620,14 @@ impl Market {
     }
 
     /// The volatility of the rate of one period, at a strike. [`CapletVolatility`] says which date
-    /// of the period to give.
+    /// of the period to give. `forward` is the forward rate of the period, which matters for
+    /// [`Sabr`](crate::Sabr) models only.
     pub fn caplet_volatility(
         &self,
         index: impl Into<RateIndex>,
         date: Date,
         strike: f64,
+        forward: f64,
     ) -> Result<f64> {
         let surface = self.caplet_volatility_surface(index)?;
         finite("strike", strike)?;
@@ -635,7 +637,8 @@ impl Market {
                 self.0.as_of
             )));
         }
-        Ok(surface.blend(&surface.shares(self.0.as_of, date, strike)?))
+        let found = surface.locate(self.0.as_of, date, strike, forward)?;
+        Ok(found.level)
     }
 
     /// Adds or replaces the volatilities of swaps on an index, for [`Swaption`](crate::Swaption).
@@ -672,7 +675,7 @@ impl Market {
     }
 
     /// The volatility of a swap rate up to an expiry, at a strike. `forward` is the forward rate
-    /// of that swap, which matters if strikes were given as distances from it.
+    /// of that swap, which matters if strikes were given as distances from it, and for SABR models.
     pub fn swaption_volatility(
         &self,
         index: impl Into<RateIndex>,
@@ -695,7 +698,7 @@ impl Market {
             strike,
             forward,
         })?;
-        placed.surface.blend(&found.shares)
+        Ok(found.level)
     }
 
     /// Changes every volatility given for swaps on an index, in the order of

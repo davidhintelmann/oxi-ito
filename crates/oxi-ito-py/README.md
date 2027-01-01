@@ -30,5 +30,5 @@ Pricing releases the GIL, and every object can be shared between threads.
 **Status:** pre-alpha. It prices overnight indexed swaps in EUR, USD, GBP, JPY,
 CHF and CAD, EURIBOR swaps, caps, floors and swaptions, bonds, deposits, forward rate agreements and futures, on
 several curves at once, and European, American, barrier, Asian, basket and other options on
-shares and currencies, with volatility smiles, local volatility, Heston models, payoffs written
+shares and currencies, with volatility smiles, SABR models, local volatility, Heston models, payoffs written
 in Python and simulation.
