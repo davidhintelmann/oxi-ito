@@ -9,10 +9,10 @@ use std::hint::black_box;
 use criterion::{Criterion, criterion_group, criterion_main};
 use oxi_ito::{
     AmericanOption, AsianEngine, AsianOption, Barrier, BarrierOption, BasketOption, BermudanOption,
-    Bond, CapFloor, CapletVolatility, Date, DeltaConvention, DeltaSmile, EuropeanOption,
-    FiniteDifferenceEngine, Heston, HestonCalibration, Instrument, Jumps, Knock, LookbackOption,
-    Market, MonteCarloEngine, OptionKind, OvernightIndex::Estr, OvernightSwap, PricingEngine,
-    RainbowOption, RateLimits, Scenarios, Schedule, SpreadEngine, SpreadOption,
+    Bond, CapFloor, CapQuotes, CapStrike, CapletVolatility, Date, DeltaConvention, DeltaSmile,
+    EuropeanOption, FiniteDifferenceEngine, Heston, HestonCalibration, Instrument, Jumps, Knock,
+    LookbackOption, Market, MonteCarloEngine, OptionKind, OvernightIndex::Estr, OvernightSwap,
+    PricingEngine, RainbowOption, RateLimits, Scenarios, Schedule, SpreadEngine, SpreadOption,
     TermIndex::Euribor6M, TermSwap, Underlying, VarianceSwap, Volatility, black_price,
     black_volatility, ladder, price_many, scenarios,
 };
@@ -404,6 +404,36 @@ fn benches(c: &mut Criterion) {
     });
     c.bench_function("10-year cap: curve sensitivities", |b| {
         b.iter(|| cap.quote_sensitivities(black_box(&rates), "ESTR").unwrap())
+    });
+    // 70 quotes: 10 lengths with 7 strikes each.
+    let smiles: Vec<_> = (1..=10)
+        .map(|years| {
+            let strikes = (1..=7).map(|k| {
+                let strike = 0.007 * f64::from(k);
+                let volatility = 0.008 + 0.1 * (strike - 0.027).abs();
+                (CapStrike::Rate(strike), volatility)
+            });
+            (format!("{years}Y").parse().unwrap(), strikes.collect())
+        })
+        .collect();
+    let quotes = CapQuotes::by_strike(index, &smiles)
+        .unwrap()
+        .with_discount_curve("ESTR");
+    let quoted = rates.with_cap_quotes(quotes).unwrap();
+    quoted
+        .curve("ESTR")
+        .and(quoted.curve("EURIBOR-6M"))
+        .unwrap();
+    let values: Vec<f64> = (quoted.caplet_volatility_quotes(index).unwrap().iter())
+        .map(|q| q.1)
+        .collect();
+    c.bench_function("solve 70 quotes for whole caps", |b| {
+        b.iter(|| {
+            let market = quoted
+                .with_caplet_volatility_quotes(index, black_box(&values))
+                .unwrap();
+            market.unusual_cap_quotes(index).unwrap().len()
+        })
     });
 
     c.bench_function("Black's formula", |b| {

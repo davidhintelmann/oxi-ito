@@ -173,6 +173,7 @@ and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
 |---|---|---|
 | Options on rates that can be negative | [bachelier.rs](../crates/oxi-ito/src/bachelier.rs) | L. Bachelier, ["Théorie de la spéculation"](http://www.numdam.org/item/ASENS_1900_3_17__21_0/), Annales scientifiques de l'École Normale Supérieure 17 (1900). The solver for volatility is original to oxi-ito |
 | Volatility of averaged overnight rates | [caplet_volatility.rs](../crates/oxi-ito/src/caplet_volatility.rs) | A. Lyashenko and F. Mercurio, ["Looking Forward to Backward-Looking Rates"](https://www.deriscope.com/docs/Lyashenko_Mercurio_2019.pdf) (2019), section 6.3, which gives the same variance, also for a period under way |
+| Volatilities of single periods from quotes for whole caps | [cap_quotes.rs](../crates/oxi-ito/src/cap_quotes.rs) | ["What Can Go Wrong During Caplet Stripping?"](https://arxiv.org/html/2605.05140v2) (2026): level volatilities joined by straight lines, quotes that hold until the end of each period, and total variance as a check of quotes. Its table 2 is a test. A. Backwell and J. Hayes, ["Expected and Unexpected Jumps in the Overnight Rate"](https://papers.ssrn.com/sol3/papers.cfm?abstract_id=3989108) (2022): volatility truly falls after meetings of a central bank, so unusual quotes are kept |
 | Conventions of caps on overnight rates | [cap_floor.rs](../crates/oxi-ito/src/cap_floor.rs) | ["What Can Go Wrong During Caplet Stripping?"](https://arxiv.org/html/2605.05140v2) (2026), sections 1 and 2, for caps on SOFR: options on every period including the first, payment typically 2 business days late, and quotes for whole caps that ignore the fall of volatility. A. Lesniewski, [lecture 5](https://mfe.baruch.cuny.edu/wp-content/uploads/2019/12/IRC_Lecture5_2019.pdf) (2019), for term rates: the first period is left out unless the start is forward. A [survey of 15 dealers](https://www.bankofengland.co.uk/-/media/boe/files/markets/benchmarks/rfr/statement-working-group-srfrr-swaption-caps-floor.pdf) published by the Bank of England (2020), for SONIA: most prefer one option on the compounded rate of each period, periods of 3 months, and ACT/365 |
 | Payment delays of overnight swaps, for caps that match them | [cap_floor.rs](../crates/oxi-ito/src/cap_floor.rs) | €STR 1 business day: [CME](https://cmegroup.com/market-data/files/cme-eurstr-ois-clearing-and-eonia-ois-conversion.pdf) (2021), page 4. CORRA 1, SONIA 0, SARON 2 and TONA 2: [Clarus](https://www.clarusft.com/ois-swap-nuances/) |
 | Loans on CORRA, for caps and floors that hedge them | [cap_floor.rs](../crates/oxi-ito/src/cap_floor.rs) | Bank of Canada, [recommended terms](https://www.bankofcanada.ca/wp-content/uploads/2021/11/recommended-terms-for-CORRA-based-loans-nov-2021.pdf) (2021): `lookback=5` without observation shift and no payment delay. Floors apply to each daily rate, which is not available here |
@@ -313,9 +314,15 @@ and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
   If you have them, compare them with `calibrate` in
   [grid.rs](../crates/oxi-ito/src/grid.rs).
 - [ ] For caps on overnight rates, that quotes ignore the fall of volatility during each period, and
-  that the first period has an option, rest on one paper about SOFR. Nothing was found for other
-  currencies, nor payment delays of their caps rather than swaps. Check with a quote of yours and
-  its price, in [cap_floor.rs](../crates/oxi-ito/src/cap_floor.rs). All of these can be changed.
+  that the first period has an option, rest on one paper about SOFR. Nothing was found for €STR,
+  SONIA, SARON, TONA and CORRA, nor payment delays of their caps rather than swaps. One real quote
+  with its price settles this for a currency:
+  [how to check](#check-a-quote-for-a-cap-on-overnight-rates).
+- [ ] Volatilities of single periods are level between the ends of two caps, and an unusual quote is
+  one whose periods have 1.5 times the volatility of those before and after, or less than both
+  divided by 1.5. That threshold is a choice of oxi-ito, in
+  [cap_quotes.rs](../crates/oxi-ito/src/cap_quotes.rs). It finds both quotes that the paper on
+  stripping doubts, where the paper uses a statistical test.
 - [ ] The full papers were not read. The American method follows QuantLib's code. For
   daily watching, only the shift of the barrier (0.5826 of a day's standard deviation) was
   confirmed, from search results; counting weekdays and using the true level on the last
@@ -323,6 +330,52 @@ and `delta_convention`, in [fx.rs](../crates/oxi-ito/src/fx.rs).
   If you have the papers, compare them with
   [american.rs](../crates/oxi-ito/src/american.rs) and
   [barrier.rs](../crates/oxi-ito/src/barrier.rs).
+
+#### Check a quote for a cap on overnight rates
+
+**What is not known.** For €STR, SONIA, SARON, TONA and CORRA, no public source says
+
+- whether a quoted volatility holds until the end of each period, as documented for SOFR, or falls as
+  the rates become known;
+- whether the first period has an option;
+- how many business days after each period a cap pays.
+
+**What you need.** One real cap, with all of these from the same source at the same time:
+
+- its quoted volatility, and whether it is normal or lognormal;
+- its price paid at the start, for a known notional;
+- currency, strike, trade date, start date, length, and length of the periods;
+- whether the first period is included, and the payment delay, if the source says so;
+- quotes of overnight swaps on that day, or at least the rate at the money and the curve used for
+  discounting.
+
+Caps of 1 to 3 years show the difference best. Examples in articles or from chatbots do not help, as
+their prices are often made up. An indicative quote from a dealer, the confirmation of a trade, or the
+pricing screen for caps in Bloomberg or LSEG would do.
+
+**How to tell.** Calculate the volatility from the price in both ways, and see which one is the quote:
+
+```python
+market = oi.Market(trade_date).with_ois_curve("SONIA", {"1Y": ..., "3Y": ...})
+cap = oi.CapFloor.from_tenor("3Y", index="SONIA", trade_date=trade_date, cap=strike)
+print(cap.implied_volatility(market, price))                        # holds until the end
+print(cap.implied_volatility(market, price, whole_periods=False))   # falls during each period
+```
+
+The answers are far apart. For a cap over 3 years on SONIA at the money, with rates of 3.85% and a
+volatility of 85 basis points, prices in basis points of the notional are:
+
+| Volatility | First period left out | First period included |
+| --- | --- | --- |
+| Falls during each period | 104.8 | 107.2 |
+| Holds until the end of each period | 111.1 | 115.4 |
+
+If neither fits, try `first_period=False` and other values of `payment_lag`. The delay changes the price
+by about 0.01% for each day, so read it from the source instead.
+
+**What to change.** Nothing in the code for your own use: pass `falling_quotes=True`, `first_period` or
+`payment_lag` to `Market.with_cap_quotes`. Please add what you found, with its source and date, to the
+table above, so that the defaults can follow.
 
 ## QuantLib
 
@@ -345,9 +398,11 @@ source file names its originals and their authors.
 | [interpolation.rs](../crates/oxi-ito-math/src/interpolation.rs) | [cubicinterpolation.hpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/math/interpolations/cubicinterpolation.hpp) |
 | [early_exercise.rs](../crates/oxi-ito/src/early_exercise.rs) | [qdfpamericanengine.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/pricingengines/vanilla/qdfpamericanengine.cpp), [qdplusamericanengine.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/pricingengines/vanilla/qdplusamericanengine.cpp) |
 | [cap_floor.rs](../crates/oxi-ito/src/cap_floor.rs) | [capfloor.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/instruments/capfloor.cpp), [makecapfloor.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/instruments/makecapfloor.cpp), [blackcapfloorengine.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/pricingengines/capfloor/blackcapfloorengine.cpp), [bacheliercapfloorengine.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/pricingengines/capfloor/bacheliercapfloorengine.cpp), [blackovernightindexedcouponpricer.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/cashflows/blackovernightindexedcouponpricer.cpp) |
+| [cap_quotes.rs](../crates/oxi-ito/src/cap_quotes.rs) | [optionletstripper.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/termstructures/volatility/optionlet/optionletstripper.cpp), [optionletstripper1.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/termstructures/volatility/optionlet/optionletstripper1.cpp) |
 | [caplet_volatility.rs](../crates/oxi-ito/src/caplet_volatility.rs) | [strippedoptionletadapter.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/termstructures/volatility/optionlet/strippedoptionletadapter.cpp), [blackovernightindexedcouponpricer.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/cashflows/blackovernightindexedcouponpricer.cpp) |
 | [engine.rs](../crates/oxi-ito/src/engine.rs) | [discountingswapengine.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/ql/pricingengines/swap/discountingswapengine.cpp) |
 | [quantlib.rs](../crates/oxi-ito/tests/quantlib.rs) | [overnightindexedswap.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/overnightindexedswap.cpp) |
+| [cap_quotes.rs](../crates/oxi-ito/tests/cap_quotes.rs) | [optionletstripper.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/optionletstripper.cpp) |
 | [caps.rs](../crates/oxi-ito/tests/caps.rs) | [capfloor.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/capfloor.cpp) |
 | [fx_delta.rs](../crates/oxi-ito/tests/fx_delta.rs) | [blackdeltacalculator.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/blackdeltacalculator.cpp) |
 | [american.rs](../crates/oxi-ito/tests/american.rs) | [americanoption.cpp](https://github.com/lballabio/QuantLib/blob/v1.44.1/test-suite/americanoption.cpp) |

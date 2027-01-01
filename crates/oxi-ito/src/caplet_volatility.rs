@@ -35,7 +35,7 @@ pub enum VolatilityKind {
 }
 
 impl VolatilityKind {
-    fn check(self) -> Result<Self> {
+    pub(crate) fn check(self) -> Result<Self> {
         if let Self::Lognormal { shift } = self
             && !(shift >= 0.0 && shift.is_finite())
         {

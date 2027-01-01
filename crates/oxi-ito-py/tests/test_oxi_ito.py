@@ -2,6 +2,7 @@
 """Tests of the Python surface, including comparison with QuantLib."""
 
 import json
+import math
 import pathlib
 import re
 import subprocess
@@ -2045,6 +2046,97 @@ def test_caps_and_floors():
     curve = base.with_ois_curve("SOFR", {"1Y": 0.036, "3Y": 0.034})
     curve = curve.with_caplet_volatility("SOFR", 0.008)
     assert set(floor.quote_sensitivities(curve, "SOFR")) == {"1Y", "3Y"}
+
+
+def test_quotes_for_whole_caps():
+    data = json.loads((ROOT / "fixtures/cap_quotes.json").read_text())["data"]
+    for case in data["cases"][:4]:  # those with the same rate everywhere
+        today = date.fromisoformat(case["as_of"])
+        market = oi.Market(today)
+        for name, nodes in case["curves"].items():
+            last = date.fromisoformat(nodes[-1][0])
+            market = market.with_flat_curve(name, -math.log(nodes[-1][1]) / (last - today).days * 365)
+        smiles = {t: dict(zip(case["strikes"], r)) for t, r in zip(case["tenors"], case["quotes"])}
+        kind = "normal" if case["kind"] == "normal" else "lognormal"
+        market = market.with_cap_quotes(
+            "EURIBOR-6M", smiles, kind=kind, shift=case["shift"], discount_curve="DISCOUNT"
+        )
+        for tenor, prices in zip(case["tenors"], case["prices"]):
+            caps = [
+                oi.CapFloor.from_tenor(tenor, index="EURIBOR-6M", trade_date=today, cap=strike,
+                                       discount_curve="DISCOUNT")
+                for strike in case["strikes"]
+            ]
+            assert oi.price_many(caps, market) == pytest.approx(prices, abs=1e-13)
+
+    # On overnight rates, with quotes at the money.
+    today = date(2026, 3, 16)
+    base = oi.Market(today).with_ois_curve("SOFR", {"1Y": 0.037, "6Y": 0.036})
+    given = {"1Y": 0.0070, "2Y": {"atm": 0.0080, 0.03: 0.0084}, "5Y": 0.0086}
+    market = base.with_cap_quotes("SOFR", given, payment_lag=2)
+    quotes = market.caplet_volatility_quotes("SOFR")
+    assert quotes == {"1Y ATM": 0.0070, "2Y ATM": 0.0080, "2Y 0.03": 0.0084, "5Y ATM": 0.0086}
+    assert market.unusual_cap_quotes("SOFR") == []
+    solved = market.caplet_volatilities("SOFR")
+    assert list(solved)[0].startswith("2026-03-1") and len(solved) == 8
+
+    def cap(strike):
+        return oi.CapFloor.from_tenor(
+            "5Y", index="SOFR", trade_date=today, cap=strike, notional=1e6, payment_lag=2
+        )
+
+    option = cap(cap(0.03).price(market).fair_rate)
+    value = option.price(market)
+    assert option.implied_volatility(market, value.npv) == pytest.approx(0.0086, abs=1e-12)
+    slopes = option.volatility_sensitivities(market)
+    assert list(slopes) == list(quotes)
+    assert abs(slopes["1Y ATM"]) < 1e-6 * slopes["5Y ATM"]  # other caps hardly matter to it
+    moved = market.with_caplet_volatility_shift("SOFR", 1e-4)
+    assert option.implied_volatility(moved, option.price(moved).npv) == pytest.approx(0.0087)
+    falling = base.with_cap_quotes("SOFR", given, payment_lag=2, falling_quotes=True)
+    assert option.price(falling).npv < value.npv
+
+    doubtful = base.with_cap_quotes("SOFR", {"1Y": 0.008, "2Y": 0.005, "3Y": 0.008})
+    found = doubtful.unusual_cap_quotes("SOFR")
+    assert ("2Y ATM", "falling variance") in found and ("2Y ATM", "jump") in found
+    impossible = base.with_cap_quotes("SOFR", {"1Y": 0.02, "2Y": 0.001})
+    with pytest.raises(oi.InvalidInputError, match="SOFR 2Y ATM quote is too low"):
+        option.price(impossible)
+    with pytest.raises(oi.InvalidInputError, match="must be a number or"):
+        base.with_cap_quotes("SOFR", {"1Y": {"3%": 0.008}})
+    with pytest.raises(oi.InvalidInputError, match="lengths must increase"):
+        base.with_cap_quotes("SOFR", {"2Y": 0.008, "1Y": 0.008})
+
+
+def test_strikes_by_period():
+    data = json.loads((ROOT / "fixtures/cap_quotes.json").read_text())["data"]["changing"]
+    market = oi.Market(date.fromisoformat(data["as_of"]))
+    market = market.with_flat_curve("EURIBOR-6M", data["rate"])
+    market = market.with_caplet_volatility("EURIBOR-6M", data["volatility"])
+
+    def option(**strikes):
+        return oi.CapFloor.from_tenor(
+            data["tenor"], index="EURIBOR-6M", start=date.fromisoformat(data["start"]),
+            notional=data["notional"], **strikes,
+        )
+
+    caps, floors = data["caps"], data["floors"]
+    for name, strikes in (
+        ("cap", {"cap": caps}),
+        ("floor", {"floor": floors}),
+        ("collar", {"cap": caps, "floor": floors}),
+    ):
+        assert option(**strikes).price(market).npv == pytest.approx(data[name], abs=1e-7)
+    assert "strikes by period" in repr(option(cap=caps))
+    mixed = option(cap=caps, floor=0.01).price(market).npv
+    same = option(cap=caps).price(market).npv - option(floor=0.01).price(market).npv
+    assert mixed == pytest.approx(same)
+    with pytest.raises(oi.InvalidInputError, match="strikes for 6 periods, got 5"):
+        option(cap=caps[1:])
+    with pytest.raises(oi.InvalidInputError, match="6 strikes for the cap and 5"):
+        option(cap=caps, floor=floors[1:])
+    with pytest.raises(oi.InvalidInputError, match="no strikes"):
+        option(cap=[])
 
 
 def test_caps_report_mistakes():

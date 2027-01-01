@@ -737,12 +737,13 @@ class CapFloor:
     """
     def __repr__(self, /) -> str: ...
     @staticmethod
-    def from_tenor(tenor: str, *, index: str, cap: SupportsFloat | SupportsIndex | None = None, floor: SupportsFloat | SupportsIndex | None = None, trade_date: date | None = None, start: date | None = None, notional: SupportsFloat | SupportsIndex = 1.0, first_period: bool | None = None, discount_curve: str | None = None, step: str | None = None, payment_lag: SupportsIndex = 0, averaging: str = "compounded", lookback: SupportsIndex = 0, lockout: SupportsIndex = 0, observation_shift: bool = False) -> CapFloor:
+    def from_tenor(tenor: str, *, index: str, cap: float | Sequence[float] | None = None, floor: float | Sequence[float] | None = None, trade_date: date | None = None, start: date | None = None, notional: SupportsFloat | SupportsIndex = 1.0, first_period: bool | None = None, discount_curve: str | None = None, step: str | None = None, payment_lag: SupportsIndex = 0, averaging: str = "compounded", lookback: SupportsIndex = 0, lockout: SupportsIndex = 0, observation_shift: bool = False) -> CapFloor:
         """
         Create a cap, a floor or a collar from its length.
 
         Give `cap`, `floor` or both, which are strikes. With both, the cap is bought and the floor
-        sold. A negative `notional` means the opposite trade.
+        sold. A negative `notional` means the opposite trade. A list gives each period its own
+        strike, in the order of `periods`.
 
         Give either `trade_date`, for a start on the usual spot date, or an explicit `start`.
         `first_period` says whether the first period has an option. If left out, it has one, except
@@ -788,7 +789,9 @@ class CapFloor:
         """
     def volatility_sensitivities(self, /, market: Market) -> dict[str, float]:
         """
-        Exact derivative of the NPV with respect to each caplet volatility quote of the index.
+        Exact derivative of the NPV with respect to each volatility given for the index, as in
+        `Market.caplet_volatility_quotes`. They are those of whole caps after
+        `Market.with_cap_quotes`.
         """
 
 @final
@@ -1648,16 +1651,21 @@ class Market:
         """
         The evaluation date.
         """
+    def caplet_volatilities(self, /, index: str) -> dict[str, float]:
+        """
+        Volatilities of single periods, by date and strike: those given to
+        `with_caplet_volatility`, or those solved from the quotes of `with_cap_quotes`.
+        """
     def caplet_volatility(self, /, index: str, date: date, strike: SupportsFloat | SupportsIndex) -> float:
         """
         The caplet volatility of an index on a date, at a strike.
         """
     def caplet_volatility_quotes(self, /, index: str) -> dict[str, float]:
         """
-        Caplet volatilities of an index, by label, in the order they were given.
+        The volatilities given for an index, by label, in the order they were given.
 
         Labels are "VOL" for a single volatility, or the date, followed by the strike if there are
-        any.
+        any. For quotes of whole caps, they are the length and the strike, such as "5Y ATM".
         """
     def correlation(self, /, first: str, second: str) -> float:
         """
@@ -1743,6 +1751,16 @@ class Market:
         """
         Names of the underlyings, in alphabetical order.
         """
+    def unusual_cap_quotes(self, /, index: str) -> list[tuple[str, str]]:
+        """
+        Quotes for whole caps that differ so much from those of the next lengths that they may be
+        mistaken. All of them are used nevertheless.
+
+        Each comes with a reason: "falling variance" if its square times the length of the cap is
+        less than for the next shorter one, or "jump" if the periods that the cap adds have over
+        1.5 times the volatility of both those before and those after, or less than both divided
+        by 1.5. Volatility can truly differ that much, such as around a meeting of a central bank.
+        """
     def volatility(self, /, underlying: str, expiry: date, strike: SupportsFloat | SupportsIndex | None = None) -> float:
         """
         The volatility of an underlying up to an expiry date, at a strike or, without
@@ -1773,6 +1791,25 @@ class Market:
         exactly as they are. Compare `volatility_quotes` before and after to see what
         moved: a large change often means that a quote is old or wrong.
         """
+    def with_cap_quotes(self, /, index: str, quotes: Mapping[str, float] | Mapping[str, float | Mapping[Any, float]], *, kind: str = "normal", shift: SupportsFloat | SupportsIndex = 0.0, day_count: str = "ACT/365F", extrapolate: bool = False, whole_periods: bool = False, falling_quotes: bool = False, first_period: bool | None = None, discount_curve: str | None = None, step: str | None = None, payment_lag: SupportsIndex = 0, averaging: str = "compounded", lookback: SupportsIndex = 0, lockout: SupportsIndex = 0, observation_shift: bool = False) -> Market:
+        """
+        Add or replace the volatilities of the rates of an index, from quotes for whole caps.
+
+        Markets quote one volatility for all periods of a cap. Those of single periods, which a
+        `CapFloor` needs, are solved from them on first use, and again after a change of a curve.
+
+        `quotes` is a dictionary by length, such as `{"1Y": 0.0062, "2Y": 0.0071}` for volatilities
+        at the money, or of dictionaries by strike, where "ATM" can stand for the strike at the
+        money. The periods that a cap has beyond the next shorter one share one volatility.
+
+        `kind`, `shift`, `day_count`, `extrapolate` and `whole_periods` work as in
+        `with_caplet_volatility`. For averages of overnight rates, quotes themselves hold until the
+        last fixing of each period, unless `falling_quotes` is true. Whether that is right in every
+        currency is not certain: see "Please check by hand" on the page of sources.
+
+        Other arguments describe the quoted caps, which start on the usual spot date, and work as
+        in `CapFloor.from_tenor`.
+        """
     def with_caplet_volatility(self, /, index: str, volatility: float | dict[date, float] | dict[date, dict[float, float]], *, kind: str = "normal", shift: SupportsFloat | SupportsIndex = 0.0, day_count: str = "ACT/365F", extrapolate: bool = False, whole_periods: bool = False) -> Market:
         """
         Add or change the volatilities of the rates of an index, one period at a time.
@@ -1793,12 +1830,12 @@ class Market:
         """
     def with_caplet_volatility_quotes(self, /, index: str, values: Sequence[float] | npt.NDArray[np.float64]) -> Market:
         """
-        Change every caplet volatility of an index. Values follow the order of
+        Change every volatility given for an index. Values follow the order of
         `caplet_volatility_quotes(index)`.
         """
     def with_caplet_volatility_shift(self, /, index: str, shift: SupportsFloat | SupportsIndex) -> Market:
         """
-        Add the same amount to every caplet volatility of an index.
+        Add the same amount to every volatility given for an index.
         """
     def with_correlation(self, /, first: str, second: str, value: SupportsFloat | SupportsIndex) -> Market:
         """

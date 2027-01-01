@@ -1782,6 +1782,155 @@ def caps_and_floors():
             "overnight": overnight, "formula": formula}
 
 
+def cap_quotes():
+    """Volatilities of single periods from quotes for whole caps, and strikes that change."""
+    day_count = ql.Actual365Fixed()
+    ql.IborCoupon.createIndexedCoupons()
+    smooth = ["1Y", "18M", "2Y", "30M", "3Y", "42M", "4Y", "54M", "5Y"]
+    # From QuantLib's test-suite/optionletstripper.cpp, which also has the curves below.
+    tenors = ["1Y", "18M", "2Y", "3Y", "4Y", "5Y", "6Y", "7Y", "8Y", "9Y", "10Y", "12Y", "15Y",
+              "20Y", "25Y", "30Y"]
+    lognormal = (
+        "28.7 27.4 25.6 24.5 22.7 14.8  9.6  9.0 11.0 13.9 16.6 19.0 21.4 "
+        "30.3 25.8 22.0 20.3 19.0 15.3 12.6 11.8 14.7 16.5 18.0 19.2 21.2 "
+        "30.3 25.7 21.6 19.6 18.2 15.4 13.4 12.7 14.9 16.6 18.0 19.2 21.2 "
+        "30.5 26.6 22.6 20.3 19.0 16.7 15.1 14.4 16.0 17.2 18.3 19.3 20.9 "
+        "29.4 26.1 21.6 20.1 19.0 17.1 15.8 15.1 16.3 17.2 18.1 18.8 20.1 "
+        "27.6 24.8 21.2 19.9 18.9 17.2 16.0 15.5 16.2 17.0 17.7 18.3 19.5 "
+        "26.0 23.7 21.0 19.8 18.8 17.2 16.1 15.6 16.1 16.7 17.3 17.9 19.0 "
+        "25.0 23.1 20.8 19.6 18.7 17.2 16.2 15.6 16.0 16.5 17.0 17.5 18.5 "
+        "24.4 22.6 20.6 19.5 18.6 17.1 16.1 15.6 15.8 16.2 16.6 17.1 18.0 "
+        "23.9 22.2 20.4 19.3 18.5 17.0 16.0 15.5 15.6 15.9 16.3 16.8 17.7 "
+        "23.5 21.9 20.2 19.2 18.3 16.9 15.9 15.4 15.4 15.6 16.0 16.4 17.3 "
+        "22.7 21.2 19.7 18.7 17.9 16.6 15.6 15.1 14.9 15.0 15.3 15.7 16.5 "
+        "22.0 20.6 19.2 18.3 17.5 16.2 15.3 14.7 14.4 14.4 14.7 15.1 15.8 "
+        "21.1 19.7 18.5 17.6 16.8 15.6 14.7 14.2 13.8 13.8 14.0 14.4 15.1 "
+        "20.4 19.2 18.0 17.1 16.4 15.2 14.3 13.8 13.4 13.4 13.7 14.0 14.8 "
+        "20.0 18.7 17.6 16.7 16.0 14.8 14.0 13.5 13.1 13.2 13.5 13.9 14.6")
+    # The last of the third row is 2.68 there, which makes the cap worth less than the shorter one.
+    normal = (
+        "0.49 0.39 0.34 0.31 0.34 0.37 0.50 0.75 0.99 1.21 1.64 2.44 4.29 "
+        "0.44 0.36 0.33 0.31 0.33 0.35 0.45 0.65 0.83 1.00 1.32 1.93 3.30 "
+        "0.40 0.35 0.33 0.31 0.33 0.34 0.41 0.55 0.69 0.82 1.08 1.56 2.70 "
+        "0.42 0.39 0.38 0.37 0.38 0.39 0.43 0.54 0.64 0.74 0.94 1.31 2.18 "
+        "0.46 0.43 0.42 0.41 0.42 0.43 0.47 0.56 0.66 0.75 0.93 1.28 2.07 "
+        "0.49 0.47 0.46 0.45 0.46 0.47 0.51 0.59 0.68 0.76 0.93 1.25 1.99 "
+        "0.51 0.49 0.49 0.48 0.49 0.50 0.54 0.62 0.70 0.78 0.94 1.24 1.94 "
+        "0.52 0.51 0.51 0.51 0.52 0.53 0.56 0.63 0.71 0.79 0.94 1.23 1.89 "
+        "0.53 0.52 0.52 0.52 0.53 0.54 0.57 0.65 0.72 0.79 0.94 1.21 1.83 "
+        "0.55 0.54 0.54 0.54 0.55 0.56 0.59 0.66 0.72 0.79 0.91 1.15 1.71 "
+        "0.56 0.56 0.56 0.56 0.57 0.58 0.61 0.67 0.72 0.78 0.89 1.09 1.59 "
+        "0.59 0.58 0.58 0.59 0.59 0.60 0.63 0.68 0.73 0.78 0.86 1.03 1.45 "
+        "0.61 0.61 0.61 0.61 0.62 0.62 0.64 0.69 0.73 0.77 0.85 1.02 1.44 "
+        "0.62 0.62 0.63 0.63 0.64 0.64 0.65 0.69 0.72 0.76 0.82 0.96 1.32 "
+        "0.62 0.63 0.63 0.63 0.65 0.66 0.66 0.68 0.72 0.74 0.80 0.93 1.25 "
+        "0.62 0.62 0.62 0.62 0.66 0.67 0.67 0.67 0.72 0.72 0.78 0.90 1.25")
+    discounting = {
+        42124: -0.00292, 42129: -0.00292, 42143: -0.001441, 42221: -0.00117, 42254: -0.001204,
+        42282: -0.001212, 42313: -0.001223, 42345: -0.001236, 42374: -0.001221, 42405: -0.001238,
+        42465: -0.001262, 42495: -0.00125, 42587: -0.001256, 42681: -0.001233, 42772: -0.00118,
+        42860: -0.001108, 43227: -0.000619, 43956: 0.000833, 44321: 0.001617, 44686: 0.002414,
+        45051: 0.003183, 45418: 0.003883, 45782: 0.004514, 46147: 0.005074, 46512: 0.005606,
+        47609: 0.006856, 49436: 0.00813, 51263: 0.008709, 53087: 0.009136, 56739: 0.009601,
+        60392: 0.009384}
+    forwarding = {
+        42124: 0.000649, 42313: 0.000649, 42436: 0.000684, 42556: 0.000717, 42618: 0.000745,
+        42800: 0.000872, 42830: 0.000905, 42860: 0.000954, 43227: 0.001532, 43591: 0.002319,
+        43956: 0.003147, 44321: 0.003949, 44686: 0.004743, 45051: 0.00551, 45418: 0.006198,
+        45782: 0.006798, 46147: 0.007339, 46512: 0.007832, 46878: 0.008242, 47245: 0.008614,
+        47609: 0.008935, 47973: 0.009205, 48339: 0.009443, 48704: 0.009651, 49069: 0.009818,
+        49436: 0.009952, 49800: 0.010054, 50165: 0.010146, 50530: 0.010206, 50895: 0.010266,
+        51263: 0.010315, 51627: 0.010365, 51991: 0.010416, 52356: 0.010468, 52722: 0.010519,
+        53087: 0.010571, 54913: 0.010757, 56739: 0.010806, 60392: 0.010423, 64045: 0.010217}
+
+    def nodes(today, zeros):
+        """Discount factors, between which forward rates are constant here but not in QuantLib."""
+        dates = [ql.Date(d) for d in zeros]
+        return [[d.ISO(), math.exp(-r * day_count.yearFraction(today, d))]
+                for d, r in zip(dates, zeros.values())]
+
+    def table(text, scale, columns):
+        values = [round(float(v) * scale, 12) for v in text.split()]
+        return [values[i:i + columns] for i in range(0, len(values), columns)]
+
+    def bump(level, step, count):
+        """A smile whose level rises with the length of the cap."""
+        return [[round(level * (1 + 0.05 * i) + step * (abs(j - 2) - 0.3 * j), 8)
+                 for j in range(count)] for i in range(len(smooth))]
+
+    own = [0.01, 0.02, 0.03, 0.04, 0.05]
+    flat = {42124: 0.03, 64045: 0.03}
+    cases = [
+        ("normal", ql.Normal, 0.0, ql.Date(30, 4, 2015), smooth, own, bump(0.0070, 2e-4, 5), flat),
+        ("lognormal", ql.ShiftedLognormal, 0.0, ql.Date(30, 4, 2015), smooth, own,
+         bump(0.25, 0.01, 5), flat),
+        ("shifted", ql.ShiftedLognormal, 0.03, ql.Date(30, 4, 2015), smooth, own,
+         bump(0.13, 0.005, 5), flat),
+        ("lognormal", ql.ShiftedLognormal, 0.0, ql.Date(28, 10, 2013), tenors,
+         [0.015, 0.0175, 0.02, 0.0225, 0.025, 0.03, 0.035, 0.04, 0.05, 0.06, 0.07, 0.08, 0.1],
+         table(lognormal, 0.01, 13), {41575: 0.04, 64045: 0.04}),
+        ("normal", ql.Normal, 0.0, ql.Date(30, 4, 2015), tenors,
+         [-0.005, -0.0025, -0.00125, 0.0, 0.00125, 0.0025, 0.005, 0.01, 0.015, 0.02, 0.03, 0.05,
+          0.1], table(normal, 0.01, 13), forwarding),
+    ]
+    result = []
+    for kind, code, shift, today, lengths, strikes, rows, zeros in cases:
+        ql.Settings.instance().evaluationDate = today
+        discount = discounting if zeros is forwarding else zeros
+        curves = {}
+        for name, rates in (("EURIBOR-6M", zeros), ("DISCOUNT", discount)):
+            points = nodes(today, rates)
+            curve = ql.DiscountCurve([ql.Date(d) for d in rates], [p[1] for p in points], day_count)
+            curves[name] = (points, ql.YieldTermStructureHandle(curve))
+        index = ql.Euribor6M(curves["EURIBOR-6M"][1])
+        index.clearFixings()
+        pay = curves["DISCOUNT"][1]
+        engine = ql.BachelierCapFloorEngine if code == ql.Normal else ql.BlackCapFloorEngine
+        case = {"as_of": today.ISO(), "kind": kind, "shift": shift, "tenors": lengths,
+                "strikes": strikes, "quotes": rows,
+                "curves": {n: c[0] for n, c in curves.items()}, "prices": []}
+        for tenor, row in zip(lengths, rows):
+            prices = []
+            for strike, quote in zip(strikes, row):
+                cap = ql.MakeCapFloor(ql.CapFloor.Cap, ql.Period(tenor), index, strike)
+                cap = ql.as_capfloor(cap) if hasattr(ql, "as_capfloor") else cap
+                volatility = ql.QuoteHandle(ql.SimpleQuote(quote))
+                cap.setPricingEngine(
+                    engine(pay, volatility) if code == ql.Normal
+                    else engine(pay, volatility, day_count, shift))
+                prices.append(cap.NPV())
+            case["prices"].append(prices)
+        if lengths is smooth:
+            surface = ql.CapFloorTermVolSurface(0, TARGET, ql.Following,
+                                                [ql.Period(t) for t in lengths], strikes,
+                                                ql.Matrix(rows), day_count)
+            stripper = ql.OptionletStripper1(surface, index, ql.nullDouble(), 1e-14, 1000, pay,
+                                             code, shift)
+            case["solved"] = [[d.ISO(), list(stripper.optionletVolatilities(i))]
+                              for i, d in enumerate(stripper.optionletFixingDates())]
+        result.append(case)
+
+    # Strikes that change, with the flat volatility of the first case.
+    today = ql.Date(30, 4, 2015)
+    ql.Settings.instance().evaluationDate = today
+    curve = ql.YieldTermStructureHandle(ql.FlatForward(today, 0.03, day_count))
+    index = ql.Euribor6M(curve)
+    start = ql.Date(5, 5, 2015)
+    mf = ql.ModifiedFollowing
+    schedule = ql.Schedule(start, ql.Date(5, 5, 2018), index.tenor(), TARGET, mf, mf,
+                           ql.DateGeneration.Backward, False)
+    leg = ql.IborLeg([1e6], schedule, index, index.dayCounter(), mf)
+    caps, floors = [0.03, 0.031, 0.033, 0.036, 0.04, 0.045], [0.01, 0.01, 0.015, 0.02, 0.02, 0.025]
+    changing = {"as_of": today.ISO(), "start": start.ISO(), "tenor": "3Y", "rate": 0.03,
+                "volatility": 0.008, "notional": 1e6, "caps": caps, "floors": floors}
+    for name, option in (("cap", ql.Cap(leg, caps)), ("floor", ql.Floor(leg, floors)),
+                         ("collar", ql.Collar(leg, caps, floors))):
+        option.setPricingEngine(ql.BachelierCapFloorEngine(
+            curve, ql.QuoteHandle(ql.SimpleQuote(0.008))))
+        changing[name] = option.NPV()
+    return {"cases": result, "changing": changing}
+
+
 def close(a, b):
     """Compare nested JSON values, allowing tiny numeric noise."""
     if isinstance(a, dict) and isinstance(b, dict):
@@ -1803,7 +1952,7 @@ def main():
                   volatility_surfaces, digital_and_barrier_options, american_options,
                   finite_differences, averages_and_extremes, several_underlyings, simulated,
                   early_exercise, heston, heston_paths, local_heston, calibration, sobol,
-                  caps_and_floors):
+                  caps_and_floors, cap_quotes):
         path = OUT / f"{build.__name__}.json"
         data = {"quantlib_version": ql.__version__, "script": "tools/generate_fixtures.py",
                 "data": build()}
