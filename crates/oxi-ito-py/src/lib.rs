@@ -9,6 +9,7 @@ mod calibration;
 mod instruments;
 mod options;
 mod rate_options;
+mod sabr;
 mod simulation;
 mod swaptions;
 mod volatility;
@@ -170,6 +171,8 @@ mod _native {
     };
     #[pymodule_export]
     use super::rate_options::{CapFloor, CapFloorValue, CapletValue};
+    #[pymodule_export]
+    use super::sabr::{FittedStrike, Sabr, SabrFit, SabrMarketFit, fit_sabr};
     #[pymodule_export]
     use super::simulation::{MonteCarlo, PathOption, SimulatedGreeks, SimulatedValue};
     #[pymodule_export]
@@ -890,9 +893,14 @@ impl Market {
     /// dates and strikes, volatility follows straight lines. It stays the same before the first
     /// date and beyond the outer strikes, and after the last date if `extrapolate` is true.
     ///
+    /// A dictionary by date can also hold a `Sabr` model for each. Volatilities then depend on the
+    /// forward rate too. Between dates, parameters follow straight lines, for which the models need
+    /// the same `beta`, `shift` and `grid`.
+    ///
     /// `kind` is "normal", for absolute moves, where 0.008 is 80 basis points in a year; or
     /// "lognormal", for relative moves, where 0.2 is 20%. `shift` is added to rates and strikes of
-    /// lognormal volatilities, so that rates down to `-shift` are possible.
+    /// lognormal volatilities, so that rates down to `-shift` are possible. It is that of `Sabr`
+    /// models unless given.
     ///
     /// For averages of overnight rates, volatilities are those of the rate for a period before it
     /// begins, dates are those of its first fixing, and during the period the volatility falls to
@@ -912,8 +920,10 @@ impl Market {
         whole_periods: bool,
     ) -> PyResult<Self> {
         let index: RateIndex = index.parse().map_err(raise)?;
-        let kind = rate_options::read_kind(kind, shift)?;
-        let mut volatility = (volatility.read()?.with_kind(kind))
+        let volatility = volatility.read()?;
+        let model = volatility.sabr_models().first().map(|m| m.1);
+        let kind = rate_options::kind_with(kind, shift, model)?;
+        let mut volatility = (volatility.with_kind(kind))
             .and_then(|v| v.with_day_count(day_count.parse()?))
             .map_err(raise)?;
         if extrapolate {
@@ -1032,22 +1042,28 @@ impl Market {
         labelled(py, surface.map_err(raise)?.quotes())
     }
 
-    /// The caplet volatility of an index on a date, at a strike.
+    /// The caplet volatility of an index on a date, at a strike. If it comes from a `Sabr` model, give
+    /// the `forward` rate too.
+    #[pyo3(signature = (index, date, strike, forward=None))]
     fn caplet_volatility(
         &self,
         index: &str,
         date: &Bound<'_, PyDate>,
         strike: f64,
+        forward: Option<f64>,
     ) -> PyResult<f64> {
         let index: RateIndex = index.parse().map_err(raise)?;
-        let found = self.0.caplet_volatility(index, read_date(date)?, strike);
+        let forward = forward.unwrap_or(f64::NAN);
+        let found = (self.0).caplet_volatility(index, read_date(date)?, strike, forward);
         found.map_err(raise)
     }
 
     /// The volatilities given for an index, by label, in the order they were given.
     ///
     /// Labels are "VOL" for a single volatility, or the date, followed by the strike if there are
-    /// any. For quotes of whole caps, they are the length and the strike, such as "5Y ATM".
+    /// any. For quotes of whole caps, they are the length and the strike, such as "5Y ATM". For `Sabr`
+    /// models, they are the date and "ALPHA", "NU" or "RHO", and a last one, "SHIFT", which is added
+    /// to every volatility.
     fn caplet_volatility_quotes<'py>(
         &self,
         py: Python<'py>,
@@ -1083,6 +1099,9 @@ impl Market {
     /// `smiles` is for volatilities given at the money. It has the same form, for fewer swaps if
     /// you like, and says how far volatilities at other strikes lie above the one at the money:
     /// `{"1Y": {"10Y": {"ATM-50": 0.0003, "ATM+50": 0.0002}}}`.
+    ///
+    /// Instead of volatilities, every swap can have a `Sabr` model. Their parameters then follow
+    /// straight lines, for which the models need the same `beta`, `shift` and `grid`.
     ///
     /// Between expiries, lengths and strikes, volatility follows straight lines. It stays the same
     /// before the first expiry, below the shortest length and beyond the outer strikes, and if
@@ -1134,7 +1153,8 @@ impl Market {
     /// The volatilities given for swaps on an index, by label, in the order they were given.
     ///
     /// Labels are "VOL" for a single volatility, or expiry, length and strike, such as
-    /// "5Y 10Y ATM". Those of `smiles` come last and end in "SMILE".
+    /// "5Y 10Y ATM". Those of `smiles` come last and end in "SMILE". For `Sabr` models, they are such
+    /// as "5Y 10Y ALPHA", and a last one, "SHIFT", is added to every volatility.
     fn swaption_volatility_quotes<'py>(
         &self,
         py: Python<'py>,
@@ -1159,6 +1179,72 @@ impl Market {
         let index: RateIndex = index.parse().map_err(raise)?;
         let market = self.0.with_swaption_volatility_shift(index, shift);
         market.map(Self).map_err(raise)
+    }
+
+    /// Fit a `Sabr` model for each date to the smiles of single periods that the market holds for an
+    /// index.
+    ///
+    /// They come from `with_caplet_volatility` or from quotes for whole caps. Models replace those
+    /// quotes and no longer follow them. `beta` and `grid` work as in `Sabr`, and `weights` and
+    /// `exact_at_the_money` as in `fit_sabr`, with a list of weights for all smiles together.
+    /// `shift` is that of lognormal volatilities, or zero, unless given. On overnight rates, forward
+    /// rates are those of periods of three months, unless `period` is another length.
+    ///
+    /// The result holds the market with the models, and a report for each smile.
+    #[pyo3(signature = (index, *, beta=0.5, shift=None, exact_at_the_money=false, weights=None,
+        grid=false, period=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn fit_sabr_caps(
+        &self,
+        py: Python<'_>,
+        index: &str,
+        beta: f64,
+        shift: Option<f64>,
+        exact_at_the_money: bool,
+        weights: Option<&Bound<'_, PyAny>>,
+        grid: bool,
+        period: Option<&str>,
+    ) -> PyResult<sabr::SabrMarketFit> {
+        let terms = sabr::Terms {
+            beta,
+            shift,
+            exact: exact_at_the_money,
+            weights,
+            grid,
+        };
+        sabr::fit_caps(self, py, index, &terms, period)
+    }
+
+    /// Fit a `Sabr` model to the smile of each swap that the market holds volatilities for.
+    ///
+    /// If volatilities were given at the money and as `smiles`, models are fitted to the swaps that
+    /// have a smile, and return their quote at the money exactly. For all others, `nu` and `rho`
+    /// follow straight lines between those, and `alpha` comes from the quote at the money.
+    ///
+    /// Arguments work as in `fit_sabr_caps`. Forward swap rates discount on the index's own curve
+    /// unless `discount_curve` names another.
+    #[pyo3(signature = (index, *, beta=0.5, shift=None, exact_at_the_money=false, weights=None,
+        grid=false, discount_curve=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn fit_sabr_swaptions(
+        &self,
+        py: Python<'_>,
+        index: &str,
+        beta: f64,
+        shift: Option<f64>,
+        exact_at_the_money: bool,
+        weights: Option<&Bound<'_, PyAny>>,
+        grid: bool,
+        discount_curve: Option<&str>,
+    ) -> PyResult<sabr::SabrMarketFit> {
+        let terms = sabr::Terms {
+            beta,
+            shift,
+            exact: exact_at_the_money,
+            weights,
+            grid,
+        };
+        sabr::fit_swaptions(self, py, index, &terms, discount_curve)
     }
 
     /// Change one volatility quote. `volatility_quotes` lists the labels.

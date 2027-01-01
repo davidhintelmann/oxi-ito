@@ -4,7 +4,8 @@
 Usage: python tools/generate_fixtures.py [--check]
 
 With --check, compare against the committed files instead of writing them.
-Numbers may differ by 1e-12 relative, which allows for platform libm changes.
+Numbers may differ by 1e-12 relative, which allows for platform libm changes. Those in
+LOOSER may differ by more.
 """
 
 import json
@@ -2039,14 +2040,143 @@ def swaptions():
             "offsets": offsets, "surfaces": surfaces, "cases": cases}
 
 
-def close(a, b):
+def sabr_on_a_grid(forward, years, alpha, beta, nu, rho, strikes, cells=9000, steps=100):
+    """Out-of-the-money options in the equation of Hagan and Kumar, "Arbitrage Free SABR" (2013).
+
+    Their own scheme: cells of one width in the rate and Crank-Nicolson, after a few implicit
+    steps. It is independent of oxi-ito, whose cells have one width in standard deviations.
+    """
+    rest = 1 - beta
+    angle = nu / 2 * 5 * math.sqrt(years)
+    away = 2 / nu * math.sinh(angle) * (math.cosh(angle) + rho * math.sinh(angle)) * alpha
+    top = (forward**rest + rest * away) ** (1 / rest)
+    place = round(forward / (top / cells) + 0.5)
+    width = forward / (place - 0.5)
+    middles = [(i + 0.5) * width for i in range(cells)]
+    speeds, growths = [], []
+    for x in middles:
+        y = (x**rest - forward**rest) / (alpha * rest)
+        size = (alpha * x**beta) ** 2 * (1 + 2 * rho * nu * y + (nu * y) ** 2)
+        same = abs(x - forward) < 1e-9 * forward
+        slope = beta * forward ** (beta - 1) if same else (x**beta - forward**beta) / (x - forward)
+        speeds.append(size / 2 / width**2)
+        growths.append(rho * nu * alpha * slope)
+    mass = [0.0] * cells
+    mass[place - 1] = 1.0
+    low = high = now = 0.0
+    step = years / steps
+    for length, part in [(step / 2, 1.0)] * 4 + [(step, 0.5)] * (steps - 2):
+        old = [s * math.exp(g * now) for s, g in zip(speeds, growths)]
+        now += length
+        new = [s * math.exp(g * now) for s, g in zip(speeds, growths)]
+        # Masses vanish at both ends, half a cell beyond the outer middles.
+        def flow(pace, m):
+            p = [0.0] + [a * b for a, b in zip(pace, m)] + [0.0]
+            p[0], p[-1] = -p[1], -p[-2]
+            return p
+        p = flow(old, mass)
+        weight = length * (1 - part)
+        right = [m + weight * (p[i] - 2 * p[i + 1] + p[i + 2]) for i, m in enumerate(mass)]
+        low += weight * 2 * p[1]
+        high += weight * 2 * p[-2]
+        weight = length * part
+        scratch, before = [0.0] * cells, 0.0
+        for i in range(cells):
+            own = 1 + weight * new[i] * (3 if i in (0, cells - 1) else 2)
+            left = weight * new[i - 1] if i else 0.0
+            over = 1 / (own - left * (scratch[i - 1] if i else 0.0))
+            scratch[i] = weight * new[i + 1] * over if i + 1 < cells else 0.0
+            before = (right[i] + left * before) * over
+            right[i] = before
+        for i in range(cells - 2, -1, -1):
+            right[i] += scratch[i] * right[i + 1]
+        mass = right
+        low += weight * 2 * new[0] * mass[0]
+        high += weight * 2 * new[-1] * mass[-1]
+    result = []
+    for k in strikes:
+        up = k >= forward
+        total = high * (cells * width - k) if up else low * k
+        for x, m in zip(middles, mass):
+            near, far = x - width / 2, x + width / 2
+            a, b = (max(near, k), far) if up else (near, min(far, k))
+            if b > a:
+                total += m * (b - a) / width * abs((a + b) / 2 - k)
+        result.append(total)
+    return result
+
+
+def sabr():
+    """SABR volatilities by formula, options without volatility of volatility, and on a grid."""
+    formulas = []
+    models = [(0.035, 0.5, 0.4, -0.2, 0.0), (0.3, 0.6, 0.02, 0.01, 0.0), (0.2, 1.0, 0.5, -0.6, 0.0),
+              (0.009, 0.05, 0.35, 0.3, 0.03), (0.06, 0.7, 1.2, 0.0, 0.02), (0.04, 0.5, 0.0, 0.0, 0.01),
+              (0.02, 0.25, 0.3, -0.9, 0.03)]
+    for alpha, beta, nu, rho, shift in models:
+        for forward in (0.039, 0.012):
+            for years in (0.25, 5.0, 20.0):
+                strikes = [forward + d for d in (-0.011, -0.005, -1e-4, 0.0, 1e-7, 0.004, 0.02, 0.08)]
+                of = lambda kind: [ql.shiftedSabrVolatility(k, forward, years, alpha, beta, nu, rho,
+                                                            shift, kind) for k in strikes]
+                formulas.append({
+                    "alpha": alpha, "beta": beta, "nu": nu, "rho": rho, "shift": shift,
+                    "forward": forward, "years": years, "strikes": strikes,
+                    "normal": of(ql.Normal), "lognormal": of(ql.ShiftedLognormal)})
+    # With a constant volatility the distribution is known.
+    today = ql.Date(16, 3, 2026)
+    ql.Settings.instance().evaluationDate = today
+    free = ql.YieldTermStructureHandle(ql.FlatForward(today, 0.0, ql.Actual365Fixed()))
+    constant = []
+    for forward, alpha, beta in ((0.03, 0.05, 0.5), (0.01, 0.06, 0.5), (0.05, 0.03, 0.3),
+                                 (0.03, 0.2, 0.9)):
+        for years in (1, 10, 30):
+            strikes = [round(forward * m, 8) for m in (0.1, 0.5, 0.9, 1.0, 1.2, 2.0)]
+            values = []
+            for k in strikes:
+                kind = ql.Option.Call if k >= forward else ql.Option.Put
+                option = ql.VanillaOption(ql.PlainVanillaPayoff(kind, k),
+                                          ql.EuropeanExercise(today + 365 * years))
+                option.setPricingEngine(ql.AnalyticCEVEngine(forward, alpha, beta, free))
+                values.append(option.NPV())
+            constant.append({"forward": forward, "alpha": alpha, "beta": beta, "years": years,
+                             "strikes": strikes, "values": values})
+    grid = []
+    for forward, years, alpha, beta, nu, rho in ((1.0, 1.0, 0.35, 0.25, 1.0, -0.1),
+                                                 (0.06, 5.0, 0.033, 0.5, 0.35, -0.2),
+                                                 (0.03, 2.0, 0.08, 0.6, 0.5, 0.4)):
+        strikes = [round(forward * m, 8) for m in (0.1, 0.5, 0.9, 1.0, 1.2, 1.6)]
+        grid.append({"forward": forward, "years": years, "alpha": alpha, "beta": beta, "nu": nu,
+                     "rho": rho, "strikes": strikes,
+                     "values": sabr_on_a_grid(forward, years, alpha, beta, nu, rho, strikes)})
+    # Both methods approximate the model, which a grid in the rate and its volatility solves.
+    full = []
+    for years, nu in ((1, 0.5), (5, 0.35), (10, 0.35)):
+        alpha = 0.008 / math.sqrt(0.06)
+        strikes = [0.04, 0.06, 0.08, 0.1]
+        engine = ql.FdSabrVanillaEngine(0.06, alpha, 0.5, nu, -0.2, free, 50, 400, 60)
+        values = []
+        for k in strikes:
+            option = ql.VanillaOption(ql.PlainVanillaPayoff(ql.Option.Call, k),
+                                      ql.EuropeanExercise(today + 365 * years))
+            option.setPricingEngine(engine)
+            values.append(round(option.NPV(), 12))
+        full.append({"forward": 0.06, "years": years, "alpha": alpha, "beta": 0.5, "nu": nu,
+                     "rho": -0.2, "strikes": strikes, "values": values})
+    return {"formulas": formulas, "constant": constant, "grid": grid, "full": full}
+
+
+# QuantLib's optimiser stops at parameters that depend on the last digits of the processor's maths.
+LOOSER = {"calibration": 1e-6}
+
+
+def close(a, b, tolerance=1e-12):
     """Compare nested JSON values, allowing tiny numeric noise."""
     if isinstance(a, dict) and isinstance(b, dict):
-        return a.keys() == b.keys() and all(close(a[k], b[k]) for k in a)
+        return a.keys() == b.keys() and all(close(a[k], b[k], tolerance) for k in a)
     if isinstance(a, list) and isinstance(b, list):
-        return len(a) == len(b) and all(map(close, a, b))
+        return len(a) == len(b) and all(close(x, y, tolerance) for x, y in zip(a, b))
     if isinstance(a, float) and isinstance(b, float):
-        return math.isclose(a, b, rel_tol=1e-12, abs_tol=1e-9)
+        return math.isclose(a, b, rel_tol=tolerance, abs_tol=1e-9)
     return a == b
 
 
@@ -2060,13 +2190,14 @@ def main():
                   volatility_surfaces, digital_and_barrier_options, american_options,
                   finite_differences, averages_and_extremes, several_underlyings, simulated,
                   early_exercise, heston, heston_paths, local_heston, calibration, sobol,
-                  caps_and_floors, cap_quotes, swaptions):
+                  caps_and_floors, cap_quotes, swaptions, sabr):
         path = OUT / f"{build.__name__}.json"
         data = {"quantlib_version": ql.__version__, "script": "tools/generate_fixtures.py",
                 "data": build()}
         data = json.loads(json.dumps(data))
         if "--check" in sys.argv:
-            if not close(json.loads(path.read_text()), data):
+            tolerance = LOOSER.get(build.__name__, 1e-12)
+            if not close(json.loads(path.read_text()), data, tolerance):
                 stale.append(path.name)
         else:
             path.write_text(json.dumps(data, indent=1) + "\n")

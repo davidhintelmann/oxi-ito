@@ -27,7 +27,8 @@
 //! [`FiniteDifferenceEngine`] adds cash
 //! dividends, local volatility and payoffs of your own, and a [`MonteCarloEngine`] values
 //! options by simulation, also those on several underlyings that can be exercised early, with
-//! the same result on every platform.
+//! the same result on every platform. A [`Sabr`] model describes the smile of an interest rate,
+//! and a [`SabrCalibration`] fits it to quotes.
 //!
 //! # Usage
 //!
@@ -115,6 +116,9 @@ mod quanto;
 mod repair;
 mod rest;
 mod route;
+mod sabr;
+mod sabr_fit;
+mod sabr_grid;
 mod simulation;
 mod smile;
 mod spec;
@@ -161,6 +165,8 @@ pub use option::{BlackScholesEngine, EuropeanOption, OptionValue};
 pub use path_option::{PathOption, PathPayoff, Paths};
 pub use payoff::PayoffOption;
 pub use quanto::QuantoRisk;
+pub use sabr::{NegativeProbability, Sabr, SabrMethod};
+pub use sabr_fit::{FittedStrike, SabrCalibration, SabrFit, SabrMarketFit};
 pub use simulation::{MonteCarloEngine, SimulatedGreeks, SimulatedValue};
 pub use smile::{Butterfly, DeltaSmile};
 pub use spec::{CurveInput, CurveSpec, OisCurve, TermCurve};
@@ -228,6 +234,10 @@ const _: () = {
     shared::<Swaption>();
     shared::<SwaptionValue>();
     shared::<SwaptionVolatility>();
+    shared::<Sabr>();
+    shared::<SabrCalibration>();
+    shared::<SabrFit>();
+    shared::<SabrMarketFit>();
     shared::<FxPair>();
     shared::<DeltaSmile>();
     shared::<Arbitrage>();

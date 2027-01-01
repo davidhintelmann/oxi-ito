@@ -15,7 +15,9 @@ use crate::bachelier;
 use crate::black::{self, Slopes, black};
 use crate::curve::additive;
 use crate::error::finite;
-use crate::{Error, OptionKind, Result};
+use crate::sabr::Family;
+use crate::swaption_volatility::Located;
+use crate::{Error, OptionKind, Result, Sabr};
 use oxi_ito_math::Real;
 
 /// What a volatility of interest rates measures.
@@ -111,6 +113,7 @@ enum Shape {
     Dates(Arc<[Date]>),
     /// Strikes for each date, with the place of the first among the quotes.
     Strikes(Arc<[(Date, Vec<f64>, usize)]>),
+    Sabr(Arc<[Date]>, Family),
 }
 
 /// How uncertain an interest rate is, by the date on which it is fixed and by strike.
@@ -143,7 +146,7 @@ enum Shape {
 ///     (Date::new(2027, 9, 16)?, 0.0080),
 /// ])?;
 /// let market = Market::new(Date::new(2026, 3, 16)?).with_caplet_volatility(Euribor6M, volatility)?;
-/// let between = market.caplet_volatility(Euribor6M, Date::new(2027, 3, 18)?, 0.02)?;
+/// let between = market.caplet_volatility(Euribor6M, Date::new(2027, 3, 18)?, 0.02, 0.02)?;
 /// assert!((between - 0.0075).abs() < 1e-5);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -156,7 +159,7 @@ enum Shape {
 /// # QuantLib counterpart
 ///
 /// `ConstantOptionletVolatility` and `StrippedOptionletAdapter`, which goes on in straight lines
-/// beyond the first and last quotes.
+/// beyond the first and last quotes. `SabrSmileSection` for a model at each date.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CapletVolatility {
     shape: Shape,
@@ -166,6 +169,9 @@ pub struct CapletVolatility {
     extrapolate: bool,
     whole_periods: bool,
 }
+
+/// A date, and volatilities by strike.
+pub(crate) type DatedSmile = (Date, Vec<(f64, f64)>);
 
 /// Shares of quotes that make up a volatility.
 pub(crate) type Shares = Vec<(usize, f64)>;
@@ -239,8 +245,39 @@ impl CapletVolatility {
         Self::build(Shape::Strikes(rows.into()), quotes)
     }
 
-    /// Says what the volatilities measure.
+    /// Volatilities that follow from a [`Sabr`] model for each of several dates.
+    ///
+    /// All models need the same beta, shift and method. Between dates, their other parameters
+    /// follow straight lines. Volatilities then depend on the forward rate, and exact sensitivities
+    /// to curves include that.
+    ///
+    /// The quotes are the parameters, and a last one, `SHIFT`, that is added to every volatility.
+    pub fn by_sabr(models: &[(Date, Sabr)]) -> Result<Self> {
+        crate::volatility::check_order(models.iter().map(|m| m.0))?;
+        let (family, quotes) = Family::new(models.iter().map(|m| m.1))?;
+        let dates = models.iter().map(|m| m.0).collect();
+        let mut result = Self::build(Shape::Flat, Vec::new())?;
+        (result.shape, result.quotes) = (Shape::Sabr(dates, family), quotes.into());
+        Ok(result)
+    }
+
+    /// The SABR models by date, if [`by_sabr`](Self::by_sabr) gave them.
+    pub fn sabr_models(&self) -> Vec<(Date, Sabr)> {
+        match &self.shape {
+            Shape::Sabr(dates, family) => {
+                let models = family.models(&self.quotes);
+                dates.iter().copied().zip(models).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Says what the volatilities measure. The shift of lognormal ones must be that of SABR models,
+    /// if there are any.
     pub fn with_kind(mut self, kind: VolatilityKind) -> Result<Self> {
+        if let Shape::Sabr(_, family) = &self.shape {
+            family.check_kind(kind)?;
+        }
         self.kind = kind.check()?;
         Ok(self)
     }
@@ -273,8 +310,12 @@ impl CapletVolatility {
                 quotes.len()
             )));
         }
-        for &quote in quotes {
-            check_quote(quote)?;
+        if let Shape::Sabr(_, family) = &self.shape {
+            family.check(quotes)?;
+        } else {
+            for &quote in quotes {
+                check_quote(quote)?;
+            }
         }
         self.quotes = quotes.into();
         Ok(self)
@@ -283,7 +324,16 @@ impl CapletVolatility {
     /// Adds the same amount to every volatility.
     pub fn with_shift(self, shift: f64) -> Result<Self> {
         finite("volatility shift", shift)?;
-        let quotes: Vec<f64> = self.quotes.iter().map(|q| q + shift).collect();
+        let mut quotes = self.quotes.to_vec();
+        let count = quotes.len();
+        // SABR models have a quote for this.
+        let first = match self.shape {
+            Shape::Sabr(..) => count - 1,
+            _ => 0,
+        };
+        for quote in &mut quotes[first..] {
+            *quote += shift;
+        }
         self.with_quotes(&quotes)
     }
 
@@ -298,11 +348,12 @@ impl CapletVolatility {
     }
 
     /// The volatilities given, with a label for each: `VOL` for a single one, or the date,
-    /// followed by the strike if there are any.
+    /// followed by the strike if there are any. For SABR models see [`by_sabr`](Self::by_sabr).
     pub fn quotes(&self) -> Vec<(String, f64)> {
         let labels: Vec<String> = match &self.shape {
             Shape::Flat => vec!["VOL".to_owned()],
             Shape::Dates(dates) => dates.iter().map(Date::to_string).collect(),
+            Shape::Sabr(dates, _) => Family::labels(dates.iter().map(Date::to_string)),
             Shape::Strikes(rows) => {
                 let one = |r: &(Date, Vec<f64>, usize)| {
                     let date = r.0;
@@ -331,7 +382,7 @@ impl CapletVolatility {
     fn date(&self, i: usize) -> Option<Date> {
         match &self.shape {
             Shape::Flat => None,
-            Shape::Dates(dates) => dates.get(i).copied(),
+            Shape::Dates(dates) | Shape::Sabr(dates, _) => dates.get(i).copied(),
             Shape::Strikes(rows) => rows.get(i).map(|r| r.0),
         }
     }
@@ -340,11 +391,60 @@ impl CapletVolatility {
         self.day_count.year_fraction(from, to)
     }
 
-    /// Which quotes make up the volatility of a rate, and how much each counts.
-    pub(crate) fn shares(&self, as_of: Date, date: Date, strike: f64) -> Result<Shares> {
+    /// Whether volatilities depend on the forward rate.
+    pub(crate) fn needs_forward(&self) -> bool {
+        matches!(self.shape, Shape::Sabr(..))
+    }
+
+    /// The volatility of a rate. `forward` only matters for SABR models.
+    pub(crate) fn locate(
+        &self,
+        as_of: Date,
+        date: Date,
+        strike: f64,
+        forward: f64,
+    ) -> Result<Located> {
+        let shares = self.shares(as_of, date, strike)?;
+        if let Shape::Sabr(_, family) = &self.shape {
+            let at = (forward, strike, self.years(as_of, date).max(0.0));
+            return family.locate(&self.quotes, self.kind, &shares, at);
+        }
+        Ok(Located {
+            level: shares.iter().map(|&(i, s)| self.quotes[i] * s).sum(),
+            shares,
+            ..Located::default()
+        })
+    }
+
+    /// Smiles by strike for each date, if volatilities were given in that form.
+    pub(crate) fn smiles(&self) -> Option<Vec<DatedSmile>> {
+        let Shape::Strikes(rows) = &self.shape else {
+            return None;
+        };
+        let one = |(date, strikes, first): &(Date, Vec<f64>, usize)| {
+            let quotes = self.quotes[*first..].iter().copied();
+            (*date, strikes.iter().copied().zip(quotes).collect())
+        };
+        Some(rows.iter().map(one).collect())
+    }
+
+    /// Whether dates are those of the last fixings of averaged overnight rates.
+    pub(crate) fn has_whole_periods(&self) -> bool {
+        self.whole_periods
+    }
+
+    /// The same rules for dates, kind and time as another surface.
+    pub(crate) fn like(mut self, other: &Self) -> Result<Self> {
+        (self.day_count, self.extrapolate) = (other.day_count, other.extrapolate);
+        self.whole_periods = other.whole_periods;
+        self.with_kind(other.kind)
+    }
+
+    /// Which quotes, or SABR models, make up the volatility of a rate, and how much each counts.
+    fn shares(&self, as_of: Date, date: Date, strike: f64) -> Result<Shares> {
         let count = match &self.shape {
             Shape::Flat => return Ok(vec![(0, 1.0)]),
-            Shape::Dates(dates) => dates.len(),
+            Shape::Dates(dates) | Shape::Sabr(dates, _) => dates.len(),
             Shape::Strikes(rows) => rows.len(),
         };
         if let Some(last) = self.date(count - 1)
@@ -371,14 +471,6 @@ impl CapletVolatility {
         }
         shares.retain(|s| s.1 != 0.0);
         Ok(shares)
-    }
-
-    /// Volatility made up by [`shares`](Self::shares).
-    pub(crate) fn blend(&self, shares: &Shares) -> f64 {
-        shares
-            .iter()
-            .map(|&(i, share)| self.quotes[i] * share)
-            .sum()
     }
 
     pub(crate) fn len(&self) -> usize {

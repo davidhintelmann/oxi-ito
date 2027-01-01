@@ -54,6 +54,9 @@ oxi-ito uses its own names. Two ideas differ most:
 | `swaption.annuity()`, `swaption.atmForward()`, `swaption.vega()` | `value.annuity`, `value.forward`, `value.vega` |
 | `swaption.forwardPrice()` | `value.forward_premium`, paid when the swap starts and not at expiry |
 | `swaption.impliedVolatility(price, ...)` | `swaption.implied_volatility(market, price)` |
+| `ql.shiftedSabrVolatility(k, f, t, alpha, beta, nu, rho, shift, kind)` | `Sabr(alpha=..., beta=..., nu=..., rho=..., shift=...).volatility(f, k, t, kind="lognormal")` |
+| `ql.SABRInterpolation(...)`, `ql.SabrSmileSection(...)` | `fit_sabr({strike: volatility}, forward=f, years=t, beta=0.5)` |
+| `ql.SabrSwaptionVolatilityCube(...)` | `market.fit_sabr_swaptions("EURIBOR-6M", beta=0.5).market` |
 | `ql.bachelierBlackFormula(...)`, `ql.bachelierBlackFormulaImpliedVol(...)` | `bachelier_price(...)`, `bachelier_volatility(...)`, also for arrays |
 | `ql.Schedule(dates)` | `Schedule.from_dates(dates, step="6M")` |
 | `ql.FixedRateBond(days, 100, schedule, [0.04], dc)` | `Bond.fixed_rate(0.04, schedule, settlement_days=days)` |

@@ -113,7 +113,7 @@ fn volatilities_match_quantlib() {
             .with_caplet_volatility(Euribor6M, volatility)
             .unwrap();
         for check in list(&surface["checks"]) {
-            let found = market.caplet_volatility(Euribor6M, date(&check[0]), num(&check[1]));
+            let found = market.caplet_volatility(Euribor6M, date(&check[0]), num(&check[1]), 0.02);
             close(found.unwrap(), num(&check[2]), 1e-15, name);
         }
     }

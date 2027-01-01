@@ -285,6 +285,9 @@ impl CapFloor {
     /// Exact derivatives of the NPV with respect to each quote of a curve, at the same
     /// volatilities.
     ///
+    /// Volatilities from [`Sabr`](crate::Sabr) models move with the forward rate instead, which is
+    /// included. [`CapFloorValue::delta`] leaves it out.
+    ///
     /// These are the volatilities of single periods, also if they were solved from quotes of whole
     /// caps. A market with another curve solves them again, so its prices can change by more.
     ///
@@ -404,6 +407,16 @@ impl CapFloor {
         solve(price / self.notional, at)
     }
 
+    /// Forward rate of the first period that is not settled.
+    pub(crate) fn first_rate(&self, market: &Market) -> Result<f64> {
+        let plan = self.plan(market)?;
+        let first = plan.caplets.first();
+        let first = first.ok_or_else(|| Error::invalid("every period is settled"))?;
+        first
+            .rate
+            .value(&View::<f64>::Constant(market.curve(self.index.name())?))
+    }
+
     pub(crate) fn plan(&self, market: &Market) -> Result<Plan> {
         let as_of = market.as_of();
         let forecast = clock(market.curve(self.index.name())?);
@@ -458,14 +471,19 @@ impl CapFloor {
     /// The volatility of each option, one period after another.
     fn volatilities(&self, plan: &Plan, market: &Market) -> Result<Volatilities> {
         let as_of = market.as_of();
+        let forecast = View::<f64>::Constant(market.curve(self.index.name())?);
         let mut each = Vec::with_capacity(plan.caplets.len());
         let mut kind = VolatilityKind::default();
         for caplet in &plan.caplets {
             // The volatility need not reach rates that are known.
             let ahead = caplet.fixings.1 > as_of;
+            let mut forward = f64::NAN;
             let setting = if ahead {
                 let surface = market.caplet_volatility_surface(self.index)?;
                 kind = surface.kind();
+                if surface.needs_forward() {
+                    forward = caplet.rate.value(&forecast)?;
+                }
                 Some((surface, caplet.years(surface, market)))
             } else {
                 None
@@ -474,12 +492,14 @@ impl CapFloor {
                 each.push(match setting {
                     None => OptionVolatility::default(),
                     Some((surface, (date, years))) => {
-                        let shares = surface.shares(as_of, date, strike)?;
+                        let found = surface.locate(as_of, date, strike, forward)?;
                         let root = years.sqrt();
                         OptionVolatility {
-                            deviation: surface.blend(&shares) * root,
+                            deviation: found.level * root,
+                            slope: found.by_forward * root,
+                            forward,
                             root,
-                            shares,
+                            shares: found.shares,
                         }
                     }
                 });
@@ -502,10 +522,13 @@ impl CapFloor {
             let weight = discount.discount(caplet.pay)? * (caplet.accrual * self.notional);
             let forward = caplet.rate.value(forecast)?;
             for (option, strike, count) in caplet.limits.options() {
-                let deviation = volatility.next().map_or(0.0, |v| v.deviation);
-                let value = volatilities
-                    .kind
-                    .value(option, forward, strike, deviation.into())?;
+                let deviation = volatility.next().map_or(T::from(0.0), |v| {
+                    if v.slope == 0.0 {
+                        return T::from(v.deviation);
+                    }
+                    (forward - v.forward) * v.slope + v.deviation
+                });
+                let value = (volatilities.kind).value(option, forward, strike, deviation)?;
                 total += weight * value * count;
             }
         }
@@ -691,6 +714,9 @@ struct OptionVolatility {
     deviation: f64,
     /// The same over the volatility.
     root: f64,
+    /// Derivative of the deviation by the forward rate, and that rate.
+    slope: f64,
+    forward: f64,
     shares: Shares,
 }
 

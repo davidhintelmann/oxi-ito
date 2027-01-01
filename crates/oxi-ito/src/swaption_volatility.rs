@@ -19,7 +19,8 @@ use oxi_ito_time::{Calendar, Convention, Date, DayCount, Tenor, TimeUnit};
 use crate::caplet_volatility::{Shares, check_quote, neighbours};
 use crate::curve::additive;
 use crate::error::finite;
-use crate::{Error, Result, VolatilityKind};
+use crate::sabr::Family;
+use crate::{Error, Result, Sabr, VolatilityKind};
 
 /// When a swaption with a quoted volatility expires. See [`SwaptionVolatility`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -153,11 +154,11 @@ struct Table(Arc<[(SwaptionExpiry, Vec<Smile>)]>);
 /// A volatility, and how it changes.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Located {
+    pub(crate) level: f64,
+    /// Derivatives with respect to quotes.
     pub(crate) shares: Shares,
-    /// With respect to the strike, where the distance from the forward rate does not matter.
     pub(crate) by_strike: f64,
-    /// With respect to the strike less the forward rate.
-    pub(crate) by_distance: f64,
+    pub(crate) by_forward: f64,
 }
 
 /// A swap rate for which to look up a volatility.
@@ -215,11 +216,14 @@ pub(crate) struct Lookup {
 ///
 /// `ConstantSwaptionVolatility`, `SwaptionVolatilityMatrix` and
 /// `InterpolatedSwaptionVolatilityCube`, which goes on in straight lines beyond the outer quotes.
+/// `SabrSwaptionVolatilityCube` for [`by_sabr`](Self::by_sabr).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SwaptionVolatility {
     /// None for one volatility everywhere.
     table: Option<Table>,
     smiles: Option<Table>,
+    /// For SABR models, whose places the table then holds instead of quotes.
+    family: Option<Family>,
     quotes: Arc<[f64]>,
     /// How many quotes are volatilities. The others are differences.
     whole: usize,
@@ -331,6 +335,10 @@ impl Table {
         Ok(dates)
     }
 
+    fn places(&self) -> impl Iterator<Item = (SwaptionExpiry, &Smile)> {
+        (self.0.iter()).flat_map(|(expiry, smiles)| smiles.iter().map(move |s| (*expiry, s)))
+    }
+
     fn labels(&self) -> impl Iterator<Item = String> + '_ {
         self.0.iter().flat_map(|(expiry, smiles)| {
             smiles.iter().flat_map(move |smile| {
@@ -416,10 +424,9 @@ impl Smile {
             add(next, rest);
             if rest == 0.0 { 0.0 } else { slope(place) }
         };
+        found.by_strike += weight * steep;
         if self.from_forward {
-            found.by_distance += weight * steep;
-        } else {
-            found.by_strike += weight * steep;
+            found.by_forward -= weight * steep;
         }
     }
 }
@@ -432,6 +439,7 @@ impl SwaptionVolatility {
         Ok(Self {
             table,
             smiles: None,
+            family: None,
             whole: quotes.len(),
             quotes: quotes.into(),
             kind: VolatilityKind::default(),
@@ -463,6 +471,33 @@ impl SwaptionVolatility {
         Self::build(Some(table), quotes)
     }
 
+    /// Volatilities that follow from a [`Sabr`] model for each expiry and each length of swap.
+    ///
+    /// All models need the same beta, shift and method. Between expiries and lengths, their other
+    /// parameters follow straight lines.
+    ///
+    /// The quotes are the parameters, and a last one, `SHIFT`, that is added to every volatility.
+    pub fn by_sabr(models: &[(SwaptionExpiry, Vec<(Tenor, Sabr)>)]) -> Result<Self> {
+        let place = |&(length, _): &(Tenor, Sabr)| (length, 0.0);
+        let rows: Vec<_> = (models.iter())
+            .map(|(expiry, row)| (*expiry, row.iter().map(place).collect()))
+            .collect();
+        let mut result = Self::at_the_money(&rows)?;
+        let (family, quotes) = Family::new(models.iter().flat_map(|r| &r.1).map(|m| m.1))?;
+        (result.whole, result.quotes) = (quotes.len(), quotes.into());
+        result.family = Some(family);
+        Ok(result)
+    }
+
+    /// The SABR models by expiry and length, if [`by_sabr`](Self::by_sabr) gave them.
+    pub fn sabr_models(&self) -> Vec<(SwaptionExpiry, Tenor, Sabr)> {
+        let (Some(family), Some(table)) = (&self.family, &self.table) else {
+            return Vec::new();
+        };
+        let places = table.places().zip(family.models(&self.quotes));
+        places.map(|((e, s), m)| (e, s.length, m)).collect()
+    }
+
     /// Adds smiles: how far volatilities lie above the one at the money, by distance of the strike
     /// from the forward rate. They can be given for fewer expiries and lengths, and are
     /// interpolated on their own. At the money they are zero, so leave that strike out.
@@ -476,7 +511,7 @@ impl SwaptionVolatility {
             let smiles = t.0.iter().flat_map(|row| &row.1);
             smiles.into_iter().all(|s| s.strikes.len() == 1)
         };
-        if !self.table.as_ref().is_none_or(single) {
+        if self.family.is_some() || !self.table.as_ref().is_none_or(single) {
             return Err(Error::invalid(
                 "smiles can only be added to volatilities with one strike for each swap",
             ));
@@ -491,8 +526,12 @@ impl SwaptionVolatility {
         Ok(self)
     }
 
-    /// Says what the volatilities measure.
+    /// Says what the volatilities measure. The shift of lognormal ones must be that of SABR models,
+    /// if there are any.
     pub fn with_kind(mut self, kind: VolatilityKind) -> Result<Self> {
+        if let Some(family) = &self.family {
+            family.check_kind(kind)?;
+        }
         self.kind = kind.check()?;
         Ok(self)
     }
@@ -519,6 +558,11 @@ impl SwaptionVolatility {
                 quotes.len()
             )));
         }
+        if let Some(family) = &self.family {
+            family.check(quotes)?;
+            self.quotes = quotes.into();
+            return Ok(self);
+        }
         for (i, &quote) in quotes.iter().enumerate() {
             if i < self.whole {
                 check_quote(quote)?;
@@ -533,12 +577,27 @@ impl SwaptionVolatility {
     /// Adds the same amount to every volatility. Smiles given as differences stay as they are.
     pub fn with_shift(self, shift: f64) -> Result<Self> {
         finite("volatility shift", shift)?;
-        let whole = self.whole;
-        let quotes = self.quotes.iter().enumerate();
-        let quotes: Vec<f64> = quotes
-            .map(|(i, q)| if i < whole { q + shift } else { *q })
-            .collect();
+        // SABR models have a quote for this.
+        let moved = match self.family {
+            Some(_) => self.whole - 1..self.whole,
+            None => 0..self.whole,
+        };
+        let mut quotes = self.quotes.to_vec();
+        for quote in &mut quotes[moved] {
+            *quote += shift;
+        }
         self.with_quotes(&quotes)
+    }
+
+    /// Whether smiles were added to volatilities at the money.
+    pub(crate) fn has_smiles(&self) -> bool {
+        self.smiles.is_some()
+    }
+
+    /// The same rules for dates, kind and time as another surface.
+    pub(crate) fn like(mut self, other: &Self) -> Result<Self> {
+        (self.day_count, self.extrapolate) = (other.day_count, other.extrapolate);
+        self.with_kind(other.kind)
     }
 
     /// What the volatilities measure.
@@ -552,10 +611,17 @@ impl SwaptionVolatility {
     }
 
     /// The volatilities given, followed by the differences of smiles, with a label for each: `VOL`
-    /// for a single one, or expiry, length and strike, such as `5Y 10Y ATM+50`.
+    /// for a single one, or expiry, length and strike, such as `5Y 10Y ATM+50`. For SABR models see
+    /// [`by_sabr`](Self::by_sabr).
     pub fn quotes(&self) -> Vec<(String, f64)> {
         let mut labels: Vec<String> = match &self.table {
             None => vec!["VOL".to_owned()],
+            Some(table) if self.family.is_some() => {
+                let name = |(expiry, smile): (SwaptionExpiry, &Smile)| {
+                    format!("{expiry} {}", smile.length)
+                };
+                Family::labels(table.places().map(name))
+            }
             Some(table) => table.labels().collect(),
         };
         if let Some(smiles) = &self.smiles {
@@ -572,7 +638,7 @@ impl SwaptionVolatility {
     }
 
     /// Volatility made up by shares of quotes.
-    pub(crate) fn blend(&self, shares: &Shares) -> Result<f64> {
+    fn blend(&self, shares: &Shares) -> Result<f64> {
         let parts = shares.iter().map(|&(i, share)| self.quotes[i] * share);
         let volatility: f64 = parts.sum();
         if volatility < 0.0 {
@@ -582,6 +648,15 @@ impl SwaptionVolatility {
         }
         Ok(volatility)
     }
+}
+
+/// A swap with quotes at several strikes.
+pub(crate) struct Node {
+    pub(crate) expiry: SwaptionExpiry,
+    pub(crate) date: Date,
+    pub(crate) length: Tenor,
+    /// Whether each strike is a distance from the forward rate.
+    pub(crate) strikes: Vec<(bool, f64)>,
 }
 
 /// Volatilities as they apply from a market's date.
@@ -626,10 +701,68 @@ impl Placed {
                 table.locate(&self.dates, time, at, quotes, &mut found)?;
             }
         }
+        if let Some(family) = &self.surface.family {
+            let rate = (at.forward, at.strike, self.years(at.expiry).max(0.0));
+            return family.locate(quotes, self.surface.kind, &found.shares, rate);
+        }
         if let Some(smiles) = &self.surface.smiles {
             smiles.locate(&self.smile_dates, time, at, quotes, &mut found)?;
         }
+        found.level = self.surface.blend(&found.shares)?;
         Ok(found)
+    }
+
+    /// The swaps with a smile, one expiry after another. None without smiles.
+    pub(crate) fn smiles(&self) -> Option<Vec<Node>> {
+        let (table, dates) = match &self.surface.smiles {
+            Some(smiles) => (smiles, &self.smile_dates),
+            None => (self.surface.table.as_ref()?, &self.dates),
+        };
+        let mut nodes = Vec::new();
+        for ((expiry, smiles), &date) in table.0.iter().zip(dates) {
+            nodes.extend(smiles.iter().map(|smile| {
+                Node {
+                    expiry: *expiry,
+                    date,
+                    length: smile.length,
+                    strikes: smile
+                        .strikes
+                        .iter()
+                        .map(|&k| (smile.from_forward, k))
+                        .collect(),
+                }
+            }));
+        }
+        nodes.iter().any(|n| n.strikes.len() > 1).then_some(nodes)
+    }
+
+    /// Every swap with a volatility of its own.
+    pub(crate) fn places(&self) -> Vec<(SwaptionExpiry, Date, Tenor)> {
+        let Some(table) = &self.surface.table else {
+            return Vec::new();
+        };
+        let rows = table.0.iter().zip(&self.dates);
+        rows.flat_map(|((expiry, smiles), &date)| {
+            smiles.iter().map(move |s| (*expiry, date, s.length))
+        })
+        .collect()
+    }
+
+    /// The SABR model for a swap, with parameters between those given.
+    pub(crate) fn model(&self, expiry: Date, length: Tenor) -> Result<Sabr> {
+        let (Some(family), Some(table)) = (&self.surface.family, &self.surface.table) else {
+            return Err(Error::invalid("these volatilities have no SABR models"));
+        };
+        let at = Lookup {
+            expiry,
+            length: swap_length(length)?,
+            strike: 0.0,
+            forward: 0.0,
+        };
+        let quotes = &self.surface.quotes;
+        let mut found = Located::default();
+        table.locate(&self.dates, |d| self.years(d), at, quotes, &mut found)?;
+        Ok(family.blend(quotes, &found.shares))
     }
 
     fn check_range(&self, table: &Table, at: Lookup) -> Result<()> {

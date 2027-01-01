@@ -307,9 +307,8 @@ impl Swaption {
         let names = [self.swap.index().name(), self.swap.discount_curve()];
         gradient(market, curve, names, |views| {
             let terms = plan.terms(&self.swap, views)?;
-            let distance = (terms.strike - terms.forward) - (still.strike - still.forward);
             let moved = (terms.strike - still.strike) * volatility.by_strike
-                + distance * volatility.by_distance
+                + (terms.forward - still.forward) * volatility.by_forward
                 + volatility.level;
             self.value(&terms, volatility.kind, moved * volatility.root)
         })
@@ -473,10 +472,10 @@ impl Swaption {
         })?;
         Ok(Volatility {
             kind: placed.surface.kind(),
-            level: placed.surface.blend(&found.shares)?,
+            level: found.level,
             root: placed.years(self.expiry).max(0.0).sqrt(),
             by_strike: found.by_strike,
-            by_distance: found.by_distance,
+            by_forward: found.by_forward,
             shares: found.shares,
         })
     }
@@ -529,6 +528,26 @@ impl Swaption {
         let volatility = self.volatility(&terms, market)?;
         self.value(&terms, volatility.kind, volatility.level * volatility.root)
     }
+}
+
+/// Forward rate of a swap of the given length, for an option that expires on a date.
+pub(crate) fn forward_rate(
+    market: &Market,
+    index: RateIndex,
+    expiry: Date,
+    length: Tenor,
+    discount_curve: Option<&str>,
+) -> Result<f64> {
+    let start = (index.calendar()).add_business_days(expiry, index.spot_days())?;
+    let swap: RateSwap = match index {
+        RateIndex::Overnight(index) => OvernightSwap::starting(index, start, length)?.into(),
+        RateIndex::Term(index) => TermSwap::starting(index, start, length)?.into(),
+    };
+    let mut option = Swaption::new(swap, expiry)?;
+    if let Some(name) = discount_curve {
+        option = option.with_discount_curve(name);
+    }
+    Ok(option.at_the_money(market)?.swap.fixed_rate())
 }
 
 #[derive(Debug, Clone)]
@@ -642,9 +661,9 @@ struct Volatility {
     level: f64,
     /// Root of the time over which it acts.
     root: f64,
-    /// Slopes with respect to the strike, and to its distance from the forward rate.
+    /// Slopes with respect to the strike and to the forward rate.
     by_strike: f64,
-    by_distance: f64,
+    by_forward: f64,
     shares: Vec<(usize, f64)>,
 }
 

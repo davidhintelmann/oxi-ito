@@ -420,11 +420,11 @@ Work is organised as before: branch `milestone-5`, one pull request for each gro
 7. Volatilities by expiry, swap length and strike in `Market`, also as smiles by distance from the forward rate on top of a table at the money.
 8. Swaptions on overnight and EURIBOR swaps, settled by delivery or in cash, with Greeks, implied volatility and exact sensitivities. In cash, both by the value of the swap and by the older formula of the par yield.
 
-**Pull request 4: SABR**
+**Pull request 4: SABR** (done)
 
 9. The formulas of Hagan and others for normal and lognormal volatilities, with shifted rates.
 10. Calibration to quoted smiles, with the solver of milestone 4 and its report of the fit. SABR smiles in the volatilities of tasks 2 and 7. Each smile reports the strikes where its formula implies negative probabilities.
-    - As a second choice, the grid method of P. Hagan and D. Kumar, "Arbitrage Free SABR" (2013), for low strikes and long expiries. The formulas stay the default. The grid needs care: with 500 points and 6 standard deviations, as the paper allows, a 10-year volatility came out at 132 basis points instead of 85. Formula E.5a of the paper has a term, ρνα/4, that does not belong there.
+    - As a second choice, the grid method of P. Hagan and D. Kumar, "Arbitrage Free SABR" (2013), for low strikes and long expiries. The formulas stay the default. The grid needs care: with 500 points and 6 standard deviations, as the paper allows, a 10-year volatility came out at 132 basis points instead of 85. Formula E.5a of the paper has a term, ρνα/4, that does not belong there. Cells of one width in standard deviations solve this: 400 of them are within 0.03 basis points of exact volatilities near the forward.
 
 **Pull request 5: Hull-White**
 
@@ -464,6 +464,8 @@ Work is organised as before: branch `milestone-5`, one pull request for each gro
 - Floors and caps on each daily rate.
 - Constant maturity swaps.
 - A second factor for Hull-White (G2++).
+- **Smiles free of arbitrage without a model.** F. Le Floc'h and C. Oosterlee, "Model-free stochastic collocation for an arbitrage-free implied volatility", [part I](https://doi.org/10.1007/s10203-019-00238-x) and [part II](https://doi.org/10.3390/risks7010030) (2019), fit a rising polynomial or spline to quotes. It follows smiles that SABR cannot, and values constant maturity swaps without replication. It would suit short-dated share options most, and come together with those swaps.
+- **SABR without a lowest rate, for any beta.** Le Floc'h and Kennedy solve the model of Antonov and others on the grid used here, with few changes. Shifts do the same job in markets today.
 
 **Risks**
 
@@ -546,6 +548,7 @@ Work is organised as before: branch `milestone-5`, one pull request for each gro
 - A 10-year cap on EURIBOR with its Greeks takes about 5 microseconds, and its sensitivities to €STR quotes about 6.
 - After pull request 2 they take 0.99 to 1.04 times as long as in 0.4.0. Solving 70 quotes for whole caps, 10 lengths with 7 strikes each, takes about 0.26 milliseconds.
 - After pull request 3 they take 0.98 to 1.03 times as long as in 0.4.0. A 5-year option on a 10-year EURIBOR swap with its Greeks takes about 5 microseconds, and its sensitivities to €STR quotes about 7.
+- After pull request 4 (2027-01-01) they take 0.98 to 1.03 times as long as in 0.4.0. Caps and swaptions take 1.00 to 1.03 times as long as after pull request 3. The 10-year cap with its Greeks now takes 6.5 microseconds, and already took 6.4 after pull request 3, not the 5 measured after pull request 1. A SABR volatility takes about 0.19 microseconds by formula and 0.75 milliseconds on a grid, and a fit to 7 quotes 0.24 milliseconds.
 
 **Not verified**
 

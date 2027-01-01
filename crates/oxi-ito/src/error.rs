@@ -78,6 +78,19 @@ impl Error {
         }
     }
 
+    /// Says where a calculation failed, for errors that are only text.
+    pub(crate) fn within(self, place: &str) -> Self {
+        let add = |text: String| format!("{place}: {text}");
+        match self {
+            Self::InvalidInput(t) => Self::InvalidInput(add(t)),
+            Self::ImpossiblePrice(t) => Self::ImpossiblePrice(add(t)),
+            Self::OutOfRange(t) => Self::OutOfRange(add(t)),
+            Self::NoConvergence(t) => Self::NoConvergence(add(t)),
+            Self::Unsupported(t) => Self::Unsupported(add(t)),
+            other => other,
+        }
+    }
+
     pub(crate) fn invalid(text: impl ToString) -> Self {
         Self::InvalidInput(text.to_string())
     }

@@ -23,7 +23,8 @@ jobs:
         os: [ubuntu-24.04-arm, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v7
-      - run: cargo test --all-features
+      # Shows every failure, not only those of the first failing file.
+      - run: cargo test --all-features --no-fail-fast
   benchmarks:
     runs-on: ubuntu-latest
     steps:

@@ -6,10 +6,11 @@ Python bindings for oxi-ito.
 import numpy as np
 import numpy.typing as npt
 from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping
 from datetime import date
 from typing import Any, Final, SupportsFloat, SupportsIndex, final
 
-__all__ = ["__version__", "AmericanOption", "Arbitrage", "AsianOption", "BarrierOption", "BasketOption", "BasketValue", "BermudanOption", "Bond", "BondRisk", "BondValue", "Calendar", "CapFloor", "CapFloorValue", "CapletValue", "Deposit", "DepositValue", "DigitalOption", "EuropeanOption", "FiniteDifferences", "FittedQuote", "FloatingRateBond", "Fra", "FraValue", "FutureValue", "FxPair", "Heston", "HestonFit", "Index", "Jumps", "LookbackOption", "Market", "MonteCarlo", "OptionValue", "OvernightSwap", "PathOption", "PayoffOption", "QuantoRisk", "RainbowOption", "RateFuture", "Schedule", "SimulatedGreeks", "SimulatedValue", "SpreadOption", "SwapValue", "Swaption", "SwaptionValue", "TermSwap", "TermSwapValue", "TouchOption", "VarianceSwap", "bachelier_price", "bachelier_volatility", "black_price", "black_volatility", "ladder", "price_many", "scenarios", "year_fraction"]
+__all__ = ["__version__", "AmericanOption", "Arbitrage", "AsianOption", "BarrierOption", "BasketOption", "BasketValue", "BermudanOption", "Bond", "BondRisk", "BondValue", "Calendar", "CapFloor", "CapFloorValue", "CapletValue", "Deposit", "DepositValue", "DigitalOption", "EuropeanOption", "FiniteDifferences", "FittedQuote", "FittedStrike", "FloatingRateBond", "Fra", "FraValue", "FutureValue", "FxPair", "Heston", "HestonFit", "Index", "Jumps", "LookbackOption", "Market", "MonteCarlo", "OptionValue", "OvernightSwap", "PathOption", "PayoffOption", "QuantoRisk", "RainbowOption", "RateFuture", "Sabr", "SabrFit", "SabrMarketFit", "Schedule", "SimulatedGreeks", "SimulatedValue", "SpreadOption", "SwapValue", "Swaption", "SwaptionValue", "TermSwap", "TermSwapValue", "TouchOption", "VarianceSwap", "bachelier_price", "bachelier_volatility", "black_price", "black_volatility", "fit_sabr", "ladder", "price_many", "scenarios", "year_fraction"]
 
 __version__: Final[str]
 
@@ -1171,6 +1172,33 @@ class FittedQuote:
         """
 
 @final
+class FittedStrike:
+    """
+    One volatility that a `Sabr` model was fitted to.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def fitted(self, /) -> float:
+        """
+        The volatility of the model.
+        """
+    @property
+    def quoted(self, /) -> float:
+        """
+        The volatility in the market.
+        """
+    @property
+    def strike(self, /) -> float:
+        """
+        The strike.
+        """
+    @property
+    def weight(self, /) -> float:
+        """
+        How much the quote counted. Weights are one on average.
+        """
+
+@final
 class FloatingRateBond:
     """
     A bond whose coupons follow a published rate, plus a spread.
@@ -1656,16 +1684,19 @@ class Market:
         Volatilities of single periods, by date and strike: those given to
         `with_caplet_volatility`, or those solved from the quotes of `with_cap_quotes`.
         """
-    def caplet_volatility(self, /, index: str, date: date, strike: SupportsFloat | SupportsIndex) -> float:
+    def caplet_volatility(self, /, index: str, date: date, strike: SupportsFloat | SupportsIndex, forward: SupportsFloat | SupportsIndex | None = None) -> float:
         """
-        The caplet volatility of an index on a date, at a strike.
+        The caplet volatility of an index on a date, at a strike. If it comes from a `Sabr` model, give
+        the `forward` rate too.
         """
     def caplet_volatility_quotes(self, /, index: str) -> dict[str, float]:
         """
         The volatilities given for an index, by label, in the order they were given.
 
         Labels are "VOL" for a single volatility, or the date, followed by the strike if there are
-        any. For quotes of whole caps, they are the length and the strike, such as "5Y ATM".
+        any. For quotes of whole caps, they are the length and the strike, such as "5Y ATM". For `Sabr`
+        models, they are the date and "ALPHA", "NU" or "RHO", and a last one, "SHIFT", which is added
+        to every volatility.
         """
     def correlation(self, /, first: str, second: str) -> float:
         """
@@ -1710,6 +1741,30 @@ class Market:
         yesterday, which is faster.
 
         The result holds the model, the market with it, and a report of the fit.
+        """
+    def fit_sabr_caps(self, /, index: str, *, beta: SupportsFloat | SupportsIndex = 0.5, shift: SupportsFloat | SupportsIndex | None = None, exact_at_the_money: bool = False, weights: str | Sequence[float] | None = None, grid: bool = False, period: str | None = None) -> SabrMarketFit:
+        """
+        Fit a `Sabr` model for each date to the smiles of single periods that the market holds for an
+        index.
+
+        They come from `with_caplet_volatility` or from quotes for whole caps. Models replace those
+        quotes and no longer follow them. `beta` and `grid` work as in `Sabr`, and `weights` and
+        `exact_at_the_money` as in `fit_sabr`, with a list of weights for all smiles together.
+        `shift` is that of lognormal volatilities, or zero, unless given. On overnight rates, forward
+        rates are those of periods of three months, unless `period` is another length.
+
+        The result holds the market with the models, and a report for each smile.
+        """
+    def fit_sabr_swaptions(self, /, index: str, *, beta: SupportsFloat | SupportsIndex = 0.5, shift: SupportsFloat | SupportsIndex | None = None, exact_at_the_money: bool = False, weights: str | Sequence[float] | None = None, grid: bool = False, discount_curve: str | None = None) -> SabrMarketFit:
+        """
+        Fit a `Sabr` model to the smile of each swap that the market holds volatilities for.
+
+        If volatilities were given at the money and as `smiles`, models are fitted to the swaps that
+        have a smile, and return their quote at the money exactly. For all others, `nu` and `rho`
+        follow straight lines between those, and `alpha` comes from the quote at the money.
+
+        Arguments work as in `fit_sabr_caps`. Forward swap rates discount on the index's own curve
+        unless `discount_curve` names another.
         """
     def forward(self, /, underlying: str, date: date) -> float:
         """
@@ -1757,7 +1812,8 @@ class Market:
         The volatilities given for swaps on an index, by label, in the order they were given.
 
         Labels are "VOL" for a single volatility, or expiry, length and strike, such as
-        "5Y 10Y ATM". Those of `smiles` come last and end in "SMILE".
+        "5Y 10Y ATM". Those of `smiles` come last and end in "SMILE". For `Sabr` models, they are such
+        as "5Y 10Y ALPHA", and a last one, "SHIFT", is added to every volatility.
         """
     @property
     def underlying_names(self, /) -> list[str]:
@@ -1823,7 +1879,7 @@ class Market:
         Other arguments describe the quoted caps, which start on the usual spot date, and work as
         in `CapFloor.from_tenor`.
         """
-    def with_caplet_volatility(self, /, index: str, volatility: float | dict[date, float] | dict[date, dict[float, float]], *, kind: str = "normal", shift: SupportsFloat | SupportsIndex = 0.0, day_count: str = "ACT/365F", extrapolate: bool = False, whole_periods: bool = False) -> Market:
+    def with_caplet_volatility(self, /, index: str, volatility: float | dict[date, float] | dict[date, dict[float, float]] | dict[date, Sabr], *, kind: str = "normal", shift: SupportsFloat | SupportsIndex = 0.0, day_count: str = "ACT/365F", extrapolate: bool = False, whole_periods: bool = False) -> Market:
         """
         Add or change the volatilities of the rates of an index, one period at a time.
 
@@ -1832,9 +1888,14 @@ class Market:
         dates and strikes, volatility follows straight lines. It stays the same before the first
         date and beyond the outer strikes, and after the last date if `extrapolate` is true.
 
+        A dictionary by date can also hold a `Sabr` model for each. Volatilities then depend on the
+        forward rate too. Between dates, parameters follow straight lines, for which the models need
+        the same `beta`, `shift` and `grid`.
+
         `kind` is "normal", for absolute moves, where 0.008 is 80 basis points in a year; or
         "lognormal", for relative moves, where 0.2 is 20%. `shift` is added to rates and strikes of
-        lognormal volatilities, so that rates down to `-shift` are possible.
+        lognormal volatilities, so that rates down to `-shift` are possible. It is that of `Sabr`
+        models unless given.
 
         For averages of overnight rates, volatilities are those of the rate for a period before it
         begins, dates are those of its first fixing, and during the period the volatility falls to
@@ -1955,7 +2016,7 @@ class Market:
         """
         Change the spot price of an underlying.
         """
-    def with_swaption_volatility(self, /, index: str, volatility: float | Mapping[Any, Mapping[str, float | Mapping[Any, float]]], *, smiles: Mapping[Any, Mapping[str, Mapping[Any, float]]] | None = None, kind: str = "normal", shift: SupportsFloat | SupportsIndex = 0.0, day_count: str = "ACT/365F", extrapolate: bool = False) -> Market:
+    def with_swaption_volatility(self, /, index: str, volatility: float | Mapping[Any, Mapping[str, float | Mapping[Any, float]]] | Mapping[Any, Mapping[str, Sabr]], *, smiles: Mapping[Any, Mapping[str, Mapping[Any, float]]] | None = None, kind: str = "normal", shift: SupportsFloat | SupportsIndex = 0.0, day_count: str = "ACT/365F", extrapolate: bool = False) -> Market:
         """
         Add or replace the volatilities of swaps on an index, for `Swaption`.
 
@@ -1967,6 +2028,9 @@ class Market:
         `smiles` is for volatilities given at the money. It has the same form, for fewer swaps if
         you like, and says how far volatilities at other strikes lie above the one at the money:
         `{"1Y": {"10Y": {"ATM-50": 0.0003, "ATM+50": 0.0002}}}`.
+
+        Instead of volatilities, every swap can have a `Sabr` model. Their parameters then follow
+        straight lines, for which the models need the same `beta`, `shift` and `grid`.
 
         Between expiries, lengths and strikes, volatility follows straight lines. It stays the same
         before the first expiry, below the shortest length and beyond the outer strikes, and if
@@ -2489,6 +2553,171 @@ class RateFuture:
     def start(self, /) -> date:
         """
         Start of the three months.
+        """
+
+@final
+class Sabr:
+    """
+    The SABR model: a rate whose volatility is random too.
+
+    A rate F moves by sigma (F + shift)^beta per unit of its random driver. Volatility sigma starts
+    at `alpha`, and moves by `nu` sigma per unit of a driver of its own, whose correlation with the
+    first is `rho`. `beta`, from 0 to 1, is usually chosen and not fitted.
+
+    Rates cannot fall below `-shift`. With a `beta` of 0 and normal volatilities they have no lower
+    limit, and the shift has no effect.
+
+    Volatilities come from the formulas of Hagan and others. They can imply negative probabilities
+    at low strikes, and lose accuracy over long times. If `grid` is true, they come from the
+    distribution of the rate on a grid instead, which has no negative probabilities and takes about
+    a millisecond for each rate.
+    """
+    def __eq__(self, value: object, /) -> bool: ...
+    def __ne__(self, value: object, /) -> bool: ...
+    def __new__(cls, /, *, alpha: SupportsFloat | SupportsIndex, beta: SupportsFloat | SupportsIndex, nu: SupportsFloat | SupportsIndex, rho: SupportsFloat | SupportsIndex, shift: SupportsFloat | SupportsIndex = 0.0, grid: bool = False) -> Sabr: ...
+    def __repr__(self, /) -> str: ...
+    @property
+    def alpha(self, /) -> float:
+        """
+        Level of volatility. Its size depends on `beta`.
+        """
+    @property
+    def beta(self, /) -> float:
+        """
+        Power of the rate, from 0 to 1.
+        """
+    @staticmethod
+    def from_at_the_money(volatility: SupportsFloat | SupportsIndex, *, forward: SupportsFloat | SupportsIndex, years: SupportsFloat | SupportsIndex, beta: SupportsFloat | SupportsIndex, nu: SupportsFloat | SupportsIndex, rho: SupportsFloat | SupportsIndex, shift: SupportsFloat | SupportsIndex = 0.0, kind: str = "normal", grid: bool = False) -> Sabr:
+        """
+        The model with the `alpha` at which an option at the money has this volatility.
+
+        `years` is the time to expiry. `kind` is "normal" or "lognormal".
+        """
+    @property
+    def grid(self, /) -> bool:
+        """
+        Whether volatilities are computed on a grid.
+        """
+    def negative_probabilities(self, /, forward: SupportsFloat | SupportsIndex, years: SupportsFloat | SupportsIndex, *, kind: str = "normal") -> list[tuple[float, float, float]]:
+        """
+        Ranges of strikes in which the volatilities imply that the rate ends with a probability
+        below zero, which allows arbitrage: lowest strike, highest strike and that probability.
+
+        The formulas have such ranges at low strikes, when rates are low or expiries long. A
+        narrow one just above the lowest possible rate is usual, and matters only for strikes near it.
+        The grid has none.
+        """
+    @property
+    def nu(self, /) -> float:
+        """
+        Volatility of volatility, which bends the smile.
+        """
+    @property
+    def rho(self, /) -> float:
+        """
+        Correlation of the rate and its volatility, which tilts the smile.
+        """
+    @property
+    def shift(self, /) -> float:
+        """
+        Rates cannot fall below minus this number.
+        """
+    def smile(self, /, forward: SupportsFloat | SupportsIndex, strikes: Sequence[float] | npt.NDArray[np.float64], years: SupportsFloat | SupportsIndex, *, kind: str = "normal") -> list[float]:
+        """
+        Volatilities for several strikes. On a grid this takes hardly longer than one.
+        """
+    def volatility(self, /, forward: SupportsFloat | SupportsIndex, strike: SupportsFloat | SupportsIndex, years: SupportsFloat | SupportsIndex, *, kind: str = "normal") -> float:
+        """
+        The volatility for a strike, `years` before expiry.
+
+        `kind` is "normal" or "lognormal". Lognormal volatilities have the shift of the model.
+        At or below the lowest possible rate the volatility is zero.
+        """
+
+@final
+class SabrFit:
+    """
+    The `Sabr` model that fits one smile best, and how well.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def at_limits(self, /) -> list[str]:
+        """
+        Names of parameters that ended at one of their limits.
+        """
+    @property
+    def converged(self, /) -> bool:
+        """
+        Whether no better parameters were found nearby.
+        """
+    @property
+    def error(self, /) -> float:
+        """
+        The root of the average squared error of volatilities, with their weights: 0.0001 is one
+        basis point of a normal volatility.
+        """
+    @property
+    def forward(self, /) -> float:
+        """
+        The forward rate.
+        """
+    @property
+    def largest_error(self, /) -> float:
+        """
+        The largest error of a volatility that counted.
+        """
+    @property
+    def model(self, /) -> Sabr:
+        """
+        The model that fits best.
+        """
+    @property
+    def negative_probabilities(self, /) -> list[tuple[float, float, float]]:
+        """
+        Strikes at which the model implies negative probabilities, as in
+        `Sabr.negative_probabilities`.
+        """
+    @property
+    def quotes(self, /) -> list[FittedStrike]:
+        """
+        Every volatility, as it was quoted and as the model has it.
+        """
+    def uncertainty(self, /, noise: SupportsFloat | SupportsIndex | None = None) -> dict[str, float]:
+        """
+        Standard deviation of each parameter if quotes had independent errors with a standard
+        deviation of `noise`, which is `error` unless given.
+
+        Large values mean that quite different parameters fit the quotes about as well. They are
+        infinite for parameters without any effect, and zero for those that are fixed or that a
+        limit holds, and for alpha if it follows from the quote at the money.
+        """
+    @property
+    def years(self, /) -> float:
+        """
+        Time to expiry in years.
+        """
+
+@final
+class SabrMarketFit:
+    """
+    `Sabr` models that fit all smiles of an index, and how well.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def largest_error(self, /) -> float:
+        """
+        The largest error of any volatility that counted.
+        """
+    @property
+    def market(self, /) -> Market:
+        """
+        The market with the models in place of the volatilities they were fitted to.
+        """
+    @property
+    def smiles(self, /) -> dict[str, SabrFit]:
+        """
+        The fit of each smile, by date for caps, and by expiry and length such as "5Y 10Y" for
+        swaptions.
         """
 
 @final
@@ -3200,6 +3429,26 @@ def black_volatility(kind: npt.ArrayLike, price: npt.ArrayLike, forward: npt.Arr
     where no volatility gives the price because it is below the intrinsic value or
     above what the option can be worth. It is zero where the price equals the
     intrinsic value.
+    """
+
+def fit_sabr(volatilities: Mapping[float, float], *, forward: SupportsFloat | SupportsIndex, years: SupportsFloat | SupportsIndex, beta: SupportsFloat | SupportsIndex = 0.5, shift: SupportsFloat | SupportsIndex = 0.0, kind: str = "normal", free_beta: bool = False, exact_at_the_money: bool = False, weights: str | Sequence[float] | None = None, grid: bool = False) -> SabrFit:
+    """
+    Fit a `Sabr` model to one smile.
+
+    `volatilities` is a dictionary by strike, for a rate with this `forward`, `years` before expiry.
+    `kind` is "normal" or "lognormal". `beta`, `shift` and `grid` work as in `Sabr`, and the other
+    parameters are fitted, which needs at least three quotes. If `free_beta` is true, `beta` is
+    fitted too, although different values often fit about as well.
+
+    If `exact_at_the_money` is true, the model returns the quote at the forward rate exactly.
+    `weights` says how much each quote counts: "equal", "vega" for errors that count about as they
+    change prices, or a list of numbers, where zero leaves a quote out.
+
+    ```python
+    smile = {0.01: 0.0079, 0.02: 0.0074, 0.03: 0.0075, 0.04: 0.0081}
+    fit = oi.fit_sabr(smile, forward=0.025, years=5, beta=0.5, shift=0.03)
+    fit.model, fit.largest_error
+    ```
     """
 
 def ladder(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | CapFloor | Swaption | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption | AsianOption | LookbackOption | VarianceSwap | RainbowOption | SpreadOption | BasketOption | PathOption, market: Market, underlying: str, spots: npt.ArrayLike, volatility_shifts: npt.ArrayLike | None = None, *, measure: str = "npv", simulation: MonteCarlo | None = None) -> npt.NDArray[np.float64]:

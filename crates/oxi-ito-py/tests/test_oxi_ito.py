@@ -2265,3 +2265,94 @@ def test_swaptions():
         oi.Swaption.from_tenors("5Y", "12Y", index="SOFR", trade_date=today).price(market)
     with pytest.raises(oi.MissingDataError, match="swaps on EURIBOR-6M"):
         base.swaption_volatility_quotes("EURIBOR-6M")
+
+
+def test_sabr():
+    data = json.loads((ROOT / "fixtures/sabr.json").read_text())["data"]
+    names = ("alpha", "beta", "nu", "rho", "shift")
+    for case in data["formulas"][::5]:
+        model = oi.Sabr(**{name: case[name] for name in names})
+        for kind in ("normal", "lognormal"):
+            if min(case[kind]) > 0:
+                found = model.smile(case["forward"], np.array(case["strikes"]), case["years"], kind=kind)
+                assert found == pytest.approx(case[kind], rel=1e-8)
+    for case in data["grid"]:
+        model = oi.Sabr(**{name: case[name] for name in names[:4]}, grid=True)
+        f, strike, years = case["forward"], case["strikes"][4], case["years"]
+        volatility = model.volatility(f, strike, years)
+        price = oi.bachelier_price("call", f, strike, volatility, years)
+        assert price == pytest.approx(case["values"][4], rel=2e-4)
+
+    # One smile.
+    model = oi.Sabr.from_at_the_money(
+        0.0080, forward=0.025, years=5, beta=0.5, nu=0.4, rho=-0.2, shift=0.03
+    )
+    assert model.volatility(0.025, 0.025, 5) == pytest.approx(0.0080, rel=1e-14)
+    assert (model.beta, model.nu, model.rho, model.shift, model.grid) == (0.5, 0.4, -0.2, 0.03, False)
+    strikes = [0.0, 0.01, 0.02, 0.025, 0.03, 0.05]
+    smile = dict(zip(strikes, model.smile(0.025, strikes, 5)))
+    for given in ({}, {"weights": "vega"}, {"exact_at_the_money": True}, {"weights": [1, 1, 0, 1, 2, 1]}):
+        fit = oi.fit_sabr(smile, forward=0.025, years=5, beta=0.5, shift=0.03, **given)
+        assert fit.converged and fit.error < 1e-10 and fit.largest_error < 1e-9
+        assert fit.model.alpha == pytest.approx(model.alpha, rel=1e-7)
+        assert fit.model.rho == pytest.approx(-0.2, abs=1e-6)
+    assert (fit.forward, fit.years, fit.at_limits) == (0.025, 5, [])
+    ((low, high, probability),) = fit.negative_probabilities  # close to the lowest rate
+    assert -0.03 < low < high < -0.02 and -0.02 < probability < 0
+    assert fit.quotes[2].weight == 0
+    assert fit.quotes[1].fitted == pytest.approx(fit.quotes[1].quoted)
+    assert set(fit.uncertainty(1e-5)) == {"ALPHA", "BETA", "NU", "RHO"}
+    lognormal = dict(zip(strikes, model.smile(0.025, strikes, 5, kind="lognormal")))
+    fit = oi.fit_sabr(lognormal, forward=0.025, years=5, shift=0.03, kind="lognormal")
+    assert fit.model.nu == pytest.approx(0.4, abs=1e-6)
+    bad = oi.Sabr(alpha=0.35, beta=0.25, nu=1, rho=-0.1)
+    ((low, high, probability),) = bad.negative_probabilities(1.0, 1.0)
+    assert low < high < 0.2 and probability < -0.01
+    assert repr(bad) == "Sabr(alpha=0.35, beta=0.25, nu=1, rho=-0.1, shift=0, grid=False)"
+    assert bad == oi.Sabr(alpha=0.35, beta=0.25, nu=1, rho=-0.1)
+
+    # Markets with models, and models fitted to markets.
+    today = date(2026, 3, 16)
+    rates = oi.Market(today).with_ois_curve("SOFR", {"1Y": 0.037, "30Y": 0.036})
+    caps = rates.with_caplet_volatility("SOFR", {date(2027, 3, 16): model, date(2030, 3, 18): model})
+    labels = ["2027-03-16 ALPHA", "2027-03-16 NU", "2027-03-16 RHO"]
+    assert list(caps.caplet_volatility_quotes("SOFR"))[:3] == labels
+    found = caps.caplet_volatility("SOFR", date(2028, 3, 16), 0.04, 0.036)
+    assert found == pytest.approx(model.volatility(0.036, 0.04, 731 / 365), rel=1e-13)
+    with pytest.raises(oi.InvalidInputError, match="forward rate"):
+        caps.caplet_volatility("SOFR", date(2028, 3, 16), 0.04)
+    cap = oi.CapFloor.from_tenor("3Y", index="SOFR", trade_date=today, cap=0.04, notional=1e6)
+    slopes = cap.volatility_sensitivities(caps)
+    assert slopes["SHIFT"] == pytest.approx(cap.price(caps).vega)
+    # Quoted at the strike of the cap, where a straight line between others would be too high.
+    near = {k: model.volatility(0.036, k, 3) for k in (0.0, 0.01, 0.02, 0.03, 0.04, 0.05)}
+    quoted = rates.with_caplet_volatility(
+        "SOFR", {d: near for d in (date(2027, 3, 16), date(2030, 3, 18))}
+    )
+    fit = quoted.fit_sabr_caps("SOFR", shift=0.03, period="3M")
+    assert list(fit.smiles) == ["2027-03-16", "2030-03-18"] and fit.largest_error < 1e-5
+    assert cap.price(fit.market).npv == pytest.approx(cap.price(quoted).npv, rel=0.005)
+
+    table = {"1Y": {"5Y": 0.0095, "10Y": 0.0091}, "5Y": {"5Y": 0.0088, "10Y": 0.0085}}
+    bend = {"ATM-100": 0.0008, "ATM-50": 0.0003, "ATM+50": 0.0002, "ATM+100": 0.0006}
+    swaps = rates.with_swaption_volatility(
+        "SOFR", table, smiles={"1Y": {"10Y": bend}, "5Y": {"10Y": bend}}
+    )
+    fit = swaps.fit_sabr_swaptions("SOFR", shift=0.03)
+    assert list(fit.smiles) == ["1Y 10Y", "5Y 10Y"] and fit.largest_error < 2e-4
+    option = oi.Swaption.from_tenors("5Y", "5Y", index="SOFR", trade_date=today).at_the_money(rates)
+    assert option.price(fit.market).volatility == pytest.approx(0.0088, rel=1e-12)
+    given = rates.with_swaption_volatility(
+        "SOFR", {"1Y": {"5Y": model}, date(2031, 3, 17): {"5Y": model}}, kind="lognormal"
+    )
+    assert list(given.swaption_volatility_quotes("SOFR"))[3] == "2031-03-17 5Y ALPHA"
+    found = given.swaption_volatility("SOFR", option.expiry, "5Y", 0.03, 0.036)
+    years = (option.expiry - today).days / 365
+    assert found == pytest.approx(model.volatility(0.036, 0.03, years, kind="lognormal"), rel=1e-13)
+
+    with pytest.raises(oi.InvalidInputError, match="same beta"):
+        rates.with_swaption_volatility("SOFR", {"1Y": {"5Y": model, "10Y": bad}})
+    with pytest.raises(oi.InvalidInputError, match="weights"):
+        oi.fit_sabr(smile, forward=0.025, years=5, shift=0.03, weights="all")
+    with pytest.raises(oi.InvalidInputError, match="at least 3"):
+        oi.fit_sabr({0.02: 0.008, 0.03: 0.008}, forward=0.025, years=5)
