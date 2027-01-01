@@ -327,6 +327,11 @@ pub fn exp_all(values: &mut [f64]) {
 mod tests {
     use super::*;
 
+    /// How much further than usual the standard library may be off. That of Windows is less exact:
+    /// its `exp_m1(0.0072756)` is two units from the true value, where ours is one. Our own results
+    /// are the same everywhere, so other systems test them more strictly.
+    const SLACK: u64 = if cfg!(windows) { 6 } else { 0 };
+
     /// Distance in units in the last place.
     fn units(a: f64, b: f64) -> u64 {
         a.to_bits().abs_diff(b.to_bits())
@@ -337,11 +342,14 @@ mod tests {
         for i in -300_000..300_000 {
             let x = f64::from(i) * 0.002_345_678_9;
             let (own, other) = (exp(x), x.exp());
-            assert!(units(own, other) <= 1, "{x}: {own} and {other}");
+            assert!(units(own, other) <= 1 + SLACK, "{x}: {own} and {other}");
             if x.abs() < 700.0 {
                 let mut all = [x; 3];
                 exp_all(&mut all);
-                assert!(units(all[2], other) <= 1, "{x}: {all:?} and {other}");
+                assert!(
+                    units(all[2], other) <= 1 + SLACK,
+                    "{x}: {all:?} and {other}"
+                );
             }
         }
         assert_eq!(exp(f64::NEG_INFINITY), 0.0);
@@ -361,7 +369,12 @@ mod tests {
                 1e-300 * i,
                 1e300 * i,
             ] {
-                assert!(units(ln(x), x.ln()) <= 1, "{x}: {} and {}", ln(x), x.ln());
+                assert!(
+                    units(ln(x), x.ln()) <= 1 + SLACK,
+                    "{x}: {} and {}",
+                    ln(x),
+                    x.ln()
+                );
             }
         }
         assert_eq!(ln(0.0), f64::NEG_INFINITY);
@@ -381,11 +394,11 @@ mod tests {
                 (0.3, i * 1e-3),
             ] {
                 let (own, other) = (powf(x, y), x.powf(y));
-                assert!(units(own, other) <= 1, "{x}^{y}: {own} and {other}");
+                assert!(units(own, other) <= 1 + SLACK, "{x}^{y}: {own} and {other}");
             }
             for x in [i * 1e-7, -i * 1e-7, i * 0.003, -i * 0.003] {
                 let (own, other) = (exp_m1(x), x.exp_m1());
-                assert!(units(own, other) <= 2, "{x}: {own} and {other}");
+                assert!(units(own, other) <= 2 + SLACK, "{x}: {own} and {other}");
             }
         }
         assert_eq!(powf(2.0, 0.0), 1.0);

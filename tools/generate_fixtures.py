@@ -4,7 +4,8 @@
 Usage: python tools/generate_fixtures.py [--check]
 
 With --check, compare against the committed files instead of writing them.
-Numbers may differ by 1e-12 relative, which allows for platform libm changes.
+Numbers may differ by 1e-12 relative, which allows for platform libm changes. Those in
+LOOSER may differ by more.
 """
 
 import json
@@ -2164,14 +2165,18 @@ def sabr():
     return {"formulas": formulas, "constant": constant, "grid": grid, "full": full}
 
 
-def close(a, b):
+# QuantLib's optimiser stops at parameters that depend on the last digits of the processor's maths.
+LOOSER = {"calibration": 1e-6}
+
+
+def close(a, b, tolerance=1e-12):
     """Compare nested JSON values, allowing tiny numeric noise."""
     if isinstance(a, dict) and isinstance(b, dict):
-        return a.keys() == b.keys() and all(close(a[k], b[k]) for k in a)
+        return a.keys() == b.keys() and all(close(a[k], b[k], tolerance) for k in a)
     if isinstance(a, list) and isinstance(b, list):
-        return len(a) == len(b) and all(map(close, a, b))
+        return len(a) == len(b) and all(close(x, y, tolerance) for x, y in zip(a, b))
     if isinstance(a, float) and isinstance(b, float):
-        return math.isclose(a, b, rel_tol=1e-12, abs_tol=1e-9)
+        return math.isclose(a, b, rel_tol=tolerance, abs_tol=1e-9)
     return a == b
 
 
@@ -2191,7 +2196,8 @@ def main():
                 "data": build()}
         data = json.loads(json.dumps(data))
         if "--check" in sys.argv:
-            if not close(json.loads(path.read_text()), data):
+            tolerance = LOOSER.get(build.__name__, 1e-12)
+            if not close(json.loads(path.read_text()), data, tolerance):
                 stale.append(path.name)
         else:
             path.write_text(json.dumps(data, indent=1) + "\n")
