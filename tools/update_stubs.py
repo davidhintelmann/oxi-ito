@@ -27,6 +27,10 @@ REPLACEMENTS = [
     ("rates: dict", "rates: dict[date, float]", 1),
     ("prices: dict", "prices: dict[date, float]", 1),
     ("volatility_quotes: dict", "volatility_quotes: Mapping[str, npt.ArrayLike]", 1),
+    ("def with_cap_quotes(self, /, index: str, quotes: dict,",
+     "def with_cap_quotes(self, /, index: str, "
+     "quotes: Mapping[str, float] | Mapping[str, float | Mapping[Any, float]],", 1),
+    (f"SupportsFloat | SupportsIndex | {NUMBERS} | None", "float | Sequence[float] | None", 2),
     ("quotes: dict", "quotes: dict[str, float]", 2),
     ("convexity: dict", "convexity: dict[str, float]", 2),
     ("def correlations(self, /) -> dict:",
@@ -40,7 +44,7 @@ REPLACEMENTS = [
      "limits: Mapping[str, float | tuple[float, float]] | None = None", 1),
     ("start: Heston | None = None, strikes: dict | None = None",
      "start: Heston | None = None, strikes: Mapping[date, Sequence[float]] | None = None", 1),
-    (") -> dict:", ") -> dict[str, float]:", 48),
+    (") -> dict:", ") -> dict[str, float]:", 49),
     # A dictionary of numbers is no dictionary of `SupportsFloat`, but it is such a mapping.
     ("volatility_strikes: dict[str, SupportsFloat | SupportsIndex]",
      "volatility_strikes: Mapping[str, float]", 4),

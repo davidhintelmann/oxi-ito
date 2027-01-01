@@ -99,7 +99,8 @@ pub struct CapFloor {
     tenor: Tenor,
     schedule: Schedule,
     first_period: bool,
-    limits: RateLimits,
+    /// One for all periods, or one for each with an option.
+    limits: Vec<RateLimits>,
     accrual: OvernightAccrual,
     payment_lag: i32,
     notional: f64,
@@ -144,7 +145,7 @@ impl CapFloor {
             tenor,
             schedule: schedule(index, start, tenor, step)?,
             first_period: true,
-            limits: limits.check()?,
+            limits: vec![limits.check()?],
             accrual: OvernightAccrual::default(),
             payment_lag: 0,
             notional: 1.0,
@@ -158,9 +159,38 @@ impl CapFloor {
         Ok(self)
     }
 
-    /// Replaces the strikes.
+    /// Replaces the strikes, with the same ones for every period.
     pub fn with_limits(mut self, limits: RateLimits) -> Result<Self> {
-        self.limits = limits.check()?;
+        self.limits = vec![limits.check()?];
+        Ok(self)
+    }
+
+    /// Gives every period its own strikes, in the order of [`periods`](Self::periods). Call this
+    /// after the methods that change periods.
+    ///
+    /// ```
+    /// use oxi_ito::{CapFloor, Date, OvernightIndex::Sofr, RateLimits::Cap};
+    ///
+    /// // 4.5% in the first year and 4% in the second.
+    /// let start = Date::new(2026, 3, 18)?;
+    /// let strikes: Vec<_> = (0..8).map(|i| Cap(if i < 4 { 0.045 } else { 0.04 })).collect();
+    /// let cap = CapFloor::new(Sofr, start, "2Y".parse()?, Cap(0.045))?
+    ///     .with_period_limits(&strikes)?;
+    /// assert_eq!(cap.limits()[7], Cap(0.04));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn with_period_limits(mut self, limits: &[RateLimits]) -> Result<Self> {
+        let count = self.periods().count();
+        if limits.len() != count {
+            return Err(Error::invalid(format!(
+                "expected strikes for {count} periods, got {}",
+                limits.len()
+            )));
+        }
+        for one in limits {
+            one.check()?;
+        }
+        self.limits = limits.to_vec();
         Ok(self)
     }
 
@@ -170,6 +200,11 @@ impl CapFloor {
         if self.periods().next().is_none() {
             return Err(Error::invalid(
                 "nothing is left without the first period, because it is the only one",
+            ));
+        }
+        if self.limits.len() > 1 && self.limits.len() != self.periods().count() {
+            return Err(Error::invalid(
+                "set the strikes of single periods after everything that changes periods",
             ));
         }
         Ok(self)
@@ -219,9 +254,10 @@ impl CapFloor {
         self.index
     }
 
-    /// The strikes.
-    pub fn limits(&self) -> RateLimits {
-        self.limits
+    /// The strikes: a single entry if all periods have the same, or else one for each of
+    /// [`periods`](Self::periods).
+    pub fn limits(&self) -> &[RateLimits] {
+        &self.limits
     }
 
     /// The notional.
@@ -249,6 +285,9 @@ impl CapFloor {
     /// Exact derivatives of the NPV with respect to each quote of a curve, at the same
     /// volatilities.
     ///
+    /// These are the volatilities of single periods, also if they were solved from quotes of whole
+    /// caps. A market with another curve solves them again, so its prices can change by more.
+    ///
     /// Entries are per unit of quote, in quote order; multiply by 1e-4 for a rate one basis point
     /// higher. If the forecast curve was itself built by discounting on `curve`, that effect is
     /// included.
@@ -262,7 +301,8 @@ impl CapFloor {
     }
 
     /// Exact derivatives of the NPV with respect to each volatility quote of the index, in the
-    /// order of [`CapletVolatility::quotes`].
+    /// order of [`Market::caplet_volatility_quotes`]. They are quotes of whole caps if the market
+    /// was given [`CapQuotes`](crate::CapQuotes).
     pub fn volatility_sensitivities(&self, market: &Market) -> Result<Vec<f64>> {
         let surface = market.caplet_volatility_surface(self.index)?;
         let plan = self.plan(market)?;
@@ -274,7 +314,16 @@ impl CapFloor {
                 result[quote] += share * vega;
             }
         }
-        Ok(result)
+        let Some(slopes) = market.cap_quote_slopes(self.index)? else {
+            return Ok(result);
+        };
+        let mut quoted = vec![0.0; slopes.first().map_or(0, Vec::len)];
+        for (vega, slopes) in result.iter().zip(slopes) {
+            for (total, slope) in quoted.iter_mut().zip(slopes) {
+                *total += vega * slope;
+            }
+        }
+        Ok(quoted)
     }
 
     /// The single volatility at which all options together are worth `price`, as quoted for a
@@ -311,7 +360,8 @@ impl CapFloor {
 
     fn implied(&self, market: &Market, price: f64, surface: CapletVolatility) -> Result<f64> {
         let kind = surface.kind();
-        if matches!(self.limits, RateLimits::Collar { .. }) {
+        let collar = |limits: &RateLimits| matches!(limits, RateLimits::Collar { .. });
+        if self.limits.iter().any(collar) {
             return Err(Error::Unsupported(
                 "a collar has no implied volatility".to_owned(),
             ));
@@ -320,9 +370,9 @@ impl CapFloor {
         if self.notional == 0.0 {
             return Err(Error::invalid("a notional of zero implies no volatility"));
         }
-        let surface = match market.caplet_volatility_surface(self.index) {
-            Ok(given) => surface.with_day_count(given.day_count())?,
-            Err(_) => surface,
+        let surface = match market.caplet_day_count(self.index) {
+            Some(day_count) => surface.with_day_count(day_count)?,
+            None => surface,
         };
         let plan = self.plan(market)?;
         if plan
@@ -343,7 +393,7 @@ impl CapFloor {
                 let weight = discount.discount(c.pay)? * c.accrual;
                 let root = c.years(&surface, market).1.max(0.0).sqrt();
                 let forward = c.rate.value(&forecast)?;
-                for (option, strike, _) in self.limits.options() {
+                for (option, strike, _) in c.limits.options() {
                     let s = kind.slopes(option, forward, strike, volatility * root)?;
                     value += weight * s.value;
                     vega += weight * s.deviation * root;
@@ -354,14 +404,15 @@ impl CapFloor {
         solve(price / self.notional, at)
     }
 
-    fn plan(&self, market: &Market) -> Result<Plan> {
+    pub(crate) fn plan(&self, market: &Market) -> Result<Plan> {
         let as_of = market.as_of();
         let forecast = clock(market.curve(self.index.name())?);
         let discount = clock(market.curve(self.discount_curve())?);
         let fixings = market.fixings(self.index);
         let calendar = self.index.calendar();
         let mut caplets = Vec::with_capacity(self.schedule.dates().len());
-        for (start, end) in self.periods() {
+        for (i, (start, end)) in self.periods().enumerate() {
+            let limits = self.limits[if self.limits.len() > 1 { i } else { 0 }];
             let payment = match self.index {
                 RateIndex::Overnight(index) => payment_date(index, end, self.payment_lag)?,
                 RateIndex::Term(_) => end,
@@ -393,6 +444,7 @@ impl CapFloor {
             };
             caplets.push(Caplet {
                 period: (start, end),
+                limits,
                 fixings: (first, last),
                 payment,
                 pay: discount.time(payment),
@@ -418,7 +470,7 @@ impl CapFloor {
             } else {
                 None
             };
-            for (_, strike, _) in self.limits.options() {
+            for (_, strike, _) in caplet.limits.options() {
                 each.push(match setting {
                     None => OptionVolatility::default(),
                     Some((surface, (date, years))) => {
@@ -449,7 +501,7 @@ impl CapFloor {
         for caplet in &plan.caplets {
             let weight = discount.discount(caplet.pay)? * (caplet.accrual * self.notional);
             let forward = caplet.rate.value(forecast)?;
-            for (option, strike, count) in self.limits.options() {
+            for (option, strike, count) in caplet.limits.options() {
                 let deviation = volatility.next().map_or(0.0, |v| v.deviation);
                 let value = volatilities
                     .kind
@@ -492,7 +544,7 @@ impl CapFloor {
                 gamma: 0.0,
                 vega: 0.0,
             };
-            for (option, strike, count) in self.limits.options() {
+            for (option, strike, count) in caplet.limits.options() {
                 let (deviation, root) = volatility
                     .next()
                     .map_or((0.0, 0.0), |v| (v.deviation, v.root));
@@ -535,7 +587,7 @@ fn schedule(index: RateIndex, start: Date, tenor: Tenor, step: Tenor) -> Result<
 }
 
 /// Finds the volatility for a value, given a function that returns the value and its slope.
-fn solve(price: f64, at: impl Fn(f64) -> Result<(f64, f64)>) -> Result<f64> {
+pub(crate) fn solve(price: f64, at: impl Fn(f64) -> Result<(f64, f64)>) -> Result<f64> {
     let least = at(0.0)?.0;
     let target = price - least;
     if target < -1e-14 * (price.abs() + least) {
@@ -595,13 +647,13 @@ fn solve(price: f64, at: impl Fn(f64) -> Result<(f64, f64)>) -> Result<f64> {
 
 /// The rate of one period.
 #[derive(Debug, Clone)]
-enum Rate {
+pub(crate) enum Rate {
     Term(FloatingRate),
     Overnight { interest: Interest, observed: f64 },
 }
 
 impl Rate {
-    fn value<T: Real>(&self, forecast: &View<T>) -> Result<T> {
+    pub(crate) fn value<T: Real>(&self, forecast: &View<T>) -> Result<T> {
         match self {
             Self::Term(rate) => rate.value(forecast),
             Self::Overnight { interest, observed } => Ok(interest.value(forecast)? / *observed),
@@ -611,25 +663,26 @@ impl Rate {
 
 /// One period, with all date arithmetic done.
 #[derive(Debug, Clone)]
-struct Caplet {
+pub(crate) struct Caplet {
     period: (Date, Date),
+    limits: RateLimits,
     /// First and last day on which the rate is set.
     fixings: (Date, Date),
     payment: Date,
     /// Payment time on the discount curve.
-    pay: f64,
-    accrual: f64,
-    rate: Rate,
+    pub(crate) pay: f64,
+    pub(crate) accrual: f64,
+    pub(crate) rate: Rate,
 }
 
 impl Caplet {
-    fn years(&self, surface: &CapletVolatility, market: &Market) -> (Date, f64) {
+    pub(crate) fn years(&self, surface: &CapletVolatility, market: &Market) -> (Date, f64) {
         surface.exposure(market.as_of(), self.fixings.0, self.fixings.1)
     }
 }
 
-struct Plan {
-    caplets: Vec<Caplet>,
+pub(crate) struct Plan {
+    pub(crate) caplets: Vec<Caplet>,
 }
 
 #[derive(Default)]

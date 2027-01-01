@@ -923,6 +923,112 @@ impl Market {
         market.map(Self).map_err(raise)
     }
 
+    /// Add or replace the volatilities of the rates of an index, from quotes for whole caps.
+    ///
+    /// Markets quote one volatility for all periods of a cap. Those of single periods, which a
+    /// `CapFloor` needs, are solved from them on first use, and again after a change of a curve.
+    ///
+    /// `quotes` is a dictionary by length, such as `{"1Y": 0.0062, "2Y": 0.0071}` for volatilities
+    /// at the money, or of dictionaries by strike, where "ATM" can stand for the strike at the
+    /// money. The periods that a cap has beyond the next shorter one share one volatility.
+    ///
+    /// `kind`, `shift`, `day_count`, `extrapolate` and `whole_periods` work as in
+    /// `with_caplet_volatility`. For averages of overnight rates, quotes themselves hold until the
+    /// last fixing of each period, unless `falling_quotes` is true. Whether that is right in every
+    /// currency is not certain: see "Please check by hand" on the page of sources.
+    ///
+    /// Other arguments describe the quoted caps, which start on the usual spot date, and work as
+    /// in `CapFloor.from_tenor`.
+    #[pyo3(signature = (index, quotes, *, kind="normal", shift=0.0, day_count="ACT/365F",
+        extrapolate=false, whole_periods=false, falling_quotes=false, first_period=None,
+        discount_curve=None, step=None, payment_lag=0, averaging="compounded", lookback=0,
+        lockout=0, observation_shift=false))]
+    #[allow(clippy::too_many_arguments)]
+    fn with_cap_quotes(
+        &self,
+        index: &str,
+        quotes: &Bound<'_, PyDict>,
+        kind: &str,
+        shift: f64,
+        day_count: &str,
+        extrapolate: bool,
+        whole_periods: bool,
+        falling_quotes: bool,
+        first_period: Option<bool>,
+        discount_curve: Option<String>,
+        step: Option<&str>,
+        payment_lag: i32,
+        averaging: &str,
+        lookback: i32,
+        lockout: i32,
+        observation_shift: bool,
+    ) -> PyResult<Self> {
+        let index: RateIndex = index.parse().map_err(raise)?;
+        let accrual = read_accrual(averaging, lookback, lockout, observation_shift)?;
+        let mut quotes = rate_options::read_cap_quotes(index, quotes)?
+            .with_kind(rate_options::read_kind(kind, shift)?)
+            .and_then(|q| q.with_day_count(day_count.parse()?))
+            .map_err(raise)?;
+        if extrapolate {
+            quotes = quotes.with_extrapolation();
+        }
+        if whole_periods {
+            quotes = quotes.with_whole_periods();
+        }
+        if falling_quotes {
+            quotes = quotes.with_falling_quotes();
+        }
+        if let Some(included) = first_period {
+            quotes = quotes.with_first_period(included);
+        }
+        if let Some(name) = discount_curve {
+            quotes = quotes.with_discount_curve(name);
+        }
+        if let Some(step) = step {
+            quotes = quotes.with_step(read(step)?);
+        }
+        if payment_lag != 0 {
+            quotes = quotes.with_payment_lag(payment_lag);
+        }
+        if accrual != oxi_ito::OvernightAccrual::default() {
+            quotes = quotes.with_accrual(accrual);
+        }
+        self.0.with_cap_quotes(quotes).map(Self).map_err(raise)
+    }
+
+    /// Quotes for whole caps that differ so much from those of the next lengths that they may be
+    /// mistaken. All of them are used nevertheless.
+    ///
+    /// Each comes with a reason: "falling variance" if its square times the length of the cap is
+    /// less than for the next shorter one, or "jump" if the periods that the cap adds have over
+    /// 1.5 times the volatility of both those before and those after, or less than both divided
+    /// by 1.5. Volatility can truly differ that much, such as around a meeting of a central bank.
+    fn unusual_cap_quotes(&self, py: Python<'_>, index: &str) -> PyResult<Vec<(String, &str)>> {
+        let index: RateIndex = index.parse().map_err(raise)?;
+        let found = py.detach(|| self.0.unusual_cap_quotes(index));
+        let name = |why: &oxi_ito::UnusualQuote| match why {
+            oxi_ito::UnusualQuote::FallingVariance => "falling variance",
+            oxi_ito::UnusualQuote::Jump => "jump",
+            _ => "other",
+        };
+        let found = found.map_err(raise)?.iter();
+        Ok(found
+            .map(|(label, why)| (label.clone(), name(why)))
+            .collect())
+    }
+
+    /// Volatilities of single periods, by date and strike: those given to
+    /// `with_caplet_volatility`, or those solved from the quotes of `with_cap_quotes`.
+    fn caplet_volatilities<'py>(
+        &self,
+        py: Python<'py>,
+        index: &str,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let index: RateIndex = index.parse().map_err(raise)?;
+        let surface = py.detach(|| self.0.caplet_volatility_surface(index));
+        labelled(py, surface.map_err(raise)?.quotes())
+    }
+
     /// The caplet volatility of an index on a date, at a strike.
     fn caplet_volatility(
         &self,
@@ -935,21 +1041,21 @@ impl Market {
         found.map_err(raise)
     }
 
-    /// Caplet volatilities of an index, by label, in the order they were given.
+    /// The volatilities given for an index, by label, in the order they were given.
     ///
     /// Labels are "VOL" for a single volatility, or the date, followed by the strike if there are
-    /// any.
+    /// any. For quotes of whole caps, they are the length and the strike, such as "5Y ATM".
     fn caplet_volatility_quotes<'py>(
         &self,
         py: Python<'py>,
         index: &str,
     ) -> PyResult<Bound<'py, PyDict>> {
         let index: RateIndex = index.parse().map_err(raise)?;
-        let surface = self.0.caplet_volatility_surface(index).map_err(raise)?;
-        labelled(py, surface.quotes())
+        let quotes = self.0.caplet_volatility_quotes(index).map_err(raise)?;
+        labelled(py, quotes)
     }
 
-    /// Change every caplet volatility of an index. Values follow the order of
+    /// Change every volatility given for an index. Values follow the order of
     /// `caplet_volatility_quotes(index)`.
     fn with_caplet_volatility_quotes(&self, index: &str, values: Vec<f64>) -> PyResult<Self> {
         let index: RateIndex = index.parse().map_err(raise)?;
@@ -957,7 +1063,7 @@ impl Market {
         market.map(Self).map_err(raise)
     }
 
-    /// Add the same amount to every caplet volatility of an index.
+    /// Add the same amount to every volatility given for an index.
     fn with_caplet_volatility_shift(&self, index: &str, shift: f64) -> PyResult<Self> {
         let index: RateIndex = index.parse().map_err(raise)?;
         let market = self.0.with_caplet_volatility_shift(index, shift);

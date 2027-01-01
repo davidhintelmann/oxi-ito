@@ -248,9 +248,12 @@ for caplet in value.caplets:
 These volatilities are normal: they measure absolute moves of the rate, so 0.0080 is 80 basis
 points in a year. Quotes of relative moves are `kind="lognormal"`, with a `shift` if rates can be
 negative. Volatilities can also depend on the strike, as `{date: {strike: volatility}}`. Each one
-belongs to the rate of one period, and not to a whole cap.
+belongs to the rate of one period. For volatilities of whole caps, as markets quote them, see
+[below](#use-quotes-for-whole-caps).
 
-Give `floor` for a floor, or both strikes for a collar, which is a cap bought and a floor sold.
+Give `floor` for a floor, or both strikes for a collar, which is a cap bought and a floor sold. A list gives each period its own strike, as in `cap=[0.03, 0.03, 0.035, 0.035]` for two years
+of 6-month periods.
+
 On an overnight index, each period pays on the average of its rates:
 
 ```python
@@ -282,6 +285,39 @@ price = floor.price(averaged).npv
 print(floor.implied_volatility(averaged, price))
 print(floor.implied_volatility(averaged, price, whole_periods=False))  # 0.0075
 ```
+
+### Use quotes for whole caps
+
+Markets quote one volatility for all periods of a cap. Give these quotes by length, and the
+volatilities of single periods are solved from them:
+
+```python
+quoted = euros.with_cap_quotes(
+    "EURIBOR-6M", {"1Y": 0.0062, "2Y": 0.0071, "5Y": 0.0078}, discount_curve="ESTR"
+)
+print(quoted.caplet_volatilities("EURIBOR-6M"))
+print(cap.price(quoted).npv, cap.volatility_sensitivities(quoted))
+```
+
+A single number for a length is a quote at the money. For a smile, give a dictionary by strike, such
+as `{"5Y": {0.02: 0.0081, "ATM": 0.0078, 0.04: 0.0083}}`. Other arguments describe the quoted caps,
+and have the same names and defaults as in `CapFloor.from_tenor`.
+
+The periods that a cap adds to the next shorter one share one volatility. Each cap therefore returns
+its quote, also after a change of a curve, when volatilities are solved again. A quote that no
+volatility fits is an error that names it. Others that differ a lot from their neighbours are used,
+and you can list them:
+
+```python
+print(quoted.unusual_cap_quotes("EURIBOR-6M"))  # []
+```
+
+Unusual does not mean wrong: volatility can truly drop after a meeting of a central bank.
+
+On overnight rates, a quote is taken to hold until the end of each period. This is documented for
+SOFR only. [Sources](https://github.com/davidhintelmann/oxi-ito/blob/main/docs/SOURCES.md#check-a-quote-for-a-cap-on-overnight-rates)
+says how to check it with a quote of your own. If quotes already allow for the rates that become known
+during a period, pass `falling_quotes=True`.
 
 ## Price options
 

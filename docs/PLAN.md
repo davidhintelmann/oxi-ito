@@ -409,10 +409,10 @@ Work is organised as before: branch `milestone-5`, one pull request for each gro
 2. Volatilities of the rate of one period in `Market`: normal, lognormal or shifted, by date and strike.
 3. Caps, floors and collars on EURIBOR and on overnight rates averaged over each period, with Greeks, the value of each period, implied volatility, and exact sensitivities to curve and volatility quotes.
 
-**Pull request 2: volatilities from quoted caps**
+**Pull request 2: volatilities from quoted caps** (done)
 
 4. Volatilities of single periods solved from quotes for whole caps, by expiry and strike, with sensitivities to the quotes. On overnight rates, a quote acts until the end of each period, while the volatilities solved from it fall during the period. Both can be changed.
-5. Between the ends of two caps, level volatilities joined by short ramps, because straight lines can swing to negative volatilities. Quotes that look wrong are reported and never dropped.
+5. Between the ends of two caps, level volatilities joined by short ramps, because straight lines can swing to negative volatilities. Unusual quotes are reported and never dropped.
 6. Caps, floors and collars whose strikes change from one period to the next.
 
 **Pull request 3: European swaptions**
@@ -467,7 +467,7 @@ Work is organised as before: branch `milestone-5`, one pull request for each gro
 
 **Risks**
 
-- Quotes for caps on overnight rates follow conventions that are not published in one place. A paper settles those for SOFR, and for other currencies only some are known. Each can be chosen, and [SOURCES.md](SOURCES.md) lists the sources.
+- Quotes for caps on overnight rates follow conventions that are not published in one place. A paper settles those for SOFR, and for other currencies only some are known. Each can be chosen, and [SOURCES.md](SOURCES.md) lists the sources. It also says [how to check them with one real quote](SOURCES.md#check-a-quote-for-a-cap-on-overnight-rates).
 - SABR's formula allows arbitrage at low strikes and is inaccurate at long expiries. In a test at 30 years it gave 99 basis points, the grid of task 10 gave 91, and a simulation 72. Fitting to quotes hides much of this near the quoted strikes, but not beyond them.
 - One factor moves all rates together, so a Hull-White model cannot fit all swaptions at once. Calibration is to those that matter for one trade.
 
@@ -544,6 +544,7 @@ Work is organised as before: branch `milestone-5`, one pull request for each gro
 
 - After pull request 1 the benchmarks of milestones 1 to 3 take 0.98 to 1.04 times as long as in 0.4.0.
 - A 10-year cap on EURIBOR with its Greeks takes about 5 microseconds, and its sensitivities to €STR quotes about 6.
+- After pull request 2 they take 0.99 to 1.04 times as long as in 0.4.0. Solving 70 quotes for whole caps, 10 lengths with 7 strikes each, takes about 0.26 milliseconds.
 
 **Not verified**
 

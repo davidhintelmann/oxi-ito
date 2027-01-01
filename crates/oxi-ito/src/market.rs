@@ -10,6 +10,7 @@ use oxi_ito_math::Real;
 use oxi_ito_time::{Date, DayCount};
 
 use crate::bootstrap::{Blocks, BuiltCurve, CurvePlan, quoted_clock};
+use crate::cap_quotes::SolvedCaps;
 use crate::contract::check_level;
 use crate::correlation::Correlations;
 use crate::engine::clock;
@@ -18,9 +19,9 @@ use crate::plan::Clock;
 use crate::smile::Solved;
 use crate::volatility::{Query, Slice};
 use crate::{
-    CapletVolatility, CurveInput, CurveSpec, DeltaConvention, DiscountCurve, Error, Heston,
-    OisCurve, OptionKind, OvernightIndex, RateIndex, Result, TermCurve, TermIndex, Underlying,
-    Volatility,
+    CapQuotes, CapletVolatility, CurveInput, CurveSpec, DeltaConvention, DiscountCurve, Error,
+    Heston, OisCurve, OptionKind, OvernightIndex, RateIndex, Result, TermCurve, TermIndex,
+    Underlying, UnusualQuote, Volatility,
 };
 
 /// Published rates of one index by date.
@@ -92,6 +93,17 @@ impl Surface {
     }
 }
 
+/// Volatilities of single periods, given as they are or as quotes of whole caps.
+#[derive(Clone)]
+enum Caplets {
+    Given(CapletVolatility),
+    Quoted {
+        quotes: CapQuotes,
+        // Shared between snapshots for which the answer is the same.
+        solved: Arc<OnceLock<Result<SolvedCaps>>>,
+    },
+}
+
 #[derive(Clone)]
 struct Data {
     as_of: Date,
@@ -100,7 +112,7 @@ struct Data {
     prices: BTreeMap<String, Arc<Fixings>>,
     underlyings: BTreeMap<String, Underlying>,
     volatilities: BTreeMap<String, Surface>,
-    caplets: BTreeMap<RateIndex, CapletVolatility>,
+    caplets: BTreeMap<RateIndex, Caplets>,
     correlations: Arc<Correlations>,
 }
 
@@ -123,22 +135,43 @@ impl Data {
         self.curves.insert(name.clone(), source);
         self.unsolve_dependents(&name, old == Some(new));
         self.unsolve_smiles(&name);
+        self.unsolve_caps(&name);
+    }
+
+    /// Whether a curve is another one, or is solved by discounting on it.
+    fn follows(&self, name: &str, curve: &str) -> bool {
+        let mut next = Some(name);
+        while let Some(name) = next.filter(|&n| n != curve) {
+            next = self.discount_name(name);
+        }
+        next.is_some()
+    }
+
+    /// Volatilities solved from quotes of whole caps depend on forward rates and discounting.
+    fn unsolve_caps(&mut self, curve: &str) {
+        let concerned = |c: &Caplets| match c {
+            Caplets::Given(_) => false,
+            Caplets::Quoted { quotes, .. } => {
+                let names = [quotes.index().name(), quotes.discount_name()];
+                names.iter().any(|name| self.follows(name, curve))
+            }
+        };
+        let all = self.caplets.iter();
+        let found: Vec<RateIndex> = all.filter(|c| concerned(c.1)).map(|c| *c.0).collect();
+        for index in found {
+            if let Some(Caplets::Quoted { solved, .. }) = self.caplets.get_mut(&index) {
+                *solved = Arc::default();
+            }
+        }
     }
 
     /// Smiles by delta depend on the curve of the base currency.
     fn unsolve_smiles(&mut self, curve: &str) {
-        let follows = |start: &str| {
-            let mut next = Some(start);
-            while let Some(name) = next.filter(|&n| n != curve) {
-                next = self.discount_name(name);
-            }
-            next.is_some()
-        };
         let concerned = |name: &str| {
             let underlying = self.underlyings.get(name);
             underlying
                 .and_then(|u| u.dividend_curve())
-                .is_some_and(follows)
+                .is_some_and(|name| self.follows(name, curve))
         };
         let names = self.volatilities.iter();
         let names: Vec<String> = names
@@ -318,6 +351,10 @@ impl Market {
         Ok(self.change(|m| {
             let stored = m.fixings.entry(index).or_default();
             Arc::make_mut(stored).extend(rates.iter().copied());
+            // Today's fixing can enter a quoted cap.
+            if let Some(Caplets::Quoted { solved, .. }) = m.caplets.get_mut(&index) {
+                *solved = Arc::default();
+            }
             // Today's fixing can enter the curve's own instruments.
             let names: Vec<String> = m.curves.keys().cloned().collect();
             for name in names {
@@ -461,41 +498,121 @@ impl Market {
     ) -> Result<Self> {
         volatility.check_from(self.0.as_of)?;
         Ok(self.change(|m| {
-            m.caplets.insert(index.into(), volatility);
+            m.caplets.insert(index.into(), Caplets::Given(volatility));
         }))
     }
 
-    /// Changes every caplet volatility of an index, given in the order of
-    /// [`CapletVolatility::quotes`].
+    /// Adds or replaces the volatilities of the rates of an index, from quotes for whole caps.
+    ///
+    /// The volatilities of single periods are solved on first use, so quotes that contradict each
+    /// other are reported then. See [`unusual_cap_quotes`](Self::unusual_cap_quotes) for those that
+    /// are possible but doubtful.
+    pub fn with_cap_quotes(&self, quotes: CapQuotes) -> Result<Self> {
+        quotes.check_from(self.0.as_of)?;
+        Ok(self.change(|m| {
+            let solved = Arc::default();
+            m.caplets
+                .insert(quotes.index(), Caplets::Quoted { quotes, solved });
+        }))
+    }
+
+    /// Quotes for whole caps that differ so much from those of the next lengths that they may be
+    /// mistaken, by their labels. All of them are used nevertheless: volatility can truly differ,
+    /// such as before and after a meeting of a central bank.
+    pub fn unusual_cap_quotes(
+        &self,
+        index: impl Into<RateIndex>,
+    ) -> Result<&[(String, UnusualQuote)]> {
+        let index = index.into();
+        match self.solved_caps(index)? {
+            Some(solved) => Ok(&solved.unusual),
+            None => Err(Error::invalid(format!(
+                "the volatilities of {index} were not given as quotes for whole caps"
+            ))),
+        }
+    }
+
+    fn caplets(&self, index: RateIndex) -> Result<&Caplets> {
+        let found = self.0.caplets.get(&index);
+        found.ok_or_else(|| Error::MissingVolatility(index.name().to_owned()))
+    }
+
+    fn solved_caps(&self, index: RateIndex) -> Result<Option<&SolvedCaps>> {
+        match self.caplets(index)? {
+            Caplets::Given(_) => Ok(None),
+            Caplets::Quoted { quotes, solved } => {
+                let solved = solved.get_or_init(|| quotes.solve(self));
+                solved.as_ref().map(Some).map_err(Clone::clone)
+            }
+        }
+    }
+
+    pub(crate) fn cap_quote_slopes(&self, index: RateIndex) -> Result<Option<&[Vec<f64>]>> {
+        Ok(self.solved_caps(index)?.map(|s| s.slopes.as_slice()))
+    }
+
+    pub(crate) fn caplet_day_count(&self, index: RateIndex) -> Option<DayCount> {
+        Some(match self.0.caplets.get(&index)? {
+            Caplets::Given(given) => given.day_count(),
+            Caplets::Quoted { quotes, .. } => quotes.day_count(),
+        })
+    }
+
+    /// The volatilities given for an index, by label: those of
+    /// [`CapQuotes::quotes`] or [`CapletVolatility::quotes`].
+    pub fn caplet_volatility_quotes(
+        &self,
+        index: impl Into<RateIndex>,
+    ) -> Result<Vec<(String, f64)>> {
+        Ok(match self.caplets(index.into())? {
+            Caplets::Given(given) => given.quotes(),
+            Caplets::Quoted { quotes, .. } => quotes.quotes(),
+        })
+    }
+
+    /// Changes every volatility given for an index, in the order of
+    /// [`caplet_volatility_quotes`](Self::caplet_volatility_quotes).
     pub fn with_caplet_volatility_quotes(
         &self,
         index: impl Into<RateIndex>,
         quotes: &[f64],
     ) -> Result<Self> {
         let index = index.into();
-        let old = self.caplet_volatility_surface(index)?.clone();
-        self.with_caplet_volatility(index, old.with_quotes(quotes)?)
+        match self.caplets(index)?.clone() {
+            Caplets::Given(old) => self.with_caplet_volatility(index, old.with_quotes(quotes)?),
+            Caplets::Quoted { quotes: old, .. } => self.with_cap_quotes(old.with_quotes(quotes)?),
+        }
     }
 
-    /// Adds the same amount to every caplet volatility of an index.
+    /// Adds the same amount to every volatility given for an index.
     pub fn with_caplet_volatility_shift(
         &self,
         index: impl Into<RateIndex>,
         shift: f64,
     ) -> Result<Self> {
         let index = index.into();
-        let old = self.caplet_volatility_surface(index)?.clone();
-        self.with_caplet_volatility(index, old.with_shift(shift)?)
+        match self.caplets(index)?.clone() {
+            _ if shift == 0.0 => Ok(self.clone()), // what is solved stays so
+            Caplets::Given(old) => self.with_caplet_volatility(index, old.with_shift(shift)?),
+            Caplets::Quoted { quotes, .. } => self.with_cap_quotes(quotes.with_shift(shift)?),
+        }
     }
 
-    /// The caplet volatilities of an index as they were given.
+    /// The volatilities of an index for single periods, as they were given or as solved from
+    /// quotes for whole caps.
     pub fn caplet_volatility_surface(
         &self,
         index: impl Into<RateIndex>,
     ) -> Result<&CapletVolatility> {
         let index = index.into();
-        let found = self.0.caplets.get(&index);
-        found.ok_or_else(|| Error::MissingVolatility(index.name().to_owned()))
+        match self.caplets(index)? {
+            Caplets::Given(given) => Ok(given),
+            Caplets::Quoted { .. } => {
+                let solved = self.solved_caps(index)?;
+                let found = solved.map(|s| &s.surface);
+                found.ok_or_else(|| Error::MissingVolatility(index.name().to_owned()))
+            }
+        }
     }
 
     /// The volatility of the rate of one period, at a strike. [`CapletVolatility`] says which date

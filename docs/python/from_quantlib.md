@@ -41,6 +41,9 @@ oxi-ito uses its own names. Two ideas differ most:
 | `ql.BachelierCapFloorEngine(curve, vol)`, `ql.BlackCapFloorEngine(curve, vol)` | `market.with_caplet_volatility("EURIBOR-6M", 0.008)`, or `kind="lognormal"` with `shift` |
 | `ql.StrippedOptionletAdapter(...)`, `ql.ConstantOptionletVolatility(...)` | `market.with_caplet_volatility("EURIBOR-6M", {date: {strike: volatility}})` |
 | `ql.BlackCompoundingOvernightIndexedCouponPricer(vol, effectiveVolatilityInput)` | the same with the overnight index, and `whole_periods` |
+| `ql.OptionletStripper1(ql.CapFloorTermVolSurface(...), index)` | `market.with_cap_quotes("EURIBOR-6M", {"5Y": {0.03: 0.008}})` |
+| `stripper.optionletVolatilities(i)` | `market.caplet_volatilities("EURIBOR-6M")` |
+| `ql.Cap(leg, [k1, k2, k3])` | `CapFloor.from_tenor(..., cap=[k1, k2, k3])` |
 | `cap.optionletsPrice()`, `cap.optionletsAtmForward()`, `cap.atmRate(curve)` | `[c.npv for c in value.caplets]`, `.forward` of each, `value.fair_rate` |
 | `cap.impliedVolatility(price, ...)` | `cap.implied_volatility(market, price)` |
 | `ql.bachelierBlackFormula(...)`, `ql.bachelierBlackFormulaImpliedVol(...)` | `bachelier_price(...)`, `bachelier_volatility(...)`, also for arrays |
@@ -161,7 +164,6 @@ swap.price(market.with_quote("ESTR", "10Y", 0.0340)).npv
 - Local volatility from a function of your own together with cash dividends.
 - Caps and floors inside bonds or swaps, or on each daily rate, and spreads inside the compounding of overnight
   rates.
-- Volatilities of single periods worked out from quotes for whole caps, and `scenarios` that move
-  them.
+- `scenarios` that move volatilities of rates.
 - Amortizing, callable and inflation bonds.
 - Yields of floating-rate bonds.

@@ -3,7 +3,9 @@
 
 //! Caps, floors and the volatilities of interest rates.
 
-use oxi_ito::{CapletVolatility, RateIndex, RateLimits, Tenor, VolatilityKind};
+use oxi_ito::{
+    CapQuotes, CapStrike, CapletVolatility, RateIndex, RateLimits, Tenor, VolatilityKind,
+};
 use pyo3::prelude::*;
 use pyo3::types::{PyDate, PyDict};
 
@@ -39,6 +41,80 @@ impl CapletInput<'_> {
     }
 }
 
+/// Volatilities of whole caps by length, or by length and strike.
+pub(crate) fn read_cap_quotes(index: RateIndex, table: &Bound<'_, PyDict>) -> PyResult<CapQuotes> {
+    let mut smiles = Vec::with_capacity(table.len());
+    for (length, quotes) in table.iter() {
+        let length: Tenor = read(&length.extract::<String>()?)?;
+        let smile = if let Ok(smile) = quotes.cast::<PyDict>() {
+            let one = |(strike, volatility): (Bound<'_, PyAny>, Bound<'_, PyAny>)| {
+                let strike = match strike.extract::<String>() {
+                    Ok(text) if text.eq_ignore_ascii_case("ATM") => CapStrike::AtTheMoney,
+                    Ok(text) => {
+                        return Err(invalid(format!(
+                            "a strike must be a number or \"ATM\", got {text:?}"
+                        )));
+                    }
+                    Err(_) => CapStrike::Rate(strike.extract()?),
+                };
+                Ok((strike, volatility.extract()?))
+            };
+            smile.iter().map(one).collect::<PyResult<Vec<_>>>()?
+        } else {
+            vec![(CapStrike::AtTheMoney, quotes.extract()?)]
+        };
+        smiles.push((length, smile));
+    }
+    CapQuotes::by_strike(index, &smiles).map_err(raise)
+}
+
+/// One strike, or one for each period.
+#[derive(FromPyObject)]
+enum Strikes {
+    One(f64),
+    Each(Vec<f64>),
+}
+
+impl Strikes {
+    fn at(&self, period: usize) -> f64 {
+        match self {
+            Self::One(strike) => *strike,
+            Self::Each(strikes) => strikes[period],
+        }
+    }
+
+    fn count(&self) -> Option<usize> {
+        match self {
+            Self::One(_) => None,
+            Self::Each(strikes) => Some(strikes.len()),
+        }
+    }
+}
+
+/// Strikes for all periods, or for each, if any are lists.
+fn read_limits(cap: Option<&Strikes>, floor: Option<&Strikes>) -> PyResult<Vec<RateLimits>> {
+    let counts = (cap.and_then(Strikes::count), floor.and_then(Strikes::count));
+    let count = match counts {
+        (Some(a), Some(b)) if a != b => {
+            return Err(invalid(format!(
+                "got {a} strikes for the cap and {b} for the floor"
+            )));
+        }
+        (Some(0), _) | (_, Some(0)) => return Err(invalid("no strikes given".to_owned())),
+        (a, b) => a.or(b).unwrap_or(1),
+    };
+    let one = |i| match (cap, floor) {
+        (Some(cap), None) => Ok(RateLimits::Cap(cap.at(i))),
+        (None, Some(floor)) => Ok(RateLimits::Floor(floor.at(i))),
+        (Some(cap), Some(floor)) => Ok(RateLimits::Collar {
+            cap: cap.at(i),
+            floor: floor.at(i),
+        }),
+        (None, None) => Err(invalid("give cap, floor or both".to_owned())),
+    };
+    (0..count).map(one).collect()
+}
+
 pub(crate) fn read_kind(kind: &str, shift: f64) -> PyResult<VolatilityKind> {
     match kind {
         "normal" if shift == 0.0 => Ok(VolatilityKind::Normal),
@@ -65,7 +141,8 @@ impl CapFloor {
     /// Create a cap, a floor or a collar from its length.
     ///
     /// Give `cap`, `floor` or both, which are strikes. With both, the cap is bought and the floor
-    /// sold. A negative `notional` means the opposite trade.
+    /// sold. A negative `notional` means the opposite trade. A list gives each period its own
+    /// strike, in the order of `periods`.
     ///
     /// Give either `trade_date`, for a start on the usual spot date, or an explicit `start`.
     /// `first_period` says whether the first period has an option. If left out, it has one, except
@@ -84,8 +161,8 @@ impl CapFloor {
     fn from_tenor(
         tenor: &str,
         index: &str,
-        cap: Option<f64>,
-        floor: Option<f64>,
+        cap: Option<Strikes>,
+        floor: Option<Strikes>,
         trade_date: Option<&Bound<'_, PyDate>>,
         start: Option<&Bound<'_, PyDate>>,
         notional: f64,
@@ -100,12 +177,11 @@ impl CapFloor {
     ) -> PyResult<Self> {
         let index: RateIndex = index.parse().map_err(raise)?;
         let tenor: Tenor = read(tenor)?;
-        let limits = match (cap, floor) {
-            (Some(cap), None) => RateLimits::Cap(cap),
-            (None, Some(floor)) => RateLimits::Floor(floor),
-            (Some(cap), Some(floor)) => RateLimits::Collar { cap, floor },
-            (None, None) => return Err(invalid("give cap, floor or both".to_owned())),
-        };
+        let by_period = [&cap, &floor]
+            .iter()
+            .any(|s| matches!(s, Some(Strikes::Each(_))));
+        let each = read_limits(cap.as_ref(), floor.as_ref())?;
+        let limits = each[0];
         let accrual = read_accrual(averaging, lookback, lockout, observation_shift)?;
         let mut option = from_dates(
             trade_date,
@@ -126,6 +202,9 @@ impl CapFloor {
         }
         if let Some(included) = first_period {
             option = option.with_first_period(included).map_err(raise)?;
+        }
+        if by_period {
+            option = option.with_period_limits(&each).map_err(raise)?;
         }
         Ok(Self(match discount_curve {
             Some(name) => option.with_discount_curve(name),
@@ -170,7 +249,9 @@ impl CapFloor {
         label_slopes(py, market, curve, slopes.map_err(raise)?)
     }
 
-    /// Exact derivative of the NPV with respect to each caplet volatility quote of the index.
+    /// Exact derivative of the NPV with respect to each volatility given for the index, as in
+    /// `Market.caplet_volatility_quotes`. They are those of whole caps after
+    /// `Market.with_cap_quotes`.
     fn volatility_sensitivities<'py>(
         &self,
         py: Python<'py>,
@@ -178,8 +259,8 @@ impl CapFloor {
     ) -> PyResult<Bound<'py, PyDict>> {
         let slopes = py.detach(|| self.0.volatility_sensitivities(&market.0));
         let slopes = slopes.map_err(raise)?;
-        let surface = market.0.caplet_volatility_surface(self.0.index());
-        let labels = surface.map_err(raise)?.quotes().into_iter().map(|q| q.0);
+        let quotes = market.0.caplet_volatility_quotes(self.0.index());
+        let labels = quotes.map_err(raise)?.into_iter().map(|q| q.0);
         labelled(py, labels.zip(slopes).collect())
     }
 
@@ -213,9 +294,10 @@ impl CapFloor {
 
     fn __repr__(&self) -> String {
         let limits = match self.0.limits() {
-            RateLimits::Cap(cap) => format!("cap={cap}"),
-            RateLimits::Floor(floor) => format!("floor={floor}"),
-            RateLimits::Collar { cap, floor } => format!("cap={cap}, floor={floor}"),
+            [RateLimits::Cap(cap)] => format!("cap={cap}"),
+            [RateLimits::Floor(floor)] => format!("floor={floor}"),
+            [RateLimits::Collar { cap, floor }] => format!("cap={cap}, floor={floor}"),
+            _ => "strikes by period".to_owned(),
         };
         let start = self.0.periods().next().map(|p| p.0.to_string());
         let end = self.0.periods().last().map(|p| p.1.to_string());
