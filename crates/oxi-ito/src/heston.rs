@@ -175,7 +175,7 @@ fn full<T: Real>(quotes: &[T]) -> [T; ALL] {
 }
 
 /// `(1 - exp(-x)) / x`.
-fn fading<T: Real>(x: T) -> T {
+pub(crate) fn fading<T: Real>(x: T) -> T {
     if x.value().abs() < 0.5 {
         let mut sum = T::from(1.0);
         for k in (2..=17).rev() {

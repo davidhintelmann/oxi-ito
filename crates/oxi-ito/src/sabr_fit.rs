@@ -6,6 +6,7 @@
 use oxi_ito_math::{ln, normal_density};
 use oxi_ito_time::{Convention, Date, Tenor, TimeUnit};
 
+use crate::calibration::scaled;
 use crate::error::finite;
 use crate::least_squares::{Errors, Solution, covariance, solve};
 use crate::sabr::{ALPHA, BETA, LABELS, NU, RHO};
@@ -194,21 +195,8 @@ impl SabrCalibration {
             (_, Some(given)) => given.to_vec(),
             _ => vec![1.0; count],
         };
-        if weights.len() != count {
-            return Err(Error::invalid(format!(
-                "expected {count} weights, one for each quote, got {}",
-                weights.len()
-            )));
-        }
-        if let Some(w) = weights.iter().find(|w| !(**w >= 0.0 && w.is_finite())) {
-            return Err(Error::invalid(format!(
-                "a weight must be zero or more, got {w}"
-            )));
-        }
-        let used = weights.iter().filter(|w| **w > 0.0).count();
-        let average = weights.iter().sum::<f64>() / used.max(1) as f64;
-        let scale = if average > 0.0 { average } else { 1.0 };
-        Ok(weights.iter().map(|w| (w / scale).sqrt()).collect())
+        let weights = scaled(weights, count)?;
+        Ok(weights.iter().map(|w| w.sqrt()).collect())
     }
 
     fn fit_one(

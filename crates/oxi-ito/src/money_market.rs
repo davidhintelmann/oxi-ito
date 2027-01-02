@@ -540,7 +540,7 @@ impl RateFuture {
         })
     }
 
-    fn rate(&self, market: &Market) -> Result<FutureRate> {
+    pub(crate) fn rate(&self, market: &Market) -> Result<FutureRate> {
         let forecast = clock(market.curve(self.index.name())?);
         let (as_of, fixings) = (market.as_of(), market.fixings(self.index));
         Ok(match self.index {
@@ -566,13 +566,13 @@ impl RateFuture {
     }
 }
 
-enum FutureRate {
+pub(crate) enum FutureRate {
     Term(FloatingRate),
     Overnight(Interest, f64),
 }
 
 impl FutureRate {
-    fn value<T: Real>(&self, forecast: &View<T>) -> Result<T> {
+    pub(crate) fn value<T: Real>(&self, forecast: &View<T>) -> Result<T> {
         match self {
             Self::Term(rate) => rate.value(forecast),
             Self::Overnight(interest, years) => Ok(interest.value(forecast)? / *years),

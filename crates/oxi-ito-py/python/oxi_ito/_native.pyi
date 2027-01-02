@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from datetime import date
 from typing import Any, Final, SupportsFloat, SupportsIndex, final
 
-__all__ = ["__version__", "AmericanOption", "Arbitrage", "AsianOption", "BarrierOption", "BasketOption", "BasketValue", "BermudanOption", "Bond", "BondRisk", "BondValue", "Calendar", "CapFloor", "CapFloorValue", "CapletValue", "Deposit", "DepositValue", "DigitalOption", "EuropeanOption", "FiniteDifferences", "FittedQuote", "FittedStrike", "FloatingRateBond", "Fra", "FraValue", "FutureValue", "FxPair", "Heston", "HestonFit", "Index", "Jumps", "LookbackOption", "Market", "MonteCarlo", "OptionValue", "OvernightSwap", "PathOption", "PayoffOption", "QuantoRisk", "RainbowOption", "RateFuture", "Sabr", "SabrFit", "SabrMarketFit", "Schedule", "SimulatedGreeks", "SimulatedValue", "SpreadOption", "SwapValue", "Swaption", "SwaptionValue", "TermSwap", "TermSwapValue", "TouchOption", "VarianceSwap", "bachelier_price", "bachelier_volatility", "black_price", "black_volatility", "fit_sabr", "ladder", "price_many", "scenarios", "year_fraction"]
+__all__ = ["__version__", "AmericanOption", "Arbitrage", "AsianOption", "BarrierOption", "BasketOption", "BasketValue", "BermudanOption", "Bond", "BondRisk", "BondValue", "Calendar", "CapFloor", "CapFloorValue", "CapletValue", "Deposit", "DepositValue", "DigitalOption", "EuropeanOption", "FiniteDifferences", "FittedOption", "FittedQuote", "FittedStrike", "FloatingRateBond", "Fra", "FraValue", "FutureValue", "FxPair", "Heston", "HestonFit", "HullWhite", "HullWhiteFit", "HullWhiteValue", "Index", "Jumps", "LookbackOption", "Market", "MonteCarlo", "OptionValue", "OvernightSwap", "PathOption", "PayoffOption", "QuantoRisk", "RainbowOption", "RateFuture", "Sabr", "SabrFit", "SabrMarketFit", "Schedule", "SimulatedGreeks", "SimulatedValue", "SpreadOption", "SwapValue", "Swaption", "SwaptionValue", "TermSwap", "TermSwapValue", "TouchOption", "VarianceSwap", "bachelier_price", "bachelier_volatility", "black_price", "black_volatility", "fit_hull_white", "fit_sabr", "ladder", "price_many", "scenarios", "year_fraction"]
 
 __version__: Final[str]
 
@@ -1140,6 +1140,33 @@ class FiniteDifferences:
         """
 
 @final
+class FittedOption:
+    """
+    One option that a `HullWhite` model was fitted to.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def expiry(self, /) -> date:
+        """
+        The expiry, or for a cap the last day on which a rate is fixed.
+        """
+    @property
+    def fitted(self, /) -> float:
+        """
+        The volatility at which the option has the value that the model gives.
+        """
+    @property
+    def quoted(self, /) -> float:
+        """
+        The volatility in the market. For a cap, it is the single one for all periods.
+        """
+    @property
+    def weight(self, /) -> float:
+        """
+        How much the option counted. Weights are one on average.
+        """
+
+@final
 class FittedQuote:
     """
     One volatility that a `Heston` model was fitted to.
@@ -1488,6 +1515,168 @@ class HestonFit:
         Large values mean that quite different parameters fit the quotes about as well. They
         are infinite for parameters without any effect, and zero for those that are fixed or
         that a limit holds. They hold for small errors, around the result.
+        """
+
+@final
+class HullWhite:
+    """
+    The Hull-White model with one factor, which moves all interest rates together.
+
+    Rates are random, but return to where the curve expects them: `reversion` is the speed. At zero
+    all rates move by the same amount, and with a higher one those far ahead move less than those
+    close by. `volatility` is that of the rate for the shortest time, where 0.01 is 100 basis points
+    in a year. Give a dictionary for one that changes: each applies until its date, and the last one
+    also after it.
+
+    The model returns every discount factor of the curve exactly. It moves the curve on which an
+    option is discounted, and keeps the spread to any other curve as it is. Its normal volatilities
+    hardly change with the strike, so fit it to the options that matter for a trade, with
+    `fit_hull_white`.
+
+    ```python
+    model = oi.HullWhite(reversion=0.03, volatility=0.009)
+    model.price(swaption, market).npv
+    ```
+    """
+    def __eq__(self, value: object, /) -> bool: ...
+    def __ne__(self, value: object, /) -> bool: ...
+    def __new__(cls, /, *, reversion: float, volatility: float | Mapping[date, float]) -> HullWhite: ...
+    def __repr__(self, /) -> str: ...
+    def bond_option(self, /, market: Market, *, curve: str, kind: str, strike: SupportsFloat | SupportsIndex, expiry: date, maturity: date) -> float:
+        """
+        The value of an option on a bond that pays 1 on `maturity` and nothing before.
+
+        `kind` is "call" for the right to buy it for `strike` on `expiry`, and "put" for the right
+        to sell it. `curve` is the name of a curve in the market.
+        """
+    @property
+    def changes(self, /) -> list[date]:
+        """
+        Dates on which volatility changes, one fewer than `volatilities`.
+        """
+    def future_discount(self, /, market: Market, *, curve: str, date: date, maturity: date, above: SupportsFloat | SupportsIndex = 0.0) -> float:
+        """
+        The discount factor from `date` to `maturity`, if the short rate is then `above` the
+        forward rate that the curve has for that day.
+        """
+    def futures_convexity(self, /, future: RateFuture, market: Market) -> float:
+        """
+        How far the rate of a future lies above the forward rate for the same time, because gains
+        are paid every day. Give it to `RateFuture` as `convexity`, or to a curve that is solved
+        from futures.
+        """
+    def price(self, /, option: Swaption | CapFloor, market: Market) -> HullWhiteValue:
+        """
+        Value a `Swaption` or a `CapFloor` in a market. Only its curves and past rates are used,
+        not its volatilities.
+        """
+    def quote_sensitivities(self, /, option: Swaption | CapFloor, market: Market, curve: str) -> dict[str, float]:
+        """
+        Exact derivative of an option's NPV with respect to each quote of a curve, for the same
+        model.
+
+        Values are per unit of quote; multiply by 1e-4 for one basis point of rate. The model is not
+        fitted again to the volatilities of the market.
+        """
+    def rate_deviation(self, /, start: date, date: date) -> float:
+        """
+        Standard deviation of the short rate on `date`, seen from `start`.
+        """
+    @property
+    def reversion(self, /) -> float:
+        """
+        Speed at which rates return to where the curve expects them.
+        """
+    @property
+    def volatilities(self, /) -> list[float]:
+        """
+        Every volatility, in order of time.
+        """
+    def volatility_sensitivities(self, /, option: Swaption | CapFloor, market: Market) -> list[float]:
+        """
+        Exact derivative of an option's NPV with respect to each of the `volatilities`, in the same
+        order. Multiply by 1e-4 for one basis point.
+        """
+
+@final
+class HullWhiteFit:
+    """
+    The `HullWhite` model that fits quoted volatilities best, and how well.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def at_limits(self, /) -> list[str]:
+        """
+        Names of parameters that ended at one of their limits. A volatility there means that quotes
+        fall too fast for the model.
+        """
+    @property
+    def converged(self, /) -> bool:
+        """
+        Whether no better parameters were found nearby.
+        """
+    @property
+    def error(self, /) -> float:
+        """
+        The root of the average squared error of volatilities, with their weights: 0.0001 is one
+        basis point of a normal volatility.
+        """
+    @property
+    def largest_error(self, /) -> float:
+        """
+        The largest error of a volatility that counted.
+        """
+    @property
+    def model(self, /) -> HullWhite:
+        """
+        The model that fits best.
+        """
+    @property
+    def quotes(self, /) -> list[FittedOption]:
+        """
+        The volatility of every option, in the market and in the model.
+        """
+    def uncertainty(self, /, noise: SupportsFloat | SupportsIndex | None = None) -> dict[str, float]:
+        """
+        Standard deviation of each parameter if quotes had independent errors with a standard
+        deviation of `noise`, which is `error` unless given.
+
+        Large values mean that quite different parameters fit the quotes about as well, which is
+        usual for the reversion. They are zero for parameters that are fixed or that a limit holds.
+        """
+
+@final
+class HullWhiteValue:
+    """
+    The value of an option under a `HullWhite` model, and how it moves, for the whole notional.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def by_reversion(self, /) -> float:
+        """
+        Derivative by the reversion of the model.
+        """
+    @property
+    def delta(self, /) -> float:
+        """
+        Derivative by a move of all rates of both curves by the same amount, compounded
+        continuously. Multiply by 1e-4 for one basis point.
+        """
+    @property
+    def gamma(self, /) -> float:
+        """
+        Derivative of delta by the same move.
+        """
+    @property
+    def npv(self, /) -> float:
+        """
+        Net present value.
+        """
+    @property
+    def vega(self, /) -> float:
+        """
+        Derivative by a move of all volatilities of the model by the same amount. Multiply by 1e-4
+        for one basis point.
         """
 
 @final
@@ -3429,6 +3618,28 @@ def black_volatility(kind: npt.ArrayLike, price: npt.ArrayLike, forward: npt.Arr
     where no volatility gives the price because it is below the intrinsic value or
     above what the option can be worth. It is zero where the price equals the
     intrinsic value.
+    """
+
+def fit_hull_white(options: Sequence[Swaption | CapFloor], market: Market, *, reversion: float | tuple[float, float] | None = None, volatility: str | Sequence[date] | None = None, weights: str | Sequence[float] | None = None) -> HullWhiteFit:
+    """
+    Fit a `HullWhite` model to the volatilities that a market holds for swaptions, caps and floors.
+
+    `reversion` is a number that stays as it is, or a pair of limits between which it is fitted. It
+    is fitted between -0.1 and 1 if none is given. `volatility` is "constant" for a single one,
+    "by_expiry" for one that changes on the expiry of every option, or a list of dates on which it
+    changes.
+
+    For a Bermudan swaption, it is usual to choose the reversion and to fit a volatility for each
+    exercise date to the European swaption on that date. All quotes are then fitted exactly, unless
+    they fall too fast over time.
+
+    `weights` says how much each option counts: "equal", "vega" for errors that count about as they
+    change prices, or a list of numbers, where zero leaves an option out.
+
+    ```python
+    fit = oi.fit_hull_white(swaptions, market, reversion=0.03, volatility="by_expiry")
+    fit.model, fit.largest_error
+    ```
     """
 
 def fit_sabr(volatilities: Mapping[float, float], *, forward: SupportsFloat | SupportsIndex, years: SupportsFloat | SupportsIndex, beta: SupportsFloat | SupportsIndex = 0.5, shift: SupportsFloat | SupportsIndex = 0.0, kind: str = "normal", free_beta: bool = False, exact_at_the_money: bool = False, weights: str | Sequence[float] | None = None, grid: bool = False) -> SabrFit:

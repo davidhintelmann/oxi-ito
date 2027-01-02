@@ -2165,6 +2165,112 @@ def sabr():
     return {"formulas": formulas, "constant": constant, "grid": grid, "full": full}
 
 
+def jamshidian(curve, model, expiry, swap, receive):
+    """A swaption without the error of QuantLib's solver, which stops within 1e-8 of a rate."""
+    reversion, volatility = model
+    today, years = curve.referenceDate(), (expiry - curve.referenceDate()) / 365
+    flat = reversion < 1e-8
+    variance = volatility**2 * (years if flat
+                                else -math.expm1(-2 * reversion * years) / (2 * reversion))
+
+    def reach(date):
+        time = (date - today) / 365 - years
+        return math.sqrt(variance) * (time if flat
+                                      else -math.expm1(-reversion * time) / reversion)
+
+    fixed = [ql.as_fixed_rate_coupon(c) for c in swap.fixedLeg()]
+    flows = [(c.date(), -c.amount()) for c in fixed]
+    notional = fixed[0].nominal()
+    flows += [(fixed[0].accrualStartDate(), notional), (fixed[-1].date(), -notional)]
+    flows = [(amount * curve.discount(date), reach(date)) for date, amount in flows]
+    low, high = -60.0, 60.0
+    for _ in range(100):
+        middle = (low + high) / 2
+        if math.fsum(v * math.exp(-g * middle - g * g / 2) for v, g in flows) > 0:
+            high = middle
+        else:
+            low = middle
+    sign = -1 if receive else 1
+    return math.fsum(sign * v * math.erfc(sign * (high + g) / math.sqrt(2)) / 2 for v, g in flows)
+
+
+def hull_white():
+    """Hull-White: options on bonds, and swaptions with volatilities that change over time."""
+    today = ql.Date(16, 3, 2026)
+    ql.Settings.instance().evaluationDate = today
+    ql.IborCoupon.createIndexedCoupons()
+    a365, mf = ql.Actual365Fixed(), ql.ModifiedFollowing
+    nodes = [(0, 1.0), (1, 0.98), (2, 0.9585), (5, 0.885), (10, 0.765), (20, 0.57), (40, 0.33)]
+    dates = [today + ql.Period(y, ql.Years) for y, _ in nodes]
+    curve = ql.YieldTermStructureHandle(ql.DiscountCurve(dates, [p for _, p in nodes], a365))
+    forecast = ql.YieldTermStructureHandle(ql.FlatForward(today, 0.0285, a365))
+    models = [(1e-9, 0.009), (0.03, 0.01), (0.15, 0.014)]
+
+    bonds = []
+    for reversion, volatility in models:
+        model = ql.HullWhite(curve, reversion, volatility)
+        for expiry, maturity in ((90, 455), (1000, 1365), (1826, 5478), (3652, 14000)):
+            t, end = expiry / 365, maturity / 365
+            forward = curve.discount(end) / curve.discount(t)
+            for moneyness in (0.9, 1.0, 1.04):
+                strike = moneyness * forward
+                bonds.append([reversion, volatility, expiry, maturity, strike]
+                             + [model.discountBondOption(kind, strike, t, end)
+                                for kind in (ql.Option.Call, ql.Option.Put)])
+
+    # One curve and payment at the end of each period, where the engine is exact.
+    calendar = CALENDARS["US-SOFR"]
+    sofr = ql.Sofr(curve)
+    swaptions = []
+    for reversion, volatility in models:
+        engine = ql.JamshidianSwaptionEngine(ql.HullWhite(curve, reversion, volatility))
+        for expiry, tenor in (("3M", "2Y"), ("5Y", "10Y"), ("9Y", "30Y")):
+            date = calendar.advance(today, ql.Period(expiry), mf)
+            start = calendar.advance(date, 2, ql.Days)
+            for receive, rate in ((False, 0.029), (False, 0.01), (True, 0.0275), (True, 0.05)):
+                swap = make(curve, sofr, start, tenor, rate, 0.0, 0, receive)
+                option = ql.Swaption(swap, ql.EuropeanExercise(date))
+                option.setPricingEngine(engine)
+                swaptions.append({
+                    "reversion": reversion, "volatility": volatility, "expiry": date.ISO(),
+                    "start": start.ISO(), "tenor": tenor, "rate": rate, "receive": receive,
+                    "npv": option.NPV(),
+                    "exact": jamshidian(curve, (reversion, volatility), date, swap, receive)})
+
+    # Volatility that changes on two dates, and swaps on two curves or with late payments, by
+    # integration on a grid.
+    steps = [today + 700, today + 2500]
+    levels = [0.007, 0.011, 0.0085]
+    stepped = []
+    for reversion in (0.02, 0.1):
+        model = ql.Gsr(curve, steps, [ql.QuoteHandle(ql.SimpleQuote(v)) for v in levels],
+                       [ql.QuoteHandle(ql.SimpleQuote(reversion))], 39.0)
+        process = model.stateProcess()
+        variances = [[d, process.variance(0.0, 0.0, d / 365)] for d in (300, 700, 1500, 4000)]
+        engine = ql.Gaussian1dSwaptionEngine(model, 4096, 9.0, True, False, curve)
+        cases = []
+        for name, index, lag in (("SOFR", sofr, 2), ("EURIBOR-6M", ql.Euribor6M(forecast), 0)):
+            own = index.fixingCalendar()
+            for expiry, tenor in (("1Y", "5Y"), ("8Y", "10Y")):
+                date = own.advance(today, ql.Period(expiry), mf)
+                start = own.advance(date, 2, ql.Days)
+                for receive, rate in ((False, 0.03), (True, 0.025)):
+                    swap = (term_swap(index, curve, start, tenor, rate, 0.0, receive)
+                            if name == "EURIBOR-6M"
+                            else make(curve, index, start, tenor, rate, 0.0, lag, receive))
+                    option = ql.Swaption(swap, ql.EuropeanExercise(date))
+                    option.setPricingEngine(engine)
+                    cases.append({"index": name, "expiry": date.ISO(), "start": start.ISO(),
+                                  "tenor": tenor, "rate": rate, "receive": receive,
+                                  "payment_lag": lag, "npv": option.NPV()})
+        stepped.append({"reversion": reversion, "variances": variances, "swaptions": cases})
+
+    return {"as_of": today.ISO(), "notional": 1e6, "nodes": [
+                [d.ISO(), p] for d, (_, p) in zip(dates, nodes)], "forecast": 0.0285,
+            "bonds": bonds, "swaptions": swaptions,
+            "steps": [d.ISO() for d in steps], "levels": levels, "stepped": stepped}
+
+
 # QuantLib's optimiser stops at parameters that depend on the last digits of the processor's maths.
 LOOSER = {"calibration": 1e-6}
 
@@ -2190,7 +2296,7 @@ def main():
                   volatility_surfaces, digital_and_barrier_options, american_options,
                   finite_differences, averages_and_extremes, several_underlyings, simulated,
                   early_exercise, heston, heston_paths, local_heston, calibration, sobol,
-                  caps_and_floors, cap_quotes, swaptions, sabr):
+                  caps_and_floors, cap_quotes, swaptions, sabr, hull_white):
         path = OUT / f"{build.__name__}.json"
         data = {"quantlib_version": ql.__version__, "script": "tools/generate_fixtures.py",
                 "data": build()}

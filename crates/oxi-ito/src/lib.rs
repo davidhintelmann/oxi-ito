@@ -28,7 +28,8 @@
 //! dividends, local volatility and payoffs of your own, and a [`MonteCarloEngine`] values
 //! options by simulation, also those on several underlyings that can be exercised early, with
 //! the same result on every platform. A [`Sabr`] model describes the smile of an interest rate,
-//! and a [`SabrCalibration`] fits it to quotes.
+//! and a [`SabrCalibration`] fits it to quotes. A [`HullWhite`] model moves a whole curve, and a
+//! [`HullWhiteCalibration`] fits it to swaptions and caps.
 //!
 //! # Usage
 //!
@@ -95,11 +96,14 @@ mod early_exercise;
 mod engine;
 mod error;
 mod exercise;
+mod exponentials;
 mod finite_difference;
 mod follow;
 mod fx;
 mod grid;
 mod heston;
+mod hull_white;
+mod hull_white_fit;
 mod index;
 mod joint;
 mod least_squares;
@@ -157,6 +161,8 @@ pub use error::{Error, Result};
 pub use finite_difference::{CustomPayoff, FiniteDifferenceEngine};
 pub use fx::{DeltaConvention, FxPair};
 pub use heston::{Heston, Jumps};
+pub use hull_white::{HullWhite, HullWhiteOption, HullWhiteValue};
+pub use hull_white_fit::{FittedOption, HullWhiteCalibration, HullWhiteFit, RateOption};
 pub use index::{OvernightIndex, RateIndex, TermIndex};
 pub use lookback::{LookbackEngine, LookbackOption};
 pub use market::Market;
@@ -234,6 +240,10 @@ const _: () = {
     shared::<Swaption>();
     shared::<SwaptionValue>();
     shared::<SwaptionVolatility>();
+    shared::<HullWhite>();
+    shared::<HullWhiteValue>();
+    shared::<HullWhiteCalibration>();
+    shared::<HullWhiteFit>();
     shared::<Sabr>();
     shared::<SabrCalibration>();
     shared::<SabrFit>();
