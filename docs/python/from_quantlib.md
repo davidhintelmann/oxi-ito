@@ -57,6 +57,13 @@ oxi-ito uses its own names. Two ideas differ most:
 | `ql.shiftedSabrVolatility(k, f, t, alpha, beta, nu, rho, shift, kind)` | `Sabr(alpha=..., beta=..., nu=..., rho=..., shift=...).volatility(f, k, t, kind="lognormal")` |
 | `ql.SABRInterpolation(...)`, `ql.SabrSmileSection(...)` | `fit_sabr({strike: volatility}, forward=f, years=t, beta=0.5)` |
 | `ql.SabrSwaptionVolatilityCube(...)` | `market.fit_sabr_swaptions("EURIBOR-6M", beta=0.5).market` |
+| `ql.HullWhite(curve, a, sigma)` | `HullWhite(reversion=a, volatility=sigma)` |
+| `ql.Gsr(curve, dates, sigmas, a)` | `HullWhite(reversion=a, volatility={date: sigma})`, each until its date |
+| `ql.JamshidianSwaptionEngine(model)`, `ql.AnalyticCapFloorEngine(model)` | `model.price(option, market)` |
+| `model.discountBondOption(kind, k, t, T)` | `model.bond_option(market, curve="ESTR", kind="call", strike=k, expiry=..., maturity=...)` |
+| `ql.HullWhite.convexityBias(...)` | `model.futures_convexity(future, market)` |
+| `model.calibrate(helpers, ...)` with `ql.SwaptionHelper` or `ql.CapHelper` | `fit_hull_white(options, market).model` |
+| `gsr.calibrateVolatilitiesIterative(...)` | `fit_hull_white(options, market, reversion=a, volatility="by_expiry")` |
 | `ql.bachelierBlackFormula(...)`, `ql.bachelierBlackFormulaImpliedVol(...)` | `bachelier_price(...)`, `bachelier_volatility(...)`, also for arrays |
 | `ql.Schedule(dates)` | `Schedule.from_dates(dates, step="6M")` |
 | `ql.FixedRateBond(days, 100, schedule, [0.04], dc)` | `Bond.fixed_rate(0.04, schedule, settlement_days=days)` |

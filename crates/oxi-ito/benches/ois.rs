@@ -10,12 +10,13 @@ use criterion::{Criterion, criterion_group, criterion_main};
 use oxi_ito::{
     AmericanOption, AsianEngine, AsianOption, Barrier, BarrierOption, BasketOption, BermudanOption,
     Bond, CapFloor, CapQuotes, CapStrike, CapletVolatility, Date, DeltaConvention, DeltaSmile,
-    EuropeanOption, FiniteDifferenceEngine, Heston, HestonCalibration, Instrument, Jumps, Knock,
-    LookbackOption, Market, MonteCarloEngine, OptionKind, OvernightIndex::Estr, OvernightSwap,
-    PricingEngine, RainbowOption, RateLimits, Sabr, SabrCalibration, SabrMethod, Scenarios,
-    Schedule, SpreadEngine, SpreadOption, Swaption, SwaptionStrike, SwaptionVolatility, Tenor,
-    TermIndex::Euribor6M, TermSwap, Underlying, VarianceSwap, Volatility, VolatilityKind,
-    black_price, black_volatility, ladder, price_many, scenarios,
+    EuropeanOption, FiniteDifferenceEngine, Heston, HestonCalibration, HullWhite,
+    HullWhiteCalibration, Instrument, Jumps, Knock, LookbackOption, Market, MonteCarloEngine,
+    OptionKind, OvernightIndex::Estr, OvernightSwap, PricingEngine, RainbowOption, RateLimits,
+    Sabr, SabrCalibration, SabrMethod, Scenarios, Schedule, SpreadEngine, SpreadOption, Swaption,
+    SwaptionStrike, SwaptionVolatility, Tenor, TermIndex::Euribor6M, TermSwap, Underlying,
+    VarianceSwap, Volatility, VolatilityKind, black_price, black_volatility, ladder, price_many,
+    scenarios,
 };
 
 const QUOTES: [(&str, f64); 13] = [
@@ -442,6 +443,27 @@ fn benches(c: &mut Criterion) {
             })
         },
     );
+    let model = HullWhite::new(0.03, 0.009).unwrap();
+    c.bench_function("swaption under Hull-White: price and Greeks", |b| {
+        b.iter(|| model.price(black_box(&swaption), &swaps).unwrap())
+    });
+    c.bench_function("10-year cap under Hull-White: price and Greeks", |b| {
+        b.iter(|| model.price(black_box(&cap), &rates).unwrap())
+    });
+    let hedges: Vec<_> = (1..10)
+        .map(|n| {
+            let option = Swaption::from_tenors(index, today, years(n), years(10 - n));
+            let option = option.unwrap().with_discount_curve("ESTR");
+            option.at_the_money(&swaps).unwrap()
+        })
+        .collect();
+    let calibration = HullWhiteCalibration::new(hedges)
+        .with_reversion(0.03)
+        .unwrap()
+        .with_volatility_by_expiry();
+    c.bench_function("fit 9 volatilities of Hull-White to 9 swaptions", |b| {
+        b.iter(|| calibration.fit(black_box(&swaps)).unwrap())
+    });
     let model = Sabr::new(0.035, 0.5, 0.4, -0.2)
         .and_then(|m| m.with_shift(0.02))
         .unwrap();

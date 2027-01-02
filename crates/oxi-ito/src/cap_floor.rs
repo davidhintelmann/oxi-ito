@@ -20,7 +20,7 @@ use crate::caplet_volatility::Shares;
 use crate::curve::View;
 use crate::engine::{PricingEngine, clock, gradient};
 use crate::error::finite;
-use crate::plan::{FloatingRate, Interest, payment_date};
+use crate::plan::{Clock, FloatingRate, Interest, payment_date};
 use crate::{
     CapletVolatility, Error, Market, OptionKind, OvernightAccrual, OvernightIndex, RateIndex,
     Result, VolatilityKind, swap, term_swap,
@@ -53,7 +53,7 @@ impl RateLimits {
     }
 
     /// The options that make it up, with the number of each.
-    fn options(self) -> impl Iterator<Item = (OptionKind, f64, f64)> {
+    pub(crate) fn options(self) -> impl Iterator<Item = (OptionKind, f64, f64)> {
         let (cap, floor) = match self {
             Self::Cap(strike) => (Some(strike), None),
             Self::Floor(strike) => (None, Some((strike, 1.0))),
@@ -418,9 +418,19 @@ impl CapFloor {
     }
 
     pub(crate) fn plan(&self, market: &Market) -> Result<Plan> {
-        let as_of = market.as_of();
         let forecast = clock(market.curve(self.index.name())?);
         let discount = clock(market.curve(self.discount_curve())?);
+        self.plan_by(market, forecast, discount)
+    }
+
+    /// The plan with times by other clocks than those of the curves.
+    pub(crate) fn plan_by(
+        &self,
+        market: &Market,
+        forecast: Clock,
+        discount: Clock,
+    ) -> Result<Plan> {
+        let as_of = market.as_of();
         let fixings = market.fixings(self.index);
         let calendar = self.index.calendar();
         let mut caplets = Vec::with_capacity(self.schedule.dates().len());
@@ -688,9 +698,9 @@ impl Rate {
 #[derive(Debug, Clone)]
 pub(crate) struct Caplet {
     period: (Date, Date),
-    limits: RateLimits,
+    pub(crate) limits: RateLimits,
     /// First and last day on which the rate is set.
-    fixings: (Date, Date),
+    pub(crate) fixings: (Date, Date),
     payment: Date,
     /// Payment time on the discount curve.
     pub(crate) pay: f64,

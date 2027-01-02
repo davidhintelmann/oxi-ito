@@ -292,18 +292,18 @@ pub(crate) fn schedule(
 }
 
 #[derive(Debug, Clone, Copy)]
-struct Payment {
+pub(crate) struct Payment {
     /// Payment time on the discount curve.
-    pay: f64,
+    pub(crate) pay: f64,
     /// Accrual fraction.
-    accrual: f64,
+    pub(crate) accrual: f64,
 }
 
 /// The unpaid cash flows of a swap, with all date arithmetic done.
 #[derive(Debug, Clone)]
 pub(crate) struct TermPlan {
-    fixed: Vec<Payment>,
-    floating: Vec<(Payment, FloatingRate)>,
+    pub(crate) fixed: Vec<Payment>,
+    pub(crate) floating: Vec<(Payment, FloatingRate)>,
 }
 
 /// Leg values for a notional of 1, before signs.

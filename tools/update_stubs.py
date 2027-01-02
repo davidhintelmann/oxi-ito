@@ -52,8 +52,18 @@ REPLACEMENTS = [
      "strikes: Sequence[float] | npt.NDArray[np.float64]", 1),
     ("def fit_sabr(volatilities: Mapping,", "def fit_sabr(volatilities: Mapping[float, float],", 1),
     ("weights: Any | None = None, grid", "weights: str | Sequence[float] | None = None, grid", 3),
+    ("reversion: SupportsFloat | SupportsIndex, volatility: SupportsFloat | SupportsIndex | dict)",
+     "reversion: float, volatility: float | Mapping[date, float])", 1),
+    ("def fit_hull_white(options: SupportsGetItem[int, Swaption | CapFloor], market: Market, *, "
+     "reversion: SupportsFloat | SupportsIndex | tuple[SupportsFloat | SupportsIndex, "
+     "SupportsFloat | SupportsIndex] | None = None, "
+     "volatility: str | SupportsGetItem[int, date] | None = None, weights: Any | None = None)",
+     "def fit_hull_white(options: Sequence[Swaption | CapFloor], market: Market, *, "
+     "reversion: float | tuple[float, float] | None = None, "
+     "volatility: str | Sequence[date] | None = None, "
+     "weights: str | Sequence[float] | None = None)", 1),
     ("def smiles(self, /) -> dict:", "def smiles(self, /) -> dict[str, SabrFit]:", 1),
-    (") -> dict:", ") -> dict[str, float]:", 53),
+    (") -> dict:", ") -> dict[str, float]:", 55),
     # A dictionary of numbers is no dictionary of `SupportsFloat`, but it is such a mapping.
     ("volatility_strikes: dict[str, SupportsFloat | SupportsIndex]",
      "volatility_strikes: Mapping[str, float]", 4),

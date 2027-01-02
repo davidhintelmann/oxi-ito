@@ -146,6 +146,41 @@ impl Interest {
         Ok(growth - 1.0)
     }
 
+    /// How the interest still to come moves with forward rates. `twin` is the same interest
+    /// planned with another clock, in whose times the spans are.
+    pub(crate) fn spans<'a, T: Real>(
+        &'a self,
+        twin: &'a Self,
+        forecast: &'a View<T>,
+    ) -> impl Iterator<Item = Result<Span<T>>> + 'a {
+        self.ahead.iter().zip(&twin.ahead).map(|(own, other)| {
+            let (from, to) = match *other {
+                Growth::Ratio { from, to } | Growth::Partial { from, to, .. } => (from, to),
+            };
+            let weight = match *own {
+                Growth::Ratio { .. } => T::from(1.0),
+                Growth::Partial {
+                    from,
+                    to,
+                    own: length,
+                    accrued,
+                } => {
+                    let ratio = forecast.discount(from)? / forecast.discount(to)?;
+                    let slope = ratio * (accrued / length);
+                    match self.averaging {
+                        Averaging::Compounded => slope / own.factor(forecast)?,
+                        Averaging::Simple => slope,
+                    }
+                }
+            };
+            Ok(Span { from, to, weight })
+        })
+    }
+
+    pub(crate) fn averaging(&self) -> Averaging {
+        self.averaging
+    }
+
     /// Kept out of line so that compounding, the usual case, stays fast.
     #[inline(never)]
     fn simple<T: Real>(&self, forecast: &View<T>) -> Result<T> {
@@ -155,6 +190,25 @@ impl Interest {
         }
         Ok(interest)
     }
+}
+
+/// A time over which money earns the forward rate.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Span<T> {
+    pub(crate) from: f64,
+    pub(crate) to: f64,
+    /// Change of the logarithm of growth over that of the forward growth factor, or for simple
+    /// averages, change of the interest over it.
+    pub(crate) weight: T,
+}
+
+/// One period of a swap: its discount factor and overnight interest.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Coupon<T> {
+    pub(crate) discount: T,
+    pub(crate) accrual: f64,
+    pub(crate) scale: f64,
+    pub(crate) interest: T,
 }
 
 /// The unpaid periods of a swap.
@@ -214,6 +268,27 @@ impl SwapPlan {
             });
         }
         Ok(Self { periods })
+    }
+
+    /// Every period on its own.
+    pub(crate) fn coupons<'a, T: Real>(
+        &'a self,
+        forecast: &'a View<T>,
+        discount: &'a View<T>,
+    ) -> impl Iterator<Item = Result<Coupon<T>>> + 'a {
+        self.periods.iter().map(|p| {
+            Ok(Coupon {
+                discount: discount.discount(p.pay)?,
+                accrual: p.accrual,
+                scale: p.scale,
+                interest: p.interest.value(forecast)?,
+            })
+        })
+    }
+
+    /// Payment time and interest of every period.
+    pub(crate) fn interests(&self) -> impl Iterator<Item = (f64, &Interest)> {
+        self.periods.iter().map(|p| (p.pay, &p.interest))
     }
 
     pub(crate) fn legs<T: Real>(&self, forecast: &View<T>, discount: &View<T>) -> Result<Legs<T>> {

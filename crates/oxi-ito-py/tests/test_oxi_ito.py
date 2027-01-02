@@ -2267,6 +2267,87 @@ def test_swaptions():
         base.swaption_volatility_quotes("EURIBOR-6M")
 
 
+def test_hull_white():
+    data = json.loads((ROOT / "fixtures/hull_white.json").read_text())["data"]
+    as_of = date.fromisoformat(data["as_of"])
+    estr = {"1Y": 0.0201, "5Y": 0.0232, "30Y": 0.0270}
+    market = oi.Market(as_of).with_ois_curve("ESTR", estr)
+    model = oi.HullWhite(reversion=0.03, volatility=0.009)
+    terms = {"index": "ESTR", "trade_date": as_of, "fixed_rate": 0.025, "notional": 1e6}
+    payer = oi.Swaption.from_tenors("5Y", "10Y", **terms)
+    receiver = oi.Swaption.from_tenors("5Y", "10Y", receive_fixed=True, **terms)
+    value = model.price(payer, market)
+    swap = oi.OvernightSwap.from_tenor(
+        "10Y", index="ESTR", start=payer.start, fixed_rate=0.025, notional=1e6
+    )
+    assert value.npv - model.price(receiver, market).npv == pytest.approx(
+        swap.price(market).npv, abs=1e-6
+    )
+    assert value.vega > 0 and value.gamma > 0
+    slopes = model.quote_sensitivities(payer, market, "ESTR")
+    assert list(slopes) == list(estr)
+    bumped = oi.Market(as_of).with_ois_curve("ESTR", {**estr, "5Y": 0.0232 + 1e-6})
+    change = (model.price(payer, bumped).npv - value.npv) / 1e-6
+    assert slopes["5Y"] == pytest.approx(change, rel=1e-4)
+    assert model.volatility_sensitivities(payer, market) == pytest.approx([value.vega])
+
+    # Volatilities that change over time.
+    steps = {date(2028, 3, 16): 0.011, date(2040, 3, 16): 0.008}
+    stepped = oi.HullWhite(reversion=0.03, volatility=steps)
+    assert stepped.volatilities == [0.011, 0.008] and stepped.changes == [date(2028, 3, 16)]
+    parts = stepped.volatility_sensitivities(payer, market)
+    assert sum(parts) == pytest.approx(stepped.price(payer, market).vega)
+    assert "0.011 until 2028-03-16, 0.008 then" in repr(stepped)
+    assert repr(model) == "HullWhite(reversion=0.03, volatility=0.009)"
+    assert model == oi.HullWhite(reversion=0.03, volatility=0.009) != stepped
+
+    # Options on bonds: a call less a put is worth the bond less the strike.
+    dates = {"expiry": date(2028, 3, 16), "maturity": date(2033, 3, 16)}
+    call, put = (
+        model.bond_option(market, curve="ESTR", kind=kind, strike=0.87, **dates)
+        for kind in ("call", "put")
+    )
+    discount = [market.discount("ESTR", d) for d in dates.values()]
+    assert call - put == pytest.approx(discount[1] - 0.87 * discount[0], abs=1e-15)
+    days = {"date": dates["expiry"], "maturity": dates["maturity"]}
+    later = model.future_discount(market, curve="ESTR", **days)
+    assert later == pytest.approx(discount[1] / discount[0], rel=0.01)
+    assert model.rate_deviation(as_of, date(2027, 3, 16)) == pytest.approx(0.00887, abs=1e-5)
+    future = oi.RateFuture("ESTR", "2029-03")
+    assert 0 < model.futures_convexity(future, market) < 0.001
+
+    # Fits.
+    market = market.with_swaption_volatility("ESTR", 0.0078)
+    swaptions = [
+        oi.Swaption.from_tenors(expiry, length, index="ESTR", trade_date=as_of).at_the_money(market)
+        for expiry, length in [("1Y", "9Y"), ("3Y", "7Y"), ("5Y", "5Y")]
+    ]
+    fit = oi.fit_hull_white(swaptions, market, reversion=0.03, volatility="by_expiry")
+    assert fit.converged and fit.largest_error < 1e-9 and fit.at_limits == []
+    assert fit.model.reversion == 0.03 and len(fit.model.volatilities) == 3
+    for swaption in swaptions:
+        found = fit.model.price(swaption, market).npv
+        assert found == pytest.approx(swaption.price(market).npv, rel=1e-8)
+    assert [q.expiry for q in fit.quotes] == [s.expiry for s in swaptions]
+    assert fit.quotes[0].quoted == pytest.approx(0.0078)
+    assert "HullWhiteFit(model=HullWhite(" in repr(fit) and "FittedOption(" in repr(fit.quotes[0])
+
+    market = market.with_caplet_volatility("ESTR", 0.0085)
+    cap = oi.CapFloor.from_tenor("3Y", index="ESTR", trade_date=as_of, cap=0.024)
+    fit = oi.fit_hull_white([cap, *swaptions], market, weights="vega", reversion=(0.0, 0.5))
+    assert list(fit.uncertainty(1e-4)) == ["Reversion", "Volatility"]
+    assert fit.largest_error < 1e-3 and 0 <= fit.model.reversion <= 0.5
+    dated = oi.fit_hull_white([cap, *swaptions], market, volatility=[date(2028, 3, 16)])
+    assert dated.error <= fit.error * 2 and len(dated.model.volatilities) == 2
+    with pytest.raises(oi.InvalidInputError, match="cannot determine"):
+        oi.fit_hull_white(swaptions, market, volatility="by_expiry")
+    with pytest.raises(oi.InvalidInputError, match="by_expiry"):
+        oi.fit_hull_white(swaptions, market, volatility="often")
+    par_yield = oi.Swaption.from_tenors("5Y", "10Y", settlement="par_yield", **terms)
+    with pytest.raises(oi.UnsupportedError):
+        model.price(par_yield, market)
+
+
 def test_sabr():
     data = json.loads((ROOT / "fixtures/sabr.json").read_text())["data"]
     names = ("alpha", "beta", "nu", "rho", "shift")

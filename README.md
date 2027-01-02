@@ -13,7 +13,8 @@ several curves at once, and European, American, Bermudan, digital, barrier, Asia
 lookback options and variance swaps on shares and currencies, with cash dividends, local
 volatility, payoffs of your own and simulation. Heston models value these too, with
 jumps for European and digital options and variance swaps, and can be fitted or scaled to quotes.
-SABR models do the same for the smiles of caps and swaptions. Options can depend on several underlyings, with
+SABR models do the same for the smiles of caps and swaptions, and Hull-White models move whole
+curves. Options can depend on several underlyings, with
 early exercise, and on whole paths of prices, or be paid in another currency at a fixed rate. See
 [the plan](docs/PLAN.md) for what comes next and [known differences from QuantLib](docs/DIVERGENCES.md).
 [Sources](docs/SOURCES.md) lists where calendars and conventions come from.

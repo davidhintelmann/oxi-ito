@@ -28,6 +28,44 @@ pub enum FitWeights {
     Each(Vec<f64>),
 }
 
+impl FitWeights {
+    /// The weights of `count` quotes, which are one on average among those that count.
+    /// `by_vega` has those that belong to [`Vega`](Self::Vega).
+    pub(crate) fn scaled(
+        &self,
+        count: usize,
+        by_vega: impl FnOnce() -> Vec<f64>,
+    ) -> Result<Vec<f64>> {
+        let weights = match self {
+            Self::Equal => vec![1.0; count],
+            Self::Vega => by_vega(),
+            Self::Each(weights) => weights.clone(),
+        };
+        scaled(weights, count)
+    }
+}
+
+/// Checks weights, and scales them so that they are one on average among those that count.
+pub(crate) fn scaled(mut weights: Vec<f64>, count: usize) -> Result<Vec<f64>> {
+    if weights.len() != count {
+        return Err(Error::invalid(format!(
+            "expected {count} weights, one for each quote, got {}",
+            weights.len()
+        )));
+    }
+    if let Some(w) = weights.iter().find(|w| !(**w >= 0.0 && w.is_finite())) {
+        return Err(Error::invalid(format!(
+            "a weight must be zero or more, got {w}"
+        )));
+    }
+    let used = weights.iter().filter(|w| **w > 0.0).count();
+    let average = weights.iter().sum::<f64>() / used.max(1) as f64;
+    if average > 0.0 {
+        weights.iter_mut().for_each(|w| *w /= average);
+    }
+    Ok(weights)
+}
+
 /// One volatility that a model was fitted to.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FittedQuote {
@@ -261,36 +299,16 @@ impl HestonCalibration {
     }
 
     fn weigh(&self, goals: &mut [Goal]) -> Result<()> {
-        let mut weights: Vec<f64> = match &self.weights {
-            FitWeights::Equal => vec![1.0; goals.len()],
-            FitWeights::Vega => {
-                let one = |g: &Goal| {
-                    let s = g.volatility * g.years.sqrt();
-                    let d1 = -g.k / s + 0.5 * s;
-                    let vega = exp(-0.5 * d1 * d1) * g.years.sqrt();
-                    vega * vega
-                };
-                goals.iter().map(one).collect()
-            }
-            FitWeights::Each(weights) => weights.clone(),
+        let by_vega = || {
+            let one = |g: &Goal| {
+                let s = g.volatility * g.years.sqrt();
+                let d1 = -g.k / s + 0.5 * s;
+                let vega = exp(-0.5 * d1 * d1) * g.years.sqrt();
+                vega * vega
+            };
+            goals.iter().map(one).collect()
         };
-        if weights.len() != goals.len() {
-            return Err(Error::invalid(format!(
-                "expected {} weights, one for each quote, got {}",
-                goals.len(),
-                weights.len()
-            )));
-        }
-        if let Some(w) = weights.iter().find(|w| !(**w >= 0.0 && w.is_finite())) {
-            return Err(Error::invalid(format!(
-                "a weight must be zero or more, got {w}"
-            )));
-        }
-        let used = weights.iter().filter(|w| **w > 0.0).count();
-        let average = weights.iter().sum::<f64>() / used.max(1) as f64;
-        for w in &mut weights {
-            *w /= if average > 0.0 { average } else { 1.0 };
-        }
+        let weights = self.weights.scaled(goals.len(), by_vega)?;
         for (goal, w) in goals.iter_mut().zip(weights) {
             goal.root_weight = w.sqrt();
         }

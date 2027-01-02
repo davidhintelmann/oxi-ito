@@ -426,10 +426,13 @@ Work is organised as before: branch `milestone-5`, one pull request for each gro
 10. Calibration to quoted smiles, with the solver of milestone 4 and its report of the fit. SABR smiles in the volatilities of tasks 2 and 7. Each smile reports the strikes where its formula implies negative probabilities.
     - As a second choice, the grid method of P. Hagan and D. Kumar, "Arbitrage Free SABR" (2013), for low strikes and long expiries. The formulas stay the default. The grid needs care: with 500 points and 6 standard deviations, as the paper allows, a 10-year volatility came out at 132 basis points instead of 85. Formula E.5a of the paper has a term, ρνα/4, that does not belong there. Cells of one width in standard deviations solve this: 400 of them are within 0.03 basis points of exact volatilities near the forward.
 
-**Pull request 5: Hull-White**
+**Pull request 5: Hull-White** (done)
 
 11. The model with one factor, fitted exactly to the curve: bonds, caps, floors and European swaptions in closed form.
 12. Calibration to swaptions or caps, with a volatility that can change over time.
+    - Also the difference between futures and forward rates under the model, for curves solved from futures.
+    - Swaptions match QuantLib's engine within 1e-8 of the notional, not 1e-12, because its solver stops within 1e-8 of a rate. They match the same formula with an exact solver within 1e-12.
+    - One test is looser than QuantLib's: the fitted reversion may differ by 0.00013 instead of 0.000013. QuantLib's engine takes each floating coupon for a loan that ends with it, but the rate of one coupon there ends a day later. That changes one price by 0.002%, and the quotes say little about reversion. The fitted volatility keeps QuantLib's tolerance.
 
 **Pull request 6: Bermudan swaptions and callable bonds**
 
@@ -549,6 +552,7 @@ Work is organised as before: branch `milestone-5`, one pull request for each gro
 - After pull request 2 they take 0.99 to 1.04 times as long as in 0.4.0. Solving 70 quotes for whole caps, 10 lengths with 7 strikes each, takes about 0.26 milliseconds.
 - After pull request 3 they take 0.98 to 1.03 times as long as in 0.4.0. A 5-year option on a 10-year EURIBOR swap with its Greeks takes about 5 microseconds, and its sensitivities to €STR quotes about 7.
 - After pull request 4 (2027-01-01) they take 0.98 to 1.03 times as long as in 0.4.0. Caps and swaptions take 1.00 to 1.03 times as long as after pull request 3. The 10-year cap with its Greeks now takes 6.5 microseconds, and already took 6.4 after pull request 3, not the 5 measured after pull request 1. A SABR volatility takes about 0.19 microseconds by formula and 0.75 milliseconds on a grid, and a fit to 7 quotes 0.24 milliseconds.
+- After pull request 5 (2027-01-01) they take 0.96 to 1.02 times as long as in 0.4.0. Under a Hull-White model, a 5-year option on a 10-year EURIBOR swap with its Greeks takes about 77 microseconds and a 10-year cap about 17. Fitting 9 volatilities to 9 swaptions takes about 1.7 milliseconds.
 
 **Not verified**
 

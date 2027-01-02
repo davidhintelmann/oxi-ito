@@ -420,6 +420,48 @@ no such strikes and is closer to the model, but takes about a millisecond for ea
 and more, both are still some basis points off the model itself. Fitted parameters make up for that
 near the quotes, but do not use them in another model.
 
+## Move the whole curve with Hull-White
+
+SABR describes one rate at a time. A Hull-White model moves the whole curve at random, so that options
+on different swaps are valued together. It has a `volatility`, and a `reversion` that says how much less
+rates far ahead move than those close by. Fit it to options that the market has volatilities for:
+
+```python
+hedges = [
+    oi.Swaption.from_tenors(
+        expiry, length, index="EURIBOR-6M", trade_date=start, discount_curve="ESTR"
+    ).at_the_money(swaps)
+    for expiry, length in [("1Y", "9Y"), ("3Y", "7Y"), ("5Y", "5Y")]
+]
+report = oi.fit_hull_white(hedges, swaps, reversion=0.03, volatility="by_expiry")
+print(report.model, report.largest_error)
+```
+
+With `volatility="by_expiry"`, volatility changes on each expiry and all quotes are usually fitted
+exactly. Without it there is one volatility, and the reversion is fitted too unless you give it.
+`report.uncertainty(0.0001)` says how far parameters move if quotes are wrong by a basis point. That is
+often a lot for the reversion, which is why many desks choose it.
+
+The model then values options, with exact sensitivities:
+
+```python
+model = report.model
+worth = model.price(payer, swaps)
+print(worth.npv, worth.delta * 0.0001, worth.vega * 0.0001)
+print(model.quote_sensitivities(payer, swaps, "ESTR"))
+```
+
+It has hardly any smile, so it fits one strike for each swap. Models with options on several exercise
+dates come next.
+
+Futures pay gains every day, so their rates lie above forward rates. The model says by how much, for
+`RateFuture` and for curves that are solved from futures:
+
+```python
+december = oi.RateFuture("ESTR", "2028-12")
+print(model.futures_convexity(december, swaps) * 10_000, "basis points")
+```
+
 ## Price options
 
 An option names its underlying. The market holds the spot price, how the underlying

@@ -176,7 +176,7 @@ impl Sabr {
     }
 }
 
-fn read_weights(weights: Option<&Bound<'_, PyAny>>) -> PyResult<FitWeights> {
+pub(crate) fn read_weights(weights: Option<&Bound<'_, PyAny>>) -> PyResult<FitWeights> {
     let Some(weights) = weights else {
         return Ok(FitWeights::Equal);
     };
