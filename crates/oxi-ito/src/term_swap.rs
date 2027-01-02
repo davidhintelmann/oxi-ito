@@ -117,7 +117,8 @@ impl TermSwap {
 
     /// Sets the time between fixed payments, such as `6M`.
     pub fn with_fixed_step(mut self, step: Tenor) -> Result<Self> {
-        self.fixed_schedule = schedule(self.index, self.start, self.tenor, step)?;
+        let whole = schedule(self.index, self.start, self.tenor, step)?;
+        self.fixed_schedule = whole.starting_on(self.fixed_schedule.dates()[0])?;
         Ok(self)
     }
 
@@ -181,6 +182,14 @@ impl TermSwap {
     /// Name of the curve used for discounting.
     pub fn discount_curve(&self) -> &str {
         self.discount_curve.as_deref().unwrap_or(self.index.name())
+    }
+
+    /// The same swap without the periods that start before a date, on which one of each leg must
+    /// start.
+    pub(crate) fn from(mut self, date: Date) -> Result<Self> {
+        self.fixed_schedule = self.fixed_schedule.starting_on(date)?;
+        self.floating_schedule = self.floating_schedule.starting_on(date)?;
+        Ok(self)
     }
 
     /// Values the swap with the [`DiscountingEngine`].

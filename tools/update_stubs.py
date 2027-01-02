@@ -21,6 +21,7 @@ NUMBERS = "SupportsGetItem[int, SupportsFloat | SupportsIndex]"
 REPLACEMENTS = [
     ("from _typeshed import Incomplete, SupportsGetItem\n",
      "import numpy as np\nimport numpy.typing as npt\nfrom collections.abc import Callable, Mapping, Sequence\n", 1),
+    ("SupportsIndex, final\n", "SupportsIndex, final, overload\n", 1),
     (") -> Incomplete:", ") -> npt.NDArray[np.float64]:", 4),
     ("quotes: Incomplete", "quotes: npt.ArrayLike", 1),
     ("dates: Any", "dates: npt.ArrayLike", 1),
@@ -62,6 +63,15 @@ REPLACEMENTS = [
      "reversion: float | tuple[float, float] | None = None, "
      "volatility: str | Sequence[date] | None = None, "
      "weights: str | Sequence[float] | None = None)", 1),
+    ("    def price(self, /, option: Swaption | CapFloor | BermudanSwaption | CallableBond, "
+     "market: Market) -> Any:",
+     "    @overload\n"
+     "    def price(self, /, option: CallableBond, market: Market) -> CallableBondValue: ...\n"
+     "    @overload\n"
+     "    def price(self, /, option: Swaption | CapFloor | BermudanSwaption, "
+     "market: Market) -> HullWhiteValue:", 1),
+    ("calls: dict | None = None, puts: dict | None = None",
+     "calls: Mapping[date, float] | None = None, puts: Mapping[date, float] | None = None", 1),
     ("def smiles(self, /) -> dict:", "def smiles(self, /) -> dict[str, SabrFit]:", 1),
     (") -> dict:", ") -> dict[str, float]:", 55),
     # A dictionary of numbers is no dictionary of `SupportsFloat`, but it is such a mapping.
@@ -104,7 +114,7 @@ REPLACEMENTS = [
     ("smiles: dict", "smiles: dict[Any, dict[str, float]]", 1),
     (f"values: {NUMBERS}", "values: Sequence[float] | npt.NDArray[np.float64]", 3),
     (f" | {NUMBERS},", " | Sequence[float],", 1),
-    ("dates: SupportsGetItem[int, date]", "dates: Sequence[date]", 5),
+    ("dates: SupportsGetItem[int, date]", "dates: Sequence[date]", 6),
     ("watched: str | SupportsGetItem[int, date] = ...",
      "watched: str | Sequence[date] = \"continuously\"", 3),
     ("underlying: str | SupportsGetItem[int, str]", "underlying: str | Sequence[str]", 1),

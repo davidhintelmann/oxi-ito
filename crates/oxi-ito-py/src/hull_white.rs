@@ -7,6 +7,7 @@ use oxi_ito::{HullWhiteCalibration, HullWhiteOption, RateOption};
 use pyo3::prelude::*;
 use pyo3::types::{PyDate, PyDict};
 
+use crate::early_rates::{BermudanSwaption, CallableBond, CallableBondValue};
 use crate::instruments::RateFuture;
 use crate::options::read_kind;
 use crate::rate_options::CapFloor;
@@ -14,11 +15,20 @@ use crate::sabr::read_weights;
 use crate::swaptions::Swaption;
 use crate::{Market, invalid, label_slopes, labelled, raise, read_date, write_date, write_dates};
 
-/// An option on interest rates that the model can value.
+/// An option on interest rates that a model can be fitted to.
+#[derive(FromPyObject)]
+pub(crate) enum Quoted<'py> {
+    Swaption(Bound<'py, Swaption>),
+    CapFloor(Bound<'py, CapFloor>),
+}
+
+/// What the model can value.
 #[derive(FromPyObject)]
 pub(crate) enum AnyOption<'py> {
     Swaption(Bound<'py, Swaption>),
     CapFloor(Bound<'py, CapFloor>),
+    Bermudan(Bound<'py, BermudanSwaption>),
+    Callable(Bound<'py, CallableBond>),
 }
 
 /// Calls a function of an option, whichever kind it is, without the interpreter.
@@ -30,6 +40,14 @@ macro_rules! with_option {
                 $py.detach(|| $call(o))
             }
             AnyOption::CapFloor(o) => {
+                let o = &o.get().0;
+                $py.detach(|| $call(o))
+            }
+            AnyOption::Bermudan(o) => {
+                let o = &o.get().0;
+                $py.detach(|| $call(o))
+            }
+            AnyOption::Callable(o) => {
                 let o = &o.get().0;
                 $py.detach(|| $call(o))
             }
@@ -101,22 +119,55 @@ impl HullWhite {
         write_dates(py, self.0.changes().iter().copied())
     }
 
-    /// Value a `Swaption` or a `CapFloor` in a market. Only its curves and past rates are used,
-    /// not its volatilities.
-    fn price(
+    /// Value a `Swaption`, a `CapFloor`, a `BermudanSwaption` or a `CallableBond` in a market. Only
+    /// its curves and past rates are used, not its volatilities.
+    ///
+    /// A callable bond gives a `CallableBondValue`, and the others a `HullWhiteValue`.
+    fn price<'py>(
         &self,
-        py: Python<'_>,
-        option: AnyOption<'_>,
+        py: Python<'py>,
+        option: AnyOption<'py>,
         market: &Market,
-    ) -> PyResult<HullWhiteValue> {
-        fn one<I: HullWhiteOption>(
+    ) -> PyResult<Bound<'py, PyAny>> {
+        fn one<I: HullWhiteOption<Value: Send> + Sync>(
+            py: Python<'_>,
             (model, market): (&HullWhite, &Market),
             option: &I,
-        ) -> oxi_ito::Result<oxi_ito::HullWhiteValue> {
-            model.0.price(option, &market.0)
+        ) -> PyResult<I::Value> {
+            py.detach(|| model.0.price(option, &market.0))
+                .map_err(raise)
         }
-        let value = with_option!(py, &option, |o| one((self, market), o));
-        value.map(HullWhiteValue).map_err(raise)
+        let with = (self, market);
+        let value = match &option {
+            AnyOption::Swaption(o) => one(py, with, &o.get().0)?,
+            AnyOption::CapFloor(o) => one(py, with, &o.get().0)?,
+            AnyOption::Bermudan(o) => one(py, with, &o.get().0)?,
+            AnyOption::Callable(o) => {
+                let value = CallableBondValue(one(py, with, &o.get().0)?);
+                return Ok(Bound::new(py, value)?.into_any());
+            }
+        };
+        Ok(Bound::new(py, HullWhiteValue(value))?.into_any())
+    }
+
+    /// The spread over the zero rates of its curve at which a `CallableBond` has a clean price
+    /// under the model (OAS).
+    ///
+    /// It is what the price offers beyond the curve, once the value of the calls and puts is taken
+    /// into account. `frequency` is as in `Bond.z_spread`, and a spread that the bond already has
+    /// is ignored.
+    #[pyo3(signature = (bond, market, clean_price, *, frequency=None))]
+    fn option_adjusted_spread(
+        &self,
+        py: Python<'_>,
+        bond: &CallableBond,
+        market: &Market,
+        clean_price: f64,
+        frequency: Option<u32>,
+    ) -> PyResult<f64> {
+        let (model, bond, market) = (&self.0, &bond.0, &market.0);
+        py.detach(|| model.option_adjusted_spread(bond, market, clean_price, frequency))
+            .map_err(raise)
     }
 
     /// Exact derivative of an option's NPV with respect to each quote of a curve, for the same
@@ -300,7 +351,7 @@ pub(crate) enum Steps<'py> {
 #[pyo3(signature = (options, market, *, reversion=None, volatility=None, weights=None))]
 pub(crate) fn fit_hull_white(
     py: Python<'_>,
-    options: Vec<AnyOption<'_>>,
+    options: Vec<Quoted<'_>>,
     market: &Market,
     reversion: Option<Reversion>,
     volatility: Option<Steps<'_>>,
@@ -308,8 +359,8 @@ pub(crate) fn fit_hull_white(
 ) -> PyResult<HullWhiteFit> {
     let options = options.iter().map(|option| -> RateOption {
         match option {
-            AnyOption::Swaption(o) => o.get().0.clone().into(),
-            AnyOption::CapFloor(o) => o.get().0.clone().into(),
+            Quoted::Swaption(o) => o.get().0.clone().into(),
+            Quoted::CapFloor(o) => o.get().0.clone().into(),
         }
     });
     let mut calibration = HullWhiteCalibration::new(options).with_weights(read_weights(weights)?);

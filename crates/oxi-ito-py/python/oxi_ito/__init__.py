@@ -12,8 +12,8 @@ most options by simulation, including `PathOption`, whose payoff is your own, an
 several underlyings that can be exercised early. `Heston` describes a price with random
 variance and, with `Jumps`, sudden moves; `Market.fit_heston` finds one for quoted
 volatilities. `Sabr` does so for interest rates, with `fit_sabr`. `HullWhite` moves a whole curve
-at random, and `fit_hull_white` finds one for quoted swaptions and caps. Rates and volatilities
-are decimals: 0.03 is 3%.
+at random, and `fit_hull_white` finds one for quoted swaptions and caps. It also values
+`BermudanSwaption` and `CallableBond`. Rates and volatilities are decimals: 0.03 is 3%.
 
 oxi-ito is a port of QuantLib and is not affiliated with it.
 """
@@ -34,10 +34,13 @@ from ._native import (
     BasketOption,
     BasketValue,
     BermudanOption,
+    BermudanSwaption,
     Bond,
     BondRisk,
     BondValue,
     Calendar,
+    CallableBond,
+    CallableBondValue,
     CapFloor,
     CapFloorValue,
     CapletValue,
@@ -106,10 +109,13 @@ __all__ = [
     "BasketOption",
     "BasketValue",
     "BermudanOption",
+    "BermudanSwaption",
     "Bond",
     "BondRisk",
     "BondValue",
     "Calendar",
+    "CallableBond",
+    "CallableBondValue",
     "CapFloor",
     "CapFloorValue",
     "CapletValue",

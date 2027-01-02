@@ -2271,6 +2271,123 @@ def hull_white():
             "steps": [d.ISO() for d in steps], "levels": levels, "stepped": stepped}
 
 
+def bermudan_swaptions():
+    """Options to enter a swap on several dates under Hull-White, by integration and on grids."""
+    today = ql.Date(16, 3, 2026)
+    ql.Settings.instance().evaluationDate = today
+    ql.IborCoupon.createIndexedCoupons()
+    a365 = ql.Actual365Fixed()
+    nodes = [(0, 1.0), (1, 0.98), (2, 0.9585), (5, 0.885), (10, 0.765), (20, 0.57), (40, 0.33)]
+    dates = [today + ql.Period(y, ql.Years) for y, _ in nodes]
+    curve = ql.YieldTermStructureHandle(ql.DiscountCurve(dates, [p for _, p in nodes], a365))
+    forecast = ql.YieldTermStructureHandle(ql.FlatForward(today, 0.0285, a365))
+    steps, levels = [today + 700, today + 2500], [0.007, 0.011, 0.0085]
+    sofr, euribor = ql.Sofr(curve), ql.Euribor6M(forecast)
+    cases = []
+    for reversion in (0.02, 0.1):
+        model = ql.Gsr(curve, steps, [ql.QuoteHandle(ql.SimpleQuote(v)) for v in levels],
+                       [ql.QuoteHandle(ql.SimpleQuote(reversion))], 30.0)
+        engine = ql.Gaussian1dSwaptionEngine(model, 256, 8.0, True, False, curve)
+        for name, index in (("SOFR", sofr), ("EURIBOR-6M", euribor)):
+            calendar = index.fixingCalendar()
+            for first, tenor in ((1, "9Y"), (5, "15Y")):
+                start = calendar.advance(today, ql.Period(first, ql.Years))
+                for receive, rate in ((False, 0.03), (True, 0.025)):
+                    swap = (term_swap(index, curve, start, tenor, rate, 0.0, receive)
+                            if name == "EURIBOR-6M"
+                            else make(curve, index, start, tenor, rate, 0.0, 0, receive))
+                    starts = [ql.as_coupon(c).accrualStartDate() for c in swap.fixedLeg()]
+                    exercise = [calendar.advance(d, -5, ql.Days) for d in starts]
+                    option = ql.Swaption(swap, ql.BermudanExercise(exercise))
+                    option.setPricingEngine(engine)
+                    cases.append({"reversion": reversion, "index": name, "start": start.ISO(),
+                                  "tenor": tenor, "rate": rate, "receive": receive,
+                                  "exercise": [d.ISO() for d in exercise], "npv": option.NPV()})
+
+    # The swaps of QuantLib's own test, where its stored values are those of coarse grids. Dates of
+    # the fixed leg are moved to business days here, like those of the other leg.
+    today = ql.Date(15, 2, 2002)
+    ql.Settings.instance().evaluationDate = today
+    settlement = ql.Date(19, 2, 2002)
+    flat = ql.YieldTermStructureHandle(ql.FlatForward(settlement, 0.04875825, a365))
+    index = ql.Euribor6M(flat)
+    calendar = index.fixingCalendar()
+    start = calendar.advance(settlement, 1, ql.Years)
+    end = calendar.advance(start, 5, ql.Years)
+
+    def swap(rate):
+        fixed = ql.Schedule(start, end, ql.Period("1Y"), calendar, ql.ModifiedFollowing,
+                            ql.ModifiedFollowing, ql.DateGeneration.Forward, False)
+        floating = ql.Schedule(start, end, ql.Period("6M"), calendar, ql.ModifiedFollowing,
+                               ql.ModifiedFollowing, ql.DateGeneration.Forward, False)
+        found = ql.VanillaSwap(ql.Swap.Payer, 1000.0, fixed, rate,
+                               ql.Thirty360(ql.Thirty360.BondBasis), floating, index, 0.0,
+                               index.dayCounter())
+        found.setPricingEngine(ql.DiscountingSwapEngine(flat))
+        return found
+
+    fair = swap(0.0).fairRate()
+    model = ql.HullWhite(flat, 0.048696, 0.0058904)
+    stored = []
+    for factor in (0.8, 1.0, 1.2):
+        one = swap(factor * fair)
+        starts = [ql.as_coupon(c).accrualStartDate() for c in one.fixedLeg()]
+        for early in (0, 10):
+            exercise = [calendar.adjust(d - early) for d in starts]
+            option = ql.Swaption(one, ql.BermudanExercise(exercise))
+            values = []
+            for engine in (ql.TreeSwaptionEngine(model, 50),
+                           ql.FdHullWhiteSwaptionEngine(model, 1200, 1000, 0, 1e-8)):
+                option.setPricingEngine(engine)
+                values.append(option.NPV())
+            stored.append({"rate": factor * fair, "exercise": [d.ISO() for d in exercise],
+                           "tree": values[0], "grid": values[1]})
+    return {"as_of": "2026-03-16", "notional": 1e6, "nodes": [
+                [d.ISO(), p] for d, (_, p) in zip(dates, nodes)], "forecast": 0.0285,
+            "steps": [d.ISO() for d in steps], "levels": levels, "swaptions": cases,
+            "stored": {"as_of": today.ISO(), "settlement": settlement.ISO(), "start": start.ISO(),
+                       "end": end.ISO(), "curve": 0.04875825, "reversion": 0.048696,
+                       "volatility": 0.0058904, "cases": stored}}
+
+
+def callable_bonds():
+    """Bonds that the issuer or the holder can end early, on trees."""
+    a365, thirty = ql.Actual365Fixed(), ql.Thirty360(ql.Thirty360.BondBasis)
+    target = ql.TARGET()
+    today = ql.Date(3, 6, 2004)
+    ql.Settings.instance().evaluationDate = today
+    settlement = target.advance(today, 3, ql.Days)
+    issue = target.adjust(today - 100)
+    maturity = target.advance(issue, 10, ql.Years)
+    schedule = ql.Schedule(issue, maturity, ql.Period("6M"), target, ql.ModifiedFollowing,
+                           ql.ModifiedFollowing, ql.DateGeneration.Backward, False)
+    curve = ql.YieldTermStructureHandle(ql.FlatForward(settlement, 0.032, a365))
+    after = lambda years: [target.advance(issue, y, ql.Years) for y in years]
+    calls = [(d, 110.0, ql.Callability.Call) for d in after((2, 4, 6, 8))]
+    puts = [(d, 100.0, ql.Callability.Put) for d in after((1, 3, 5, 7, 9))]
+    par = [(d, 101.0, ql.Callability.Call) for d in after((2, 4, 6, 8))]
+    cases = []
+    for reversion, volatility in ((0.1, 0.01), (0.03, 0.012)):
+        model = ql.HullWhite(curve, reversion, volatility)
+        for rights in (calls, puts, calls + puts, par, par[1:2]):
+            list_ = ql.CallabilitySchedule()
+            for date, price, kind in rights:
+                list_.append(ql.Callability(ql.BondPrice(price, ql.BondPrice.Clean), kind, date))
+            bond = ql.CallableFixedRateBond(3, 100.0, schedule, [0.05], thirty,
+                                            ql.ModifiedFollowing, 100.0, issue, list_)
+            prices = []
+            for steps in (240, 960):
+                bond.setPricingEngine(ql.TreeCallableFixedRateBondEngine(model, steps, curve))
+                prices.append(bond.cleanPrice())
+            cases.append({"reversion": reversion, "volatility": volatility,
+                          "calls": [[d.ISO(), p] for d, p, k in rights if k == ql.Callability.Call],
+                          "puts": [[d.ISO(), p] for d, p, k in rights if k == ql.Callability.Put],
+                          "clean_prices": prices, "accrued": bond.accruedAmount()})
+    return {"as_of": today.ISO(), "settlement": settlement.ISO(), "issue": issue.ISO(),
+            "maturity": maturity.ISO(), "curve": 0.032, "rate": 0.05,
+            "dates": [d.ISO() for d in schedule], "bonds": cases}
+
+
 # QuantLib's optimiser stops at parameters that depend on the last digits of the processor's maths.
 LOOSER = {"calibration": 1e-6}
 
@@ -2296,7 +2413,8 @@ def main():
                   volatility_surfaces, digital_and_barrier_options, american_options,
                   finite_differences, averages_and_extremes, several_underlyings, simulated,
                   early_exercise, heston, heston_paths, local_heston, calibration, sobol,
-                  caps_and_floors, cap_quotes, swaptions, sabr, hull_white):
+                  caps_and_floors, cap_quotes, swaptions, sabr, hull_white, bermudan_swaptions,
+                  callable_bonds):
         path = OUT / f"{build.__name__}.json"
         data = {"quantlib_version": ql.__version__, "script": "tools/generate_fixtures.py",
                 "data": build()}

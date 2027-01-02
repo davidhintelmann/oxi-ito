@@ -96,6 +96,22 @@ impl RateSwap {
         }
     }
 
+    /// Dates on which a period starts on both legs.
+    pub(crate) fn starts(&self) -> Vec<Date> {
+        let without_end = |s: &Schedule| s.periods().map(|p| p.0).collect::<Vec<_>>();
+        let mut starts = without_end(self.fixed_schedule());
+        if let Self::Term(swap) = self {
+            let floating = without_end(swap.floating_schedule());
+            starts.retain(|date| floating.binary_search(date).is_ok());
+        }
+        starts
+    }
+
+    /// The same swap without the periods that start before a date.
+    pub(crate) fn from(self, date: Date) -> Result<Self> {
+        Ok(either!(self, s => s.from(date)?.into()))
+    }
+
     /// First and last day.
     fn ends(&self) -> (Date, Date) {
         let dates = self.fixed_schedule().dates();

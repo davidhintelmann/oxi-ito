@@ -6,6 +6,7 @@
 
 mod baskets;
 mod calibration;
+mod early_rates;
 mod hull_white;
 mod instruments;
 mod options;
@@ -159,6 +160,8 @@ mod _native {
     use super::baskets::{BasketOption, BasketValue, RainbowOption, SpreadOption};
     #[pymodule_export]
     use super::calibration::{FittedQuote, HestonFit};
+    #[pymodule_export]
+    use super::early_rates::{BermudanSwaption, CallableBond, CallableBondValue};
     #[pymodule_export]
     use super::hull_white::{
         FittedOption, HullWhite, HullWhiteFit, HullWhiteValue, fit_hull_white,

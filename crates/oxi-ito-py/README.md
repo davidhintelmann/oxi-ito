@@ -28,7 +28,8 @@ print(swap.quote_sensitivities(market, "ESTR"))
 Pricing releases the GIL, and every object can be shared between threads.
 
 **Status:** pre-alpha. It prices overnight indexed swaps in EUR, USD, GBP, JPY,
-CHF and CAD, EURIBOR swaps, caps, floors and swaptions, bonds, deposits, forward rate agreements and futures, on
+CHF and CAD, EURIBOR swaps, caps, floors, European and Bermudan swaptions, bonds with and without calls,
+deposits, forward rate agreements and futures, on
 several curves at once, and European, American, barrier, Asian, basket and other options on
 shares and currencies, with volatility smiles, SABR and Hull-White models, local volatility, Heston models, payoffs written
 in Python and simulation.

@@ -17,9 +17,10 @@
 #![allow(clippy::disallowed_methods, clippy::unwrap_used, clippy::panic)]
 
 use oxi_ito::{
-    CapFloor, Date, DayCount, DiscountCurve, Error, HullWhite, HullWhiteOption, Market, OptionKind,
-    OvernightAccrual, OvernightIndex, OvernightSwap, RateFuture, RateIndex, RateLimits, RateSwap,
-    Side, Swaption, SwaptionSettlement, Tenor, TermIndex::Euribor6M, TermSwap, black_price,
+    CapFloor, Date, DayCount, DiscountCurve, Error, HullWhite, HullWhiteOption, HullWhiteValue,
+    Market, OptionKind, OvernightAccrual, OvernightIndex, OvernightSwap, RateFuture, RateIndex,
+    RateLimits, RateSwap, Side, Swaption, SwaptionSettlement, Tenor, TermIndex::Euribor6M,
+    TermSwap, black_price,
 };
 use serde_json::Value;
 
@@ -454,7 +455,7 @@ fn averaging_rules_matter_little() {
 }
 
 /// Compares every derivative of an option with differences of its value.
-fn check<I: HullWhiteOption>(option: &I, market: &Market, what: &str) {
+fn check<I: HullWhiteOption<Value = HullWhiteValue>>(option: &I, market: &Market, what: &str) {
     let model = model();
     let npv = |model: &HullWhite, market: &Market| model.price(option, market).unwrap().npv;
     let value = model.price(option, market).unwrap();

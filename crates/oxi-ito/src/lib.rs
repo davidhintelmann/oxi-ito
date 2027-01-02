@@ -17,7 +17,7 @@
 //!
 //! It prices overnight indexed swaps in EUR, USD, GBP, JPY, CHF and CAD,
 //! EURIBOR swaps, bonds, deposits, forward rate agreements and futures, on one or
-//! several curves, caps, floors and swaptions, and European, American, Bermudan, digital, touch, barrier,
+//! several curves, caps, floors, swaptions and callable bonds, and European, American, Bermudan, digital, touch, barrier,
 //! Asian and lookback options and variance swaps on shares, indices and currencies, with
 //! volatility by expiry, strike or delta. Options can also depend on several underlyings,
 //! or be paid in another currency at a fixed rate. A [`Heston`] model gives prices a
@@ -76,11 +76,13 @@ mod barrier;
 mod basket;
 mod batch;
 mod bermudan;
+mod bermudan_swaption;
 mod black;
 mod bond;
 mod bootstrap;
 mod bridge;
 mod calibration;
+mod callable_bond;
 mod cap_floor;
 mod cap_quotes;
 mod caplet_volatility;
@@ -103,6 +105,7 @@ mod fx;
 mod grid;
 mod heston;
 mod hull_white;
+mod hull_white_early;
 mod hull_white_fit;
 mod index;
 mod joint;
@@ -126,6 +129,7 @@ mod sabr_grid;
 mod simulation;
 mod smile;
 mod spec;
+mod stopping;
 mod swap;
 mod swaption;
 mod swaption_volatility;
@@ -147,9 +151,11 @@ pub use basket::{
 };
 pub use batch::{Instrument, Scenarios, ladder, price_many, scenarios};
 pub use bermudan::BermudanOption;
+pub use bermudan_swaption::BermudanSwaption;
 pub use black::{OptionKind, black_price, black_volatility};
 pub use bond::{Bond, BondRisk, BondValue, Compounding, FloatingRateBond};
 pub use calibration::{FitWeights, FittedQuote, HestonCalibration, HestonFit};
+pub use callable_bond::{CallableBond, CallableBondValue};
 pub use cap_floor::{CapFloor, CapFloorEngine, CapFloorValue, CapletValue, RateLimits};
 pub use cap_quotes::{CapQuotes, CapStrike, UnusualQuote};
 pub use caplet_volatility::{CapletVolatility, VolatilityKind};
@@ -240,6 +246,9 @@ const _: () = {
     shared::<Swaption>();
     shared::<SwaptionValue>();
     shared::<SwaptionVolatility>();
+    shared::<BermudanSwaption>();
+    shared::<CallableBond>();
+    shared::<CallableBondValue>();
     shared::<HullWhite>();
     shared::<HullWhiteValue>();
     shared::<HullWhiteCalibration>();

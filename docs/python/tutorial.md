@@ -451,8 +451,40 @@ print(worth.npv, worth.delta * 0.0001, worth.vega * 0.0001)
 print(model.quote_sensitivities(payer, swaps, "ESTR"))
 ```
 
-It has hardly any smile, so it fits one strike for each swap. Models with options on several exercise
-dates come next.
+It has hardly any smile, so it fits one strike for each swap.
+
+A `BermudanSwaption` can be exercised on several dates, each time into the rest of the swap. Fit the
+model to `europeans`, which are the options with only one of the dates:
+
+```python
+later_swap = oi.TermSwap.from_tenor(
+    "5Y", index="EURIBOR-6M", start=date(2027, 3, 18), fixed_rate=0.027, notional=1e6,
+    discount_curve="ESTR",
+)
+bermudan = oi.BermudanSwaption.before_each_period(later_swap, days=2)
+report = oi.fit_hull_white(bermudan.europeans, swaps, reversion=0.03, volatility="by_expiry")
+worth = report.model.price(bermudan, swaps)
+best = max(option.price(swaps).npv for option in bermudan.europeans)
+print(worth.npv, "of which", worth.npv - best, "for the choice of date")
+```
+
+That part depends mostly on the reversion, so price with a few values of it.
+
+The model also values bonds that can end early. `calls` has the prices at which the issuer can buy
+the bond back, and `puts` those at which the holder can sell it back, without accrued interest:
+
+```python
+years = oi.Schedule(date(2025, 9, 15), date(2033, 9, 15), step="1Y")
+plain = oi.Bond.fixed_rate(0.04, years, discount_curve="ESTR")
+calls = {date(year, 9, 15): 100.0 for year in range(2028, 2033)}
+callable_bond = oi.CallableBond(plain, calls=calls, notice_days=30)
+worth = model.price(callable_bond, swaps)
+print(worth.clean_price, worth.plain_clean_price, worth.duration, worth.convexity)
+print(model.option_adjusted_spread(callable_bond, swaps, 101.0) * 10_000, "basis points")
+```
+
+The last line is the spread over the curve that a clean price of 101 offers, after allowing for the
+calls. The model describes interest rates only: an issuer whose own credit improves calls earlier.
 
 Futures pay gains every day, so their rates lie above forward rates. The model says by how much, for
 `RateFuture` and for curves that are solved from futures:
