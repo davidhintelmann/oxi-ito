@@ -513,11 +513,11 @@ impl BondPlan {
     }
 }
 
-fn matured(settlement: Date) -> Error {
+pub(crate) fn matured(settlement: Date) -> Error {
     Error::OutOfRange(format!("the bond makes no payments after {settlement}"))
 }
 
-fn check_price(dirty: f64) -> Result<f64> {
+pub(crate) fn check_price(dirty: f64) -> Result<f64> {
     if dirty.is_finite() && dirty > 0.0 {
         Ok(dirty)
     } else {
@@ -528,7 +528,7 @@ fn check_price(dirty: f64) -> Result<f64> {
 }
 
 /// Finds where a decreasing function takes a value, staying above `floor`.
-fn solve_decreasing(
+pub(crate) fn solve_decreasing(
     what: &str,
     f: impl Fn(f64) -> Result<f64>,
     target: f64,
@@ -945,7 +945,46 @@ impl Bond {
         Ok(Flows { compounding, flows })
     }
 
-    fn curves(&self) -> Result<[&str; 2]> {
+    /// What whoever holds the bond on a date will still receive, per 100 of face value.
+    pub(crate) fn held_on(&self, date: Date) -> Result<Vec<(Date, f64)>> {
+        let mut paid = Vec::new();
+        for (i, c) in self.coupons()?.iter().enumerate() {
+            if c.goes_to_holder(date) {
+                paid.push((c.pay, 100.0 * self.rate(i) * c.years(self.day_count)?));
+            }
+        }
+        let redemption_date = self.redemption_date()?;
+        if redemption_date > date {
+            paid.push((redemption_date, self.terms.redemption));
+        }
+        Ok(paid)
+    }
+
+    /// The business day on which something due on a date is paid.
+    pub(crate) fn payment_date(&self, date: Date) -> Result<Date> {
+        Ok(self.terms.calendar.adjust(date, self.terms.convention)?)
+    }
+
+    /// A discount factor of a curve for time `t`, with the spread of the bond.
+    pub(crate) fn spread_over<T: Real>(&self, discount: T, t: f64) -> Result<T> {
+        self.terms.z_spread.apply(discount, t)
+    }
+
+    /// Spreads must stay above this for discount factors to exist.
+    pub(crate) fn lowest_spread(&self, market: &Market, frequency: Option<u32>) -> Result<f64> {
+        let Some(n) = frequency.map(f64::from) else {
+            return Ok(-10.0);
+        };
+        let curve = market.curve(self.curves()?[1])?;
+        let mut lowest = f64::INFINITY;
+        for (date, _) in self.held_on(curve.reference())? {
+            let time = curve.time(date);
+            lowest = lowest.min(exp(-ln(curve.discount_at(time)?) / (n * time)));
+        }
+        Ok(-n * lowest)
+    }
+
+    pub(crate) fn curves(&self) -> Result<[&str; 2]> {
         let name = self.discount_curve().ok_or_else(|| {
             Error::invalid("the bond has no discount curve; name one with with_discount_curve")
         })?;

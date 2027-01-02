@@ -46,6 +46,10 @@ scenarios.
 all at once. [`ladder`](crate::ladder) values an instrument, or any of its Greeks, for every
 pair of a spot price and a volatility shift.
 
+For rates, [`Scenarios`](crate::Scenarios) also shifts whole curves and the volatilities of caps and
+swaptions, and [`rate_ladder`](crate::rate_ladder) values anything for every pair of a move of rates
+and a move of volatilities. Its example fits a Hull-White model again at every point.
+
 Options without another method can be simulated in each scenario, by
 [`Scenarios::values`](crate::Scenarios::values) with a
 [`MonteCarloEngine`](crate::MonteCarloEngine). All scenarios then take the same random numbers,

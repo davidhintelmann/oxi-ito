@@ -9,14 +9,14 @@ use std::hint::black_box;
 use criterion::{Criterion, criterion_group, criterion_main};
 use oxi_ito::{
     AmericanOption, AsianEngine, AsianOption, Barrier, BarrierOption, BasketOption, BermudanOption,
-    Bond, CapFloor, CapQuotes, CapStrike, CapletVolatility, Date, DeltaConvention, DeltaSmile,
-    EuropeanOption, FiniteDifferenceEngine, Heston, HestonCalibration, HullWhite,
-    HullWhiteCalibration, Instrument, Jumps, Knock, LookbackOption, Market, MonteCarloEngine,
-    OptionKind, OvernightIndex::Estr, OvernightSwap, PricingEngine, RainbowOption, RateLimits,
-    Sabr, SabrCalibration, SabrMethod, Scenarios, Schedule, SpreadEngine, SpreadOption, Swaption,
-    SwaptionStrike, SwaptionVolatility, Tenor, TermIndex::Euribor6M, TermSwap, Underlying,
-    VarianceSwap, Volatility, VolatilityKind, black_price, black_volatility, ladder, price_many,
-    scenarios,
+    BermudanSwaption, Bond, CallableBond, CapFloor, CapQuotes, CapStrike, CapletVolatility, Date,
+    DeltaConvention, DeltaSmile, EuropeanOption, FiniteDifferenceEngine, Heston, HestonCalibration,
+    HullWhite, HullWhiteCalibration, Instrument, Jumps, Knock, LookbackOption, Market,
+    MonteCarloEngine, OptionKind, OvernightIndex::Estr, OvernightSwap, PricingEngine,
+    RainbowOption, RateLimits, Sabr, SabrCalibration, SabrMethod, Scenarios, Schedule,
+    SpreadEngine, SpreadOption, Swaption, SwaptionStrike, SwaptionVolatility, Tenor,
+    TermIndex::Euribor6M, TermSwap, Underlying, VarianceSwap, Volatility, VolatilityKind,
+    black_price, black_volatility, ladder, price_many, rate_ladder, scenarios,
 };
 
 const QUOTES: [(&str, f64); 13] = [
@@ -450,6 +450,27 @@ fn benches(c: &mut Criterion) {
     c.bench_function("10-year cap under Hull-White: price and Greeks", |b| {
         b.iter(|| model.price(black_box(&cap), &rates).unwrap())
     });
+    let bermudan = Swaption::from_tenors(index, today, years(1), years(9)).unwrap();
+    let bermudan = bermudan.with_discount_curve("ESTR");
+    let bermudan = BermudanSwaption::before_each_period(bermudan.swap().clone(), 2).unwrap();
+    c.bench_function("Bermudan swaption with 9 dates: price and Greeks", |b| {
+        b.iter(|| model.price(black_box(&bermudan), &swaps).unwrap())
+    });
+    c.bench_function("Bermudan swaption with 9 dates: quote sensitivities", |b| {
+        b.iter(|| (model.quote_sensitivities(black_box(&bermudan), &swaps, "ESTR")).unwrap())
+    });
+    let day = |year| Date::new(year, 9, 15).unwrap();
+    let schedule = Schedule::builder(day(2008), day(2018), "6M".parse().unwrap());
+    let callable = Bond::fixed_rate(0.03, schedule.build().unwrap()).unwrap();
+    let calls: Vec<_> = (2010..2018).map(|year| (day(year), 100.0)).collect();
+    let callable = CallableBond::new(callable.with_discount_curve("ESTR")).with_calls(&calls);
+    let callable = callable.unwrap();
+    c.bench_function("bond with 8 calls: price and Greeks", |b| {
+        b.iter(|| model.price(black_box(&callable), &swaps).unwrap())
+    });
+    c.bench_function("bond with 8 calls: option-adjusted spread", |b| {
+        b.iter(|| (model.option_adjusted_spread(black_box(&callable), &swaps, 98.0, None)).unwrap())
+    });
     let hedges: Vec<_> = (1..10)
         .map(|n| {
             let option = Swaption::from_tenors(index, today, years(n), years(10 - n));
@@ -464,6 +485,43 @@ fn benches(c: &mut Criterion) {
     c.bench_function("fit 9 volatilities of Hull-White to 9 swaptions", |b| {
         b.iter(|| calibration.fit(black_box(&swaps)).unwrap())
     });
+    let (rate_moves, rises) = ([-0.02, -0.01, 0.0, 0.01, 0.02], [-0.001, 0.0, 0.001]);
+    let curves = ["ESTR", "EURIBOR-6M"];
+    c.bench_function("rate ladder of 5 x 3 for a swaption", |b| {
+        b.iter(|| {
+            let value = |m: &Market| swaption.price(m);
+            rate_ladder(
+                black_box(&swaps),
+                &curves,
+                index,
+                &rate_moves,
+                &rises,
+                value,
+            )
+            .unwrap()
+        })
+    });
+    let refit = HullWhiteCalibration::new(bermudan.europeans().to_vec())
+        .with_reversion(0.03)
+        .unwrap()
+        .with_volatility_by_expiry();
+    c.bench_function(
+        "rate ladder of 5 x 3 for a Bermudan swaption, fitted each time",
+        |b| {
+            b.iter(|| {
+                let value = |m: &Market| refit.fit(m)?.model().price(&bermudan, m);
+                rate_ladder(
+                    black_box(&swaps),
+                    &curves,
+                    index,
+                    &rate_moves,
+                    &rises,
+                    value,
+                )
+                .unwrap()
+            })
+        },
+    );
     let model = Sabr::new(0.035, 0.5, 0.4, -0.2)
         .and_then(|m| m.with_shift(0.02))
         .unwrap();

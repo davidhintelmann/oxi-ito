@@ -21,12 +21,13 @@ NUMBERS = "SupportsGetItem[int, SupportsFloat | SupportsIndex]"
 REPLACEMENTS = [
     ("from _typeshed import Incomplete, SupportsGetItem\n",
      "import numpy as np\nimport numpy.typing as npt\nfrom collections.abc import Callable, Mapping, Sequence\n", 1),
-    (") -> Incomplete:", ") -> npt.NDArray[np.float64]:", 4),
+    ("SupportsIndex, final\n", "SupportsIndex, final, overload\n", 1),
+    (") -> Incomplete:", ") -> npt.NDArray[np.float64]:", 5),
     ("quotes: Incomplete", "quotes: npt.ArrayLike", 1),
     ("dates: Any", "dates: npt.ArrayLike", 1),
     ("rates: dict", "rates: dict[date, float]", 1),
     ("prices: dict", "prices: dict[date, float]", 1),
-    ("volatility_quotes: dict", "volatility_quotes: Mapping[str, npt.ArrayLike]", 1),
+    ("volatility_quotes: dict", "volatility_quotes: Mapping[str, npt.ArrayLike]", 3),
     ("def with_cap_quotes(self, /, index: str, quotes: dict,",
      "def with_cap_quotes(self, /, index: str, "
      "quotes: Mapping[str, float] | Mapping[str, float | Mapping[Any, float]],", 1),
@@ -62,6 +63,15 @@ REPLACEMENTS = [
      "reversion: float | tuple[float, float] | None = None, "
      "volatility: str | Sequence[date] | None = None, "
      "weights: str | Sequence[float] | None = None)", 1),
+    ("    def price(self, /, option: Swaption | CapFloor | BermudanSwaption | CallableBond, "
+     "market: Market) -> Any:",
+     "    @overload\n"
+     "    def price(self, /, option: CallableBond, market: Market) -> CallableBondValue: ...\n"
+     "    @overload\n"
+     "    def price(self, /, option: Swaption | CapFloor | BermudanSwaption, "
+     "market: Market) -> HullWhiteValue:", 1),
+    ("calls: dict | None = None, puts: dict | None = None",
+     "calls: Mapping[date, float] | None = None, puts: Mapping[date, float] | None = None", 1),
     ("def smiles(self, /) -> dict:", "def smiles(self, /) -> dict[str, SabrFit]:", 1),
     (") -> dict:", ") -> dict[str, float]:", 55),
     # A dictionary of numbers is no dictionary of `SupportsFloat`, but it is such a mapping.
@@ -74,10 +84,15 @@ REPLACEMENTS = [
     ("instruments: SupportsGetItem[int, ", "instruments: Sequence[", 1),
     ("curve: Any | None", "curve: str | Mapping[str, npt.ArrayLike] | None", 1),
     ("spots: dict", "spots: Mapping[str, npt.ArrayLike]", 1),
-    ("volatility_shifts: dict", "volatility_shifts: Mapping[str, npt.ArrayLike]", 1),
+    ("volatility_shifts: dict", "volatility_shifts: Mapping[str, npt.ArrayLike]", 3),
+    ("curve_shifts: dict", "curve_shifts: Mapping[str, npt.ArrayLike]", 1),
+    ("model: HullWhite | Any | None",
+     "model: HullWhite | Callable[[Market], HullWhite | HullWhiteFit] | None", 2),
+    ("curves: SupportsGetItem[int, str] | None", "curves: Sequence[str] | None", 1),
+    ("rate_shifts: Incomplete", "rate_shifts: npt.ArrayLike", 1),
     ("correlations: dict | None", "correlations: Mapping[tuple[str, str], npt.ArrayLike] | None", 1),
     ("spots: Incomplete", "spots: npt.ArrayLike", 1),
-    ("volatility_shifts: Incomplete", "volatility_shifts: npt.ArrayLike", 1),
+    ("volatility_shifts: Incomplete", "volatility_shifts: npt.ArrayLike", 2),
     ("volatility: SupportsFloat | SupportsIndex | dict | Heston | Any",
      "volatility: float | dict[date, float] | dict[date, dict[float, float]] | "
      "Heston | Callable[[float, float], float]", 1),
@@ -104,7 +119,7 @@ REPLACEMENTS = [
     ("smiles: dict", "smiles: dict[Any, dict[str, float]]", 1),
     (f"values: {NUMBERS}", "values: Sequence[float] | npt.NDArray[np.float64]", 3),
     (f" | {NUMBERS},", " | Sequence[float],", 1),
-    ("dates: SupportsGetItem[int, date]", "dates: Sequence[date]", 5),
+    ("dates: SupportsGetItem[int, date]", "dates: Sequence[date]", 6),
     ("watched: str | SupportsGetItem[int, date] = ...",
      "watched: str | Sequence[date] = \"continuously\"", 3),
     ("underlying: str | SupportsGetItem[int, str]", "underlying: str | Sequence[str]", 1),

@@ -451,8 +451,40 @@ print(worth.npv, worth.delta * 0.0001, worth.vega * 0.0001)
 print(model.quote_sensitivities(payer, swaps, "ESTR"))
 ```
 
-It has hardly any smile, so it fits one strike for each swap. Models with options on several exercise
-dates come next.
+It has hardly any smile, so it fits one strike for each swap.
+
+A `BermudanSwaption` can be exercised on several dates, each time into the rest of the swap. Fit the
+model to `europeans`, which are the options with only one of the dates:
+
+```python
+later_swap = oi.TermSwap.from_tenor(
+    "5Y", index="EURIBOR-6M", start=date(2027, 3, 18), fixed_rate=0.027, notional=1e6,
+    discount_curve="ESTR",
+)
+bermudan = oi.BermudanSwaption.before_each_period(later_swap, days=2)
+report = oi.fit_hull_white(bermudan.europeans, swaps, reversion=0.03, volatility="by_expiry")
+worth = report.model.price(bermudan, swaps)
+best = max(option.price(swaps).npv for option in bermudan.europeans)
+print(worth.npv, "of which", worth.npv - best, "for the choice of date")
+```
+
+That part depends mostly on the reversion, so price with a few values of it.
+
+The model also values bonds that can end early. `calls` has the prices at which the issuer can buy
+the bond back, and `puts` those at which the holder can sell it back, without accrued interest:
+
+```python
+years = oi.Schedule(date(2025, 9, 15), date(2033, 9, 15), step="1Y")
+plain = oi.Bond.fixed_rate(0.04, years, discount_curve="ESTR")
+calls = {date(year, 9, 15): 100.0 for year in range(2028, 2033)}
+callable_bond = oi.CallableBond(plain, calls=calls, notice_days=30)
+worth = model.price(callable_bond, swaps)
+print(worth.clean_price, worth.plain_clean_price, worth.duration, worth.convexity)
+print(model.option_adjusted_spread(callable_bond, swaps, 101.0) * 10_000, "basis points")
+```
+
+The last line is the spread over the curve that a clean price of 101 offers, after allowing for the
+calls. The model describes interest rates only: an issuer whose own credit improves calls earlier.
 
 Futures pay gains every day, so their rates lie above forward rates. The model says by how much, for
 `RateFuture` and for curves that are solved from futures:
@@ -460,6 +492,48 @@ Futures pay gains every day, so their rates lie above forward rates. The model s
 ```python
 december = oi.RateFuture("ESTR", "2028-12")
 print(model.futures_convexity(december, swaps) * 10_000, "basis points")
+```
+
+## Stress options on interest rates
+
+`scenarios` also moves whole curves and volatilities of rates. Entry `i` of every list makes up
+scenario `i`:
+
+```python
+stressed = oi.scenarios(
+    payer, swaps,
+    curve_shifts={"ESTR": [0.0, 0.01, 0.01], "EURIBOR-6M": [0.0, 0.01, 0.01]},
+    swaption_volatility_shifts={"EURIBOR-6M": [0.0, 0.0, 0.002]},
+)
+print(stressed - stressed[0])
+```
+
+For caps and floors, use `caplet_volatility_shifts`. `swaption_volatility_quotes` and
+`caplet_volatility_quotes` replace quotes one by one instead.
+
+`rate_ladder` does this for every pair of a move of rates and a move of volatility. All curves of the
+market move unless you name some with `curves`:
+
+```python
+rate_shifts = np.array([-0.01, -0.005, 0.0, 0.005, 0.01])
+print(oi.rate_ladder(payer, swaps, rate_shifts, [-0.001, 0.0, 0.001]).round())
+print(oi.rate_ladder(cap, quoted, rate_shifts, measure="delta").round())
+```
+
+Volatilities at each strike and quotes for whole caps stay as they are when rates move. Swaption
+volatilities given by distance from the forward rate move with it.
+
+Bermudan swaptions and callable bonds need a `model`. Give a function that fits one, and it is fitted
+again in every scenario, so that moves of volatility count:
+
+```python
+def fit(market):
+    return oi.fit_hull_white(
+        bermudan.europeans, market, reversion=0.03, volatility="by_expiry"
+    )
+
+print(oi.rate_ladder(bermudan, swaps, rate_shifts, [0.0, 0.001], model=fit).round())
+print(oi.rate_ladder(callable_bond, swaps, rate_shifts, model=model).round(2))  # one model
 ```
 
 ## Price options
@@ -1107,6 +1181,14 @@ down, up = oi.scenarios(euribor_swap, euros, small)
 assert abs((up - down) / 2e-6 - total) < 1e-5 * abs(total)
 ```
 
+Or let `curve_shifts` move every quote of a curve, which also turns the price of a future the right
+way:
+
+```python
+parallel = {name: shifts[:, 0] for name in ("ESTR", "EURIBOR-6M")}
+assert np.allclose(oi.scenarios(euribor_swap, euros, curve_shifts=parallel), together)
+```
+
 ## Stress a book of options
 
 `scenarios` also moves spot prices, volatilities and correlations. Entry `i` of every
@@ -1172,7 +1254,7 @@ delta moves with the price instead, as currency dealers quote it.
 
 Pricing releases the GIL, so your own threads also run in parallel. Set the
 environment variable `RAYON_NUM_THREADS` to limit the threads that `price_many`,
-`scenarios` and `ladder` use.
+`scenarios`, `ladder` and `rate_ladder` use.
 
 ## Work with dates
 

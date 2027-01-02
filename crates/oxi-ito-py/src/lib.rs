@@ -6,6 +6,7 @@
 
 mod baskets;
 mod calibration;
+mod early_rates;
 mod hull_white;
 mod instruments;
 mod options;
@@ -21,6 +22,7 @@ use numpy::datetime::{Datetime, units::Days};
 use numpy::{IntoPyArray, PyArray1, PyArrayDyn, PyArrayLike1, PyArrayLike2, PyArrayMethods};
 use std::collections::HashMap;
 
+use hull_white::{AnyOption, ModelInput, ShowFn, Shown, shown};
 use oxi_ito::PricingEngine;
 use oxi_ito::{
     Convention, CurveInput, Date, DateError, DayCount, DiscountCurve, Error, Interpolation,
@@ -122,6 +124,10 @@ fn read_side(receive_fixed: bool) -> Side {
     }
 }
 
+fn read_rate_index(name: &str) -> PyResult<RateIndex> {
+    name.parse().map_err(raise)
+}
+
 /// Reads labelled quotes, in order.
 fn read_quotes(quotes: &Bound<'_, PyDict>) -> PyResult<(Vec<CurveInput>, Vec<f64>)> {
     let mut inputs = Vec::with_capacity(quotes.len());
@@ -160,6 +166,8 @@ mod _native {
     #[pymodule_export]
     use super::calibration::{FittedQuote, HestonFit};
     #[pymodule_export]
+    use super::early_rates::{BermudanSwaption, CallableBond, CallableBondValue};
+    #[pymodule_export]
     use super::hull_white::{
         FittedOption, HullWhite, HullWhiteFit, HullWhiteValue, fit_hull_white,
     };
@@ -187,7 +195,7 @@ mod _native {
     #[pymodule_export]
     use super::{
         Calendar, Index, Market, OvernightSwap, Schedule, SwapValue, TermSwap, TermSwapValue,
-        ladder, price_many, scenarios, year_fraction,
+        ladder, price_many, rate_ladder, scenarios, year_fraction,
     };
 
     #[pymodule_export]
@@ -618,13 +626,21 @@ impl Market {
         self.0.with_quotes(curve, rates).map(Self).map_err(raise)
     }
 
+    /// Move every quote of a curve by the same amount of rate.
+    ///
+    /// Futures are quoted as prices, which fall by 100 times as much if rates rise.
+    fn with_curve_shift(&self, curve: &str, shift: f64) -> PyResult<Self> {
+        let market = self.0.with_curve_shift(curve, shift);
+        market.map(Self).map_err(raise)
+    }
+
     /// Add published rates of an index, by date.
     fn with_fixings(&self, index: &str, rates: &Bound<'_, PyDict>) -> PyResult<Self> {
         let rates = rates
             .iter()
             .map(|(date, rate)| Ok((read_date(date.cast::<PyDate>()?)?, rate.extract()?)))
             .collect::<PyResult<Vec<_>>>()?;
-        let index: RateIndex = index.parse().map_err(raise)?;
+        let index = read_rate_index(index)?;
         self.0.with_fixings(index, &rates).map(Self).map_err(raise)
     }
 
@@ -633,7 +649,7 @@ impl Market {
     /// Past rates come from fixings and future ones from the curve named after
     /// the index. Today's is forecast unless its fixing is present.
     fn rate(&self, py: Python<'_>, index: &str, fixing_date: &Bound<'_, PyDate>) -> PyResult<f64> {
-        let index: RateIndex = index.parse().map_err(raise)?;
+        let index = read_rate_index(index)?;
         let date = read_date(fixing_date)?;
         py.detach(|| self.0.rate(index, date)).map_err(raise)
     }
@@ -924,7 +940,7 @@ impl Market {
         extrapolate: bool,
         whole_periods: bool,
     ) -> PyResult<Self> {
-        let index: RateIndex = index.parse().map_err(raise)?;
+        let index = read_rate_index(index)?;
         let volatility = volatility.read()?;
         let model = volatility.sabr_models().first().map(|m| m.1);
         let kind = rate_options::kind_with(kind, shift, model)?;
@@ -981,7 +997,7 @@ impl Market {
         lockout: i32,
         observation_shift: bool,
     ) -> PyResult<Self> {
-        let index: RateIndex = index.parse().map_err(raise)?;
+        let index = read_rate_index(index)?;
         let accrual = read_accrual(averaging, lookback, lockout, observation_shift)?;
         let mut quotes = rate_options::read_cap_quotes(index, quotes)?
             .with_kind(rate_options::read_kind(kind, shift)?)
@@ -1022,7 +1038,7 @@ impl Market {
     /// 1.5 times the volatility of both those before and those after, or less than both divided
     /// by 1.5. Volatility can truly differ that much, such as around a meeting of a central bank.
     fn unusual_cap_quotes(&self, py: Python<'_>, index: &str) -> PyResult<Vec<(String, &str)>> {
-        let index: RateIndex = index.parse().map_err(raise)?;
+        let index = read_rate_index(index)?;
         let found = py.detach(|| self.0.unusual_cap_quotes(index));
         let name = |why: &oxi_ito::UnusualQuote| match why {
             oxi_ito::UnusualQuote::FallingVariance => "falling variance",
@@ -1042,7 +1058,7 @@ impl Market {
         py: Python<'py>,
         index: &str,
     ) -> PyResult<Bound<'py, PyDict>> {
-        let index: RateIndex = index.parse().map_err(raise)?;
+        let index = read_rate_index(index)?;
         let surface = py.detach(|| self.0.caplet_volatility_surface(index));
         labelled(py, surface.map_err(raise)?.quotes())
     }
@@ -1057,7 +1073,7 @@ impl Market {
         strike: f64,
         forward: Option<f64>,
     ) -> PyResult<f64> {
-        let index: RateIndex = index.parse().map_err(raise)?;
+        let index = read_rate_index(index)?;
         let forward = forward.unwrap_or(f64::NAN);
         let found = (self.0).caplet_volatility(index, read_date(date)?, strike, forward);
         found.map_err(raise)
@@ -1074,7 +1090,7 @@ impl Market {
         py: Python<'py>,
         index: &str,
     ) -> PyResult<Bound<'py, PyDict>> {
-        let index: RateIndex = index.parse().map_err(raise)?;
+        let index = read_rate_index(index)?;
         let quotes = self.0.caplet_volatility_quotes(index).map_err(raise)?;
         labelled(py, quotes)
     }
@@ -1082,14 +1098,14 @@ impl Market {
     /// Change every volatility given for an index. Values follow the order of
     /// `caplet_volatility_quotes(index)`.
     fn with_caplet_volatility_quotes(&self, index: &str, values: Vec<f64>) -> PyResult<Self> {
-        let index: RateIndex = index.parse().map_err(raise)?;
+        let index = read_rate_index(index)?;
         let market = self.0.with_caplet_volatility_quotes(index, &values);
         market.map(Self).map_err(raise)
     }
 
     /// Add the same amount to every volatility given for an index.
     fn with_caplet_volatility_shift(&self, index: &str, shift: f64) -> PyResult<Self> {
-        let index: RateIndex = index.parse().map_err(raise)?;
+        let index = read_rate_index(index)?;
         let market = self.0.with_caplet_volatility_shift(index, shift);
         market.map(Self).map_err(raise)
     }
@@ -1129,7 +1145,7 @@ impl Market {
         day_count: &str,
         extrapolate: bool,
     ) -> PyResult<Self> {
-        let index: RateIndex = index.parse().map_err(raise)?;
+        let index = read_rate_index(index)?;
         let mut volatility = volatility.read(smiles, kind, shift, day_count)?;
         if extrapolate {
             volatility = volatility.with_extrapolation();
@@ -1149,7 +1165,7 @@ impl Market {
         strike: f64,
         forward: f64,
     ) -> PyResult<f64> {
-        let index: RateIndex = index.parse().map_err(raise)?;
+        let index = read_rate_index(index)?;
         let (expiry, length) = (read_date(expiry)?, read(length)?);
         let found = (self.0).swaption_volatility(index, expiry, length, strike, forward);
         found.map_err(raise)
@@ -1165,7 +1181,7 @@ impl Market {
         py: Python<'py>,
         index: &str,
     ) -> PyResult<Bound<'py, PyDict>> {
-        let index: RateIndex = index.parse().map_err(raise)?;
+        let index = read_rate_index(index)?;
         let surface = self.0.swaption_volatility_surface(index).map_err(raise)?;
         labelled(py, surface.quotes())
     }
@@ -1173,7 +1189,7 @@ impl Market {
     /// Change every volatility given for swaps on an index. Values follow the order of
     /// `swaption_volatility_quotes(index)`.
     fn with_swaption_volatility_quotes(&self, index: &str, values: Vec<f64>) -> PyResult<Self> {
-        let index: RateIndex = index.parse().map_err(raise)?;
+        let index = read_rate_index(index)?;
         let market = self.0.with_swaption_volatility_quotes(index, &values);
         market.map(Self).map_err(raise)
     }
@@ -1181,7 +1197,7 @@ impl Market {
     /// Add the same amount to every volatility given for swaps on an index. Those of `smiles`,
     /// which are differences, stay as they are.
     fn with_swaption_volatility_shift(&self, index: &str, shift: f64) -> PyResult<Self> {
-        let index: RateIndex = index.parse().map_err(raise)?;
+        let index = read_rate_index(index)?;
         let market = self.0.with_swaption_volatility_shift(index, shift);
         market.map(Self).map_err(raise)
     }
@@ -1899,11 +1915,13 @@ enum AnyInstrument<'py> {
     BasketOption(Bound<'py, baskets::BasketOption>),
 }
 
-/// Anything that can be priced, here or by simulation.
+/// Anything that can be priced, here, by simulation or under a model.
 #[derive(FromPyObject)]
 enum AnyValued<'py> {
     Instrument(AnyInstrument<'py>),
     PathOption(Bound<'py, simulation::PathOption>),
+    BermudanSwaption(Bound<'py, early_rates::BermudanSwaption>),
+    CallableBond(Bound<'py, early_rates::CallableBond>),
 }
 
 type SimulateFn<'a> =
@@ -1917,7 +1935,22 @@ impl AnyValued<'_> {
             Self::PathOption(_) => Err(raise(Error::Unsupported(
                 "a PathOption needs simulation=MonteCarlo()".to_owned(),
             ))),
+            Self::BermudanSwaption(_) | Self::CallableBond(_) => Err(raise(Error::Unsupported(
+                "this needs a model: give model=HullWhite(...), or a function that fits one"
+                    .to_owned(),
+            ))),
         }
+    }
+
+    /// As something that a Hull-White model values, if it is.
+    fn modelled(&self) -> Option<AnyOption<'_>> {
+        Some(match self {
+            Self::Instrument(AnyInstrument::CapFloor(x)) => AnyOption::CapFloor(x.clone()),
+            Self::Instrument(AnyInstrument::Swaption(x)) => AnyOption::Swaption(x.clone()),
+            Self::BermudanSwaption(x) => AnyOption::Bermudan(x.clone()),
+            Self::CallableBond(x) => AnyOption::Callable(x.clone()),
+            _ => return None,
+        })
     }
 
     fn simulated(&self, engine: oxi_ito::MonteCarloEngine) -> PyResult<SimulateFn<'_>> {
@@ -1932,9 +1965,9 @@ impl AnyValued<'_> {
                         let option = &x.get().0;
                         Box::new(move |m| engine.price(option, m))
                     })*
-                    Self::Instrument(_) => {
+                    _ => {
                         return Err(raise(Error::Unsupported(
-                            "MonteCarlo values options only".to_owned(),
+                            "MonteCarlo values options on prices only".to_owned(),
                         )));
                     }
                 }
@@ -2041,15 +2074,33 @@ fn price_many<'py>(
 ///   `market.volatility_quotes(underlying)`. Shifts are added after these.
 /// - `correlations`: correlations by pair of names, one per scenario.
 ///
-/// Scenario `i` takes entry `i` of everything that moves, so all need the same number.
+/// And for rates:
+///
+/// - `curve_shifts`: moves of all quotes of a curve, one per scenario. Futures, which are quoted
+///   as prices, fall if rates rise.
+/// - `caplet_volatility_shifts` and `swaption_volatility_shifts`: amounts added to every volatility
+///   of an index, one per scenario.
+/// - `caplet_volatility_quotes` and `swaption_volatility_quotes`: rows of quotes by index, in the
+///   order of `market.caplet_volatility_quotes(index)` and
+///   `market.swaption_volatility_quotes(index)`.
+///
+/// Shifts are added after quotes. Scenario `i` takes entry `i` of everything that moves, so all need the same number.
 /// Moving a spot price leaves the volatility at each strike as it is, or at each delta
-/// for smiles by delta.
+/// for smiles by delta. Moving a curve likewise leaves volatilities at each strike, and quotes for
+/// whole caps, as they are.
+///
+/// Give `model` to value swaptions, caps, floors, `BermudanSwaption` and `CallableBond` under a
+/// `HullWhite` model. It is a model that stays the same in every scenario, or a function that gets
+/// the market and returns a model or the result of `fit_hull_white`. Volatilities can only move
+/// with a function, because the model takes the place of the market's.
 ///
 /// Give `simulation=MonteCarlo(...)` to value options by simulation. Every scenario takes the
 /// same random numbers, so differences between scenarios are more exact than the values.
 #[pyfunction]
 #[pyo3(signature = (instrument, market, curve=None, quotes=None, *, spots=None,
-    volatility_shifts=None, volatility_quotes=None, correlations=None, simulation=None))]
+    volatility_shifts=None, volatility_quotes=None, correlations=None, curve_shifts=None,
+    caplet_volatility_shifts=None, caplet_volatility_quotes=None, swaption_volatility_shifts=None,
+    swaption_volatility_quotes=None, model=None, simulation=None))]
 #[allow(clippy::too_many_arguments)]
 fn scenarios<'py>(
     py: Python<'py>,
@@ -2061,6 +2112,12 @@ fn scenarios<'py>(
     volatility_shifts: Option<&Bound<'py, PyDict>>,
     volatility_quotes: Option<&Bound<'py, PyDict>>,
     correlations: Option<&Bound<'py, PyDict>>,
+    curve_shifts: Option<&Bound<'py, PyDict>>,
+    caplet_volatility_shifts: Option<&Bound<'py, PyDict>>,
+    caplet_volatility_quotes: Option<&Bound<'py, PyDict>>,
+    swaption_volatility_shifts: Option<&Bound<'py, PyDict>>,
+    swaption_volatility_quotes: Option<&Bound<'py, PyDict>>,
+    model: Option<ModelInput<'py>>,
     simulation: Option<&simulation::MonteCarlo>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
     let width = |name: &str| market.0.quotes(name).map(|q| q.len()).map_err(raise);
@@ -2097,8 +2154,32 @@ fn scenarios<'py>(
         let rows = read_rows(surface.quotes().len(), &name, &rows)?;
         surfaces.push((name, rows));
     }
+    let curve_shifts = read_columns::<String>(curve_shifts)?;
+    let cap_shifts = read_indexes(read_columns(caplet_volatility_shifts)?)?;
+    let swaption_shifts = read_indexes(read_columns(swaption_volatility_shifts)?)?;
+    let cap_quotes = read_index_rows(caplet_volatility_quotes, |index| {
+        Ok(market.0.caplet_volatility_quotes(index)?.len())
+    })?;
+    let swaption_quotes = read_index_rows(swaption_volatility_quotes, |index| {
+        Ok(market.0.swaption_volatility_surface(index)?.quotes().len())
+    })?;
 
     let mut moves = oxi_ito::Scenarios::new();
+    for (name, values) in &curve_shifts {
+        moves = moves.with_curve_shifts(name, values);
+    }
+    for (index, values) in &cap_shifts {
+        moves = moves.with_caplet_volatility_shifts(*index, values);
+    }
+    for (index, values) in &swaption_shifts {
+        moves = moves.with_swaption_volatility_shifts(*index, values);
+    }
+    for (index, rows) in &cap_quotes {
+        moves = moves.with_caplet_volatility_quotes(*index, rows);
+    }
+    for (index, rows) in &swaption_quotes {
+        moves = moves.with_swaption_volatility_quotes(*index, rows);
+    }
     for (name, rows) in &curves {
         moves = moves.with_curve(name, rows);
     }
@@ -2114,17 +2195,66 @@ fn scenarios<'py>(
     for ((first, second), values) in &correlations {
         moves = moves.with_correlations(first, second, values);
     }
-    let values = match simulation {
-        Some(engine) => {
+    let values = match (model, simulation) {
+        (Some(_), Some(_)) => {
+            return Err(invalid("give a model or a simulation, not both".to_owned()));
+        }
+        (Some(model), None) => {
+            let model = model.read()?;
+            let volatility = [
+                caplet_volatility_shifts,
+                caplet_volatility_quotes,
+                swaption_volatility_shifts,
+                swaption_volatility_quotes,
+            ];
+            if model.is_fixed() && volatility.iter().any(Option::is_some) {
+                return Err(invalid(FIXED_MODEL.to_owned()));
+            }
+            let option = instrument.modelled().ok_or_else(no_model)?;
+            let price = option.under(model);
+            py.detach(|| moves.values(&market.0, |m| Ok(price(m)?.npv)))
+        }
+        (None, Some(engine)) => {
             let price = instrument.simulated(engine.0)?;
             py.detach(|| moves.values(&market.0, |m| Ok(price(m)?.npv)))
         }
-        None => {
+        (None, None) => {
             let instrument = instrument.instrument()?.get();
             py.detach(|| moves.npvs(instrument, &market.0))
         }
     };
     Ok(values.map_err(raise)?.into_pyarray(py))
+}
+
+fn no_model() -> PyErr {
+    raise(Error::Unsupported(
+        "a HullWhite model values swaptions, caps, floors, Bermudan swaptions and callable bonds"
+            .to_owned(),
+    ))
+}
+
+const FIXED_MODEL: &str = "a model that stays the same does not use the market's volatilities: \
+                           give a function that fits one, such as \
+                           model=lambda m: fit_hull_white(options, m)";
+
+fn read_indexes(columns: Vec<(String, Vec<f64>)>) -> PyResult<Vec<(RateIndex, Vec<f64>)>> {
+    let read = |(name, values): (String, _)| Ok((read_rate_index(&name)?, values));
+    columns.into_iter().map(read).collect()
+}
+
+/// Reads scenarios of quotes by index, checking the number of columns.
+fn read_index_rows(
+    table: Option<&Bound<'_, PyDict>>,
+    width: impl Fn(RateIndex) -> oxi_ito::Result<usize>,
+) -> PyResult<Vec<(RateIndex, Vec<f64>)>> {
+    let items = table.into_iter().flat_map(|d| d.iter());
+    let read = items.map(|(name, rows)| {
+        let (name, rows): (String, PyArrayLike2<'_, f64>) = (name.extract()?, rows.extract()?);
+        let index = read_rate_index(&name)?;
+        let rows = read_rows(width(index).map_err(raise)?, &name, &rows)?;
+        Ok((index, rows))
+    });
+    read.collect()
 }
 
 /// Reads one number per scenario for each key.
@@ -2197,6 +2327,120 @@ fn ladder<'py>(
     let values = py.detach(|| {
         oxi_ito::ladder(&market.0, underlying, &spots, &shifts, |m| {
             priced.measure(m, underlying, measure)
+        })
+    });
+    values.map_err(raise)?.into_pyarray(py).reshape(shape)
+}
+
+/// Value an instrument over a range of moves of rates and of their volatilities, on all available
+/// threads.
+///
+/// Returns an array with one row for each entry of `rate_shifts`, which move every quote of the
+/// curves, and one column for each entry of `volatility_shifts`, the amounts added to every
+/// volatility. Without shifts of volatility, it has one value for each move of rates.
+///
+/// `curves` names the curves that move together. All curves of the market do if it is omitted.
+/// Volatilities are those of the instrument's index, or of `index` for a callable bond.
+///
+/// `measure` is "npv", or for swaptions, caps, floors and anything under a model "delta", "gamma"
+/// or "vega", as in the value that `price` returns.
+///
+/// `model` works as in `scenarios`, which also says what happens to volatilities if rates move. A
+/// Bermudan swaption needs it:
+///
+/// ```python
+/// fit = lambda m: oi.fit_hull_white(bermudan.europeans, m, reversion=0.03, volatility="by_expiry")
+/// oi.rate_ladder(bermudan, market, [-0.01, 0.0, 0.01], [0.0, 0.001], model=fit)
+/// ```
+#[pyfunction]
+#[pyo3(signature = (instrument, market, rate_shifts, volatility_shifts=None, *, curves=None,
+    index=None, measure="npv", model=None))]
+#[allow(clippy::too_many_arguments)]
+fn rate_ladder<'py>(
+    py: Python<'py>,
+    instrument: AnyValued<'py>,
+    market: &Market,
+    rate_shifts: PyArrayLike1<'py, f64>,
+    volatility_shifts: Option<PyArrayLike1<'py, f64>>,
+    curves: Option<Vec<String>>,
+    index: Option<&str>,
+    measure: &str,
+    model: Option<ModelInput<'py>>,
+) -> PyResult<Bound<'py, PyArrayDyn<f64>>> {
+    let measure: Measure = measure.parse()?;
+    if measure == Measure::Theta {
+        return Err(raise(Error::Unsupported(
+            "a ladder of rates shows no theta".to_owned(),
+        )));
+    }
+    let list = |x: &PyArrayLike1<'_, f64>| x.as_array().iter().copied().collect::<Vec<f64>>();
+    let rates = list(&rate_shifts);
+    let shifts = volatility_shifts.as_ref().map(list);
+    let shape = match &shifts {
+        Some(shifts) => vec![rates.len(), shifts.len()],
+        None => vec![rates.len()],
+    };
+    let shifts = shifts.unwrap_or_else(|| vec![0.0]);
+    let moves = shifts.iter().any(|s| *s != 0.0);
+
+    let option = instrument.modelled();
+    let index = match (index, option.as_ref().and_then(AnyOption::index)) {
+        (Some(name), _) => read_rate_index(name)?,
+        (None, Some(index)) => index,
+        (None, None) if moves => {
+            return Err(invalid(
+                "give the index whose volatilities move, such as index=\"SOFR\"".to_owned(),
+            ));
+        }
+        // No volatility moves, so any index will do.
+        (None, None) => oxi_ito::OvernightIndex::Estr.into(),
+    };
+    let price: ShowFn<'_> = match (model, &instrument) {
+        (Some(model), _) => {
+            let model = model.read()?;
+            if model.is_fixed() && moves {
+                return Err(invalid(FIXED_MODEL.to_owned()));
+            }
+            option.as_ref().ok_or_else(no_model)?.under(model)
+        }
+        (None, AnyValued::Instrument(AnyInstrument::CapFloor(x))) => {
+            let x = &x.get().0;
+            Box::new(move |m| shown!(x.price(m)?))
+        }
+        (None, AnyValued::Instrument(AnyInstrument::Swaption(x))) => {
+            let x = &x.get().0;
+            Box::new(move |m| shown!(x.price(m)?))
+        }
+        (None, _) => {
+            let x = instrument.instrument()?.get();
+            if measure != Measure::Npv {
+                return Err(raise(Error::Unsupported(
+                    "only swaptions, caps, floors and what a model values have ladders of rates \
+                     with other measures than \"npv\""
+                        .to_owned(),
+                )));
+            }
+            Box::new(move |m| {
+                Ok(Shown {
+                    npv: x.npv(m)?,
+                    delta: f64::NAN,
+                    gamma: f64::NAN,
+                    vega: f64::NAN,
+                })
+            })
+        }
+    };
+    let curves = curves.unwrap_or_else(|| market.0.curve_names().map(str::to_owned).collect());
+    let curves: Vec<&str> = curves.iter().map(String::as_str).collect();
+    let values = py.detach(|| {
+        oxi_ito::rate_ladder(&market.0, &curves, index, &rates, &shifts, |m| {
+            let shown = price(m)?;
+            Ok(match measure {
+                Measure::Delta => shown.delta,
+                Measure::Gamma => shown.gamma,
+                Measure::Vega => shown.vega,
+                Measure::Npv | Measure::Theta => shown.npv,
+            })
         })
     });
     values.map_err(raise)?.into_pyarray(py).reshape(shape)

@@ -315,6 +315,29 @@ impl Schedule {
         Ok(self)
     }
 
+    /// The part that starts on one of the dates.
+    ///
+    /// ```
+    /// use oxi_ito_time::{Date, Schedule};
+    ///
+    /// let (start, end) = (Date::new(2024, 1, 15)?, Date::new(2026, 1, 15)?);
+    /// let schedule = Schedule::builder(start, end, "1Y".parse()?).build()?;
+    /// assert_eq!(schedule.starting_on(Date::new(2025, 1, 15)?)?.dates().len(), 2);
+    /// # Ok::<(), oxi_ito_time::DateError>(())
+    /// ```
+    pub fn starting_on(&self, date: Date) -> Result<Self, DateError> {
+        match self.dates.binary_search(&date) {
+            Ok(i) if i < self.regular.len() => Ok(Self {
+                dates: self.dates[i..].to_vec(),
+                regular: self.regular[i..].to_vec(),
+                step: self.step,
+            }),
+            _ => Err(DateError::Schedule(format!(
+                "no period of the schedule starts on {date}"
+            ))),
+        }
+    }
+
     /// Accrual dates, first to last. There are always at least two.
     pub fn dates(&self) -> &[Date] {
         &self.dates

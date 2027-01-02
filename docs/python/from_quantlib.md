@@ -61,6 +61,14 @@ oxi-ito uses its own names. Two ideas differ most:
 | `ql.Gsr(curve, dates, sigmas, a)` | `HullWhite(reversion=a, volatility={date: sigma})`, each until its date |
 | `ql.JamshidianSwaptionEngine(model)`, `ql.AnalyticCapFloorEngine(model)` | `model.price(option, market)` |
 | `model.discountBondOption(kind, k, t, T)` | `model.bond_option(market, curve="ESTR", kind="call", strike=k, expiry=..., maturity=...)` |
+| `ql.Swaption(swap, ql.BermudanExercise(dates))` | `BermudanSwaption(swap, exercise_dates=dates)` |
+| `ql.TreeSwaptionEngine(model, steps)`, `ql.FdHullWhiteSwaptionEngine(model)`, `ql.Gaussian1dSwaptionEngine(gsr)` | `model.price(bermudan, market)`, with no steps to choose |
+| a `ql.SwaptionHelper` for each exercise date | `bermudan.europeans` |
+| `ql.CallableFixedRateBond(days, 100, schedule, [0.04], dc, ql.Following, 100, issue, calls)` | `CallableBond(Bond.fixed_rate(0.04, schedule, settlement_days=days), calls={date: 100.0})` |
+| `ql.Callability(price, ql.Callability.Put, date)` | `puts={date: 100.0}`. Prices are clean |
+| `ql.TreeCallableFixedRateBondEngine(model, steps)` | `model.price(bond, market)` |
+| `bond.OAS(price, curve, dc, ...)` | `model.option_adjusted_spread(bond, market, price)` |
+| `bond.effectiveDuration(...)`, `bond.effectiveConvexity(...)` | `value.duration`, `value.convexity`, exact and not by moving rates |
 | `ql.HullWhite.convexityBias(...)` | `model.futures_convexity(future, market)` |
 | `model.calibrate(helpers, ...)` with `ql.SwaptionHelper` or `ql.CapHelper` | `fit_hull_white(options, market).model` |
 | `gsr.calibrateVolatilitiesIterative(...)` | `fit_hull_white(options, market, reversion=a, volatility="by_expiry")` |
@@ -91,6 +99,9 @@ oxi-ito uses its own names. Two ideas differ most:
 | `ql.UnitedStates(...).holidayList(a, b)` | `calendar.holidays(a, b)` |
 | a loop over instruments calling `NPV()` | `price_many([swap, bond, deposit], market)` |
 | a loop over `quote.setValue(...)` and `NPV()` | `scenarios(swap, market, "ESTR", rows)`, or `{"ESTR": rows, "EURIBOR-6M": rows}` for several curves |
+| the same move for every quote of a curve | `scenarios(swap, market, curve_shifts={"ESTR": [-0.01, 0.01]})`, or `market.with_curve_shift("ESTR", 0.01)` |
+| a loop over rates and volatilities of swaptions or caps | `rate_ladder(swaption, market, rate_shifts, volatility_shifts)`, or `scenarios(..., swaption_volatility_shifts={"SOFR": [...]})` |
+| the same with a Hull-White model that is calibrated each time | `rate_ladder(bermudan, market, rate_shifts, volatility_shifts, model=lambda m: fit_hull_white(options, m))` |
 | bumping each quote for its sensitivity | `swap.quote_sensitivities(market, "ESTR")` |
 | `ql.BlackScholesMertonProcess(spot, dividends, rates, vol)` | `market.with_underlying("ACME", 100.0, discount_curve="SOFR", dividend_yield=0.01, volatility=0.25)` |
 | `ql.GarmanKohlagenProcess(spot, foreign, domestic, vol)` | the same, with the foreign curve as `dividend_curve="ESTR"` |
@@ -182,6 +193,7 @@ swap.price(market.with_quote("ESTR", "10Y", 0.0340)).npv
 - Local volatility from a function of your own together with cash dividends.
 - Caps and floors inside bonds or swaps, or on each daily rate, and spreads inside the compounding of overnight
   rates.
-- `scenarios` that move volatilities of rates.
-- Amortizing, callable and inflation bonds.
+- Amortizing and inflation bonds, and calls on floating-rate bonds.
+- Fees paid on exercise of a Bermudan swaption.
+- Bermudan swaptions settled in cash by the par yield.
 - Yields of floating-rate bonds.

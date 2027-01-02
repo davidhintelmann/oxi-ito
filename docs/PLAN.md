@@ -434,14 +434,22 @@ Work is organised as before: branch `milestone-5`, one pull request for each gro
     - Swaptions match QuantLib's engine within 1e-8 of the notional, not 1e-12, because its solver stops within 1e-8 of a rate. They match the same formula with an exact solver within 1e-12.
     - One test is looser than QuantLib's: the fitted reversion may differ by 0.00013 instead of 0.000013. QuantLib's engine takes each floating coupon for a loan that ends with it, but the rate of one coupon there ends a day later. That changes one price by 0.002%, and the quotes say little about reversion. The fitted volatility keeps QuantLib's tolerance.
 
-**Pull request 6: Bermudan swaptions and callable bonds**
+**Pull request 6: Bermudan swaptions and callable bonds** (done)
 
 13. Bermudan swaptions under Hull-White, with Greeks, checked against QuantLib and by simulation.
 14. Callable bonds under Hull-White.
+    - Also bonds that the holder can sell back, days of notice, the spread that a price implies (OAS), and exact duration and convexity.
+    - Both are valued by integration from one date to the one before, with an error near 1e-14, so there are no steps to choose.
+    - Bermudan swaptions match QuantLib's engines within 4e-6 of the notional and callable bonds its tree within 0.0035 per 100. These are the errors of QuantLib's grids. A separate simulation of the short rate agrees within chance.
+    - QuantLib's stored values for Bermudan swaptions and callable bonds have the errors of coarse trees, so finer grids replace them in the tests.
+    - A Bermudan swaption with 9 dates takes 2.3 ms with Greeks, and a bond with 8 calls 2.2 ms, or 13 ms for the spread that a price implies. Time grows with the number of dates: calls on every business day for 8 years take a few seconds. Benchmarks of earlier milestones did not change.
 
-**Pull request 7: scenarios and release**
+**Pull request 7: scenarios and release** (done, except for the release)
 
 15. `scenarios` and `ladder` with volatilities of rates. Tutorial, the QuantLib lookup page, benchmarks, then release 0.5.0 after your approval.
+    - `scenarios` also shifts whole curves. Futures are quoted as prices, so these fall when rates rise.
+    - `rate_ladder` is a function of its own, because what moves is a set of curves and not one price.
+    - Both take a Hull-White model in Python, or a function that fits one in every scenario. A model that stays the same together with moving volatilities is an error, because they would have no effect.
 
 **Done when**
 
@@ -553,6 +561,8 @@ Work is organised as before: branch `milestone-5`, one pull request for each gro
 - After pull request 3 they take 0.98 to 1.03 times as long as in 0.4.0. A 5-year option on a 10-year EURIBOR swap with its Greeks takes about 5 microseconds, and its sensitivities to €STR quotes about 7.
 - After pull request 4 (2027-01-01) they take 0.98 to 1.03 times as long as in 0.4.0. Caps and swaptions take 1.00 to 1.03 times as long as after pull request 3. The 10-year cap with its Greeks now takes 6.5 microseconds, and already took 6.4 after pull request 3, not the 5 measured after pull request 1. A SABR volatility takes about 0.19 microseconds by formula and 0.75 milliseconds on a grid, and a fit to 7 quotes 0.24 milliseconds.
 - After pull request 5 (2027-01-01) they take 0.96 to 1.02 times as long as in 0.4.0. Under a Hull-White model, a 5-year option on a 10-year EURIBOR swap with its Greeks takes about 77 microseconds and a 10-year cap about 17. Fitting 9 volatilities to 9 swaptions takes about 1.7 milliseconds.
+- After pull request 6 (2027-01-01) they take 0.96 to 1.02 times as long as in 0.4.0.
+- After pull request 7 (2027-01-02) they take up to 1.05 times as long as in 0.4.0, so none exceeds the limit. A ladder of 15 points takes about 0.2 milliseconds for a swaption, and 23 for a Bermudan swaption with 9 dates whose model is fitted again at every point.
 
 **Not verified**
 

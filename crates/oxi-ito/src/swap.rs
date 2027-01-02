@@ -106,7 +106,8 @@ impl OvernightSwap {
 
     /// Sets the time between payments on both legs, such as `6M`.
     pub fn with_step(mut self, step: Tenor) -> Result<Self> {
-        self.schedule = schedule(self.index, self.start, self.tenor, step)?;
+        let whole = schedule(self.index, self.start, self.tenor, step)?;
+        self.schedule = whole.starting_on(self.schedule.dates()[0])?;
         Ok(self)
     }
 
@@ -165,6 +166,12 @@ impl OvernightSwap {
     /// Name of the curve used for discounting.
     pub fn discount_curve(&self) -> &str {
         self.discount_curve.as_deref().unwrap_or(self.index.name())
+    }
+
+    /// The same swap without the periods that start before a date, on which one must start.
+    pub(crate) fn from(mut self, date: Date) -> Result<Self> {
+        self.schedule = self.schedule.starting_on(date)?;
+        Ok(self)
     }
 
     /// Values the swap with the [`DiscountingEngine`].

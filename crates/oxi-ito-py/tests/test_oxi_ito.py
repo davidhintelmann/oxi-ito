@@ -1978,7 +1978,7 @@ def test_simulated_scenarios_and_ladders():
     with pytest.raises(oi.UnsupportedError, match="simulation"):
         oi.ladder(items[2], market, "ACME", spots)
     deposit = oi.Deposit.from_tenor("3M", index="ESTR", trade_date=market.as_of, fixed_rate=0.02)
-    with pytest.raises(oi.UnsupportedError, match="options only"):
+    with pytest.raises(oi.UnsupportedError, match="on prices only"):
         oi.scenarios(deposit, market, spots={"ACME": spots}, simulation=engine)
     # A payoff written in Python.
     found = oi.scenarios(items[2], market, spots={"ACME": spots}, simulation=engine)
@@ -2265,6 +2265,165 @@ def test_swaptions():
         oi.Swaption.from_tenors("5Y", "12Y", index="SOFR", trade_date=today).price(market)
     with pytest.raises(oi.MissingDataError, match="swaps on EURIBOR-6M"):
         base.swaption_volatility_quotes("EURIBOR-6M")
+
+
+def test_bermudan_swaptions():
+    as_of = date(2026, 3, 16)
+    estr = {"1Y": 0.0201, "5Y": 0.0232, "30Y": 0.0270}
+    market = (
+        oi.Market(as_of).with_ois_curve("ESTR", estr).with_swaption_volatility("ESTR", 0.0078)
+    )
+    swap = oi.OvernightSwap.from_tenor(
+        "9Y", index="ESTR", start=date(2027, 3, 18), fixed_rate=0.025, notional=1e6
+    )
+    bermudan = oi.BermudanSwaption.before_each_period(swap, days=2)
+    assert len(bermudan.exercise_dates) == 9 and bermudan.exercise_dates[0] == date(2027, 3, 16)
+    assert bermudan.fixed_rate == 0.025 and bermudan.notional == 1e6
+    assert "9 dates from 2027-03-16, pay 0.025 on ESTR until 2036-03-18" in repr(bermudan)
+    fit = oi.fit_hull_white(bermudan.europeans, market, reversion=0.03, volatility="by_expiry")
+    assert fit.largest_error < 1e-9
+    value = fit.model.price(bermudan, market)
+    europeans = [option.price(market).npv for option in bermudan.europeans]
+    assert max(europeans) < value.npv < sum(europeans)
+    slopes = fit.model.quote_sensitivities(bermudan, market, "ESTR")
+    up, down = (
+        fit.model.price(bermudan, market.with_quote("ESTR", "5Y", 0.0232 + move)).npv
+        for move in (1e-5, -1e-5)
+    )
+    assert slopes["5Y"] == pytest.approx((up - down) / 2e-5, rel=1e-5)
+    parts = fit.model.volatility_sensitivities(bermudan, market)
+    assert len(parts) == 9 and sum(parts) == pytest.approx(value.vega)
+
+    once = oi.BermudanSwaption(swap, exercise_dates=bermudan.exercise_dates[:1])
+    first = fit.model.price(bermudan.europeans[0], market).npv
+    assert fit.model.price(once, market).npv == pytest.approx(first, abs=1e-6)
+    with pytest.raises(oi.InvalidInputError, match="no period"):
+        oi.BermudanSwaption(swap, exercise_dates=[date(2040, 1, 2)])
+    with pytest.raises(TypeError):
+        oi.fit_hull_white([bermudan], market)
+
+
+def test_scenarios_and_ladders_of_rates():
+    as_of = date(2026, 3, 16)
+    estr = {"1Y": 0.0201, "5Y": 0.0232, "30Y": 0.0270}
+    market = (
+        oi.Market(as_of)
+        .with_ois_curve("ESTR", estr)
+        .with_swaption_volatility("ESTR", {"1Y": {"5Y": 0.0078}, "5Y": {"5Y": 0.0074}})
+        .with_cap_quotes("ESTR", {"2Y": 0.0070, "5Y": 0.0075})
+    )
+    terms = {"index": "ESTR", "trade_date": as_of, "notional": 1e6}
+    payer = oi.Swaption.from_tenors("2Y", "5Y", fixed_rate=0.025, **terms)
+    cap = oi.CapFloor.from_tenor("4Y", cap=0.024, **terms)
+    rates, rises = np.array([0.0, 0.01, -0.005]), np.array([0.0, 0.001, -0.0005])
+
+    def moved(rate, rise=0.0):
+        found = market.with_curve_shift("ESTR", rate)
+        found = found.with_caplet_volatility_shift("ESTR", rise)
+        return found.with_swaption_volatility_shift("ESTR", rise)
+
+    for option, name in ((payer, "swaption"), (cap, "caplet")):
+        expected = [option.price(moved(*m)).npv for m in zip(rates, rises, strict=True)]
+        moves = {"curve_shifts": {"ESTR": rates}, f"{name}_volatility_shifts": {"ESTR": rises}}
+        assert oi.scenarios(option, market, **moves) == pytest.approx(expected, rel=1e-14)
+        old = np.array(list(getattr(market, f"{name}_volatility_quotes")("ESTR").values()))
+        moves = {
+            "curve_shifts": {"ESTR": rates},
+            f"{name}_volatility_quotes": {"ESTR": old + rises[:, None]},
+        }
+        assert oi.scenarios(option, market, **moves) == pytest.approx(expected, rel=1e-12)
+        for measure in ("npv", "delta", "gamma", "vega"):
+            grid = oi.rate_ladder(option, market, rates, rises, measure=measure)
+            assert grid.shape == (3, 3)
+            assert grid[1, 2] == getattr(option.price(moved(0.01, -0.0005)), measure)
+
+    # Under a model that stays the same, or is fitted in every scenario.
+    swap = oi.OvernightSwap.from_tenor(
+        "5Y", index="ESTR", start=date(2027, 3, 18), fixed_rate=0.025, notional=1e6
+    )
+    bermudan = oi.BermudanSwaption.before_each_period(swap, days=2)
+    model = oi.HullWhite(reversion=0.03, volatility=0.009)
+
+    def fit(m):
+        return oi.fit_hull_white(bermudan.europeans, m, reversion=0.03, volatility="by_expiry")
+
+    fixed = oi.rate_ladder(bermudan, market, rates, model=model, curves=["ESTR"])
+    assert fixed.tolist() == [model.price(bermudan, moved(rate)).npv for rate in rates]
+    shown = oi.rate_ladder(bermudan, market, rates, model=model, measure="vega")
+    assert shown[0] == model.price(bermudan, market).vega
+    both = {"curve_shifts": {"ESTR": rates}, "swaption_volatility_shifts": {"ESTR": rises}}
+    found = oi.scenarios(bermudan, market, **both, model=fit)
+    assert found[1] == fit(moved(0.01, 0.001)).model.price(bermudan, moved(0.01, 0.001)).npv
+    grid = oi.rate_ladder(bermudan, market, rates, rises, model=lambda m: fit(m).model)
+    assert np.diagonal(grid) == pytest.approx(found, rel=1e-12)
+    same = oi.scenarios(payer, market, curve_shifts={"ESTR": rates}, model=model)
+    assert same[2] == model.price(payer, moved(-0.005)).npv
+
+    schedule = oi.Schedule(date(2025, 9, 15), date(2033, 9, 15), step="1Y")
+    bond = oi.Bond.fixed_rate(0.03, schedule, discount_curve="ESTR")
+    bond = oi.CallableBond(bond, calls={date(2029, 9, 15): 100.0})
+    prices = oi.rate_ladder(bond, market, rates, model=model)
+    assert prices[1] < prices[0] < prices[2]
+    fitted = oi.rate_ladder(bond, market, rates, rises, index="ESTR", model=fit)
+    assert fitted.shape == (3, 3) and fitted[0, 1] < fitted[0, 0]
+    assert oi.rate_ladder(swap, market, rates)[0] == swap.price(market).npv
+
+    for bad, message in (
+        (lambda: oi.scenarios(bermudan, market, curve_shifts={"ESTR": rates}), "needs a model"),
+        (lambda: oi.scenarios(bermudan, market, **both, model=model), "give a function"),
+        (lambda: oi.scenarios(payer, market, **both, model=0.03), "must be a HullWhite"),
+        (lambda: oi.scenarios(payer, market, **both, model=fit, simulation=oi.MonteCarlo()), "not both"),
+        (lambda: oi.rate_ladder(bermudan, market, rates, rises, model=model), "give a function"),
+        (lambda: oi.rate_ladder(bermudan, market, rates, model=lambda m: 3), "function for the model"),
+        (lambda: oi.rate_ladder(bond, market, rates, rises, model=fit), "give the index"),
+        (lambda: oi.rate_ladder(swap, market, rates, measure="delta"), "npv"),
+        (lambda: oi.rate_ladder(swap, market, rates, model=model), "a HullWhite model values"),
+        (lambda: oi.rate_ladder(payer, market, rates, measure="theta"), "theta"),
+        (lambda: oi.rate_ladder(payer, market, rates, curves=["SOFR"]), "SOFR"),
+    ):
+        with pytest.raises(oi.OxiItoError, match=message):
+            bad()
+
+    futures = oi.Market(as_of).with_ois_curve("SOFR", {"FUT-2026-06": 96.4, "2Y": 0.0352})
+    quotes = futures.with_curve_shift("SOFR", 0.001).quotes("SOFR")
+    assert quotes == pytest.approx({"FUT-2026-06": 96.3, "2Y": 0.0362})
+
+
+def test_callable_bonds():
+    as_of = date(2026, 3, 16)
+    sofr = {"1Y": 0.036, "10Y": 0.038}
+    market = oi.Market(as_of).with_ois_curve("SOFR", sofr)
+    schedule = oi.Schedule(date(2025, 9, 15), date(2033, 9, 15), step="6M")
+    bond = oi.Bond.fixed_rate(0.05, schedule, discount_curve="SOFR", face=1e6)
+    calls = {date(year, 9, 15): 100.0 for year in range(2028, 2033)}
+    model = oi.HullWhite(reversion=0.03, volatility=0.01)
+    plain = bond.price(market)
+    callable_ = oi.CallableBond(bond, calls=calls, notice_days=30)
+    value = model.price(callable_, market)
+    assert isinstance(value, oi.CallableBondValue)
+    assert value.clean_price < value.plain_clean_price == pytest.approx(plain.clean_price)
+    assert value.accrued == plain.accrued and value.settlement == plain.settlement
+    assert value.dirty_price == pytest.approx(value.clean_price + value.accrued)
+    assert value.vega < 0 and value.convexity < 0 < value.duration
+    assert value.duration == pytest.approx(-value.delta / value.npv)
+    assert value.gamma < 0 and value.by_reversion > 0
+    puttable = oi.CallableBond(bond, puts=dict.fromkeys(calls, 105.0))
+    assert model.price(puttable, market).clean_price > plain.clean_price
+    assert "CallableBond(2033-09-15, 5 calls, 0 puts)" == repr(callable_)
+    assert "clean_price=" in repr(value) and callable_.bond.face == 1e6
+
+    spread = model.option_adjusted_spread(callable_, market, 101.0, frequency=2)
+    moved = bond.with_z_spread(spread, frequency=2)
+    moved = oi.CallableBond(moved, calls=calls, notice_days=30)
+    assert model.price(moved, market).clean_price == pytest.approx(101.0, abs=1e-9)
+    slopes = model.quote_sensitivities(callable_, market, "SOFR")
+    up, down = (
+        model.price(callable_, market.with_quote("SOFR", "10Y", 0.038 + move)).npv
+        for move in (1e-5, -1e-5)
+    )
+    assert slopes["10Y"] == pytest.approx((up - down) / 2e-5, rel=1e-5)
+    with pytest.raises(oi.InvalidInputError, match="cannot end early"):
+        oi.CallableBond(bond, calls={date(2034, 1, 2): 100.0})
 
 
 def test_hull_white():

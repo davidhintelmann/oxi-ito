@@ -1,3 +1,7 @@
+# Moving from 0.4 to 0.5
+
+Code written for 0.4 runs unchanged, in Python and in Rust.
+
 # Moving from 0.3 to 0.4
 
 Python code written for 0.3 runs unchanged. The `strike` of an `AsianOption` can be `None`, but

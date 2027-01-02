@@ -23,12 +23,13 @@ use crate::engine::{PricingEngine, clock, gradient};
 use crate::error::finite;
 use crate::exponentials::{Claim, Flow};
 use crate::heston::fading;
+use crate::hull_white_early::Early;
 use crate::money_market::FutureRate;
 use crate::plan::{Clock, FloatingRate, SwapPlan};
 use crate::term_swap::TermPlan;
 use crate::{
-    Averaging, CapFloor, Error, Market, OptionKind, RateFuture, RateSwap, Result, Side, Swaption,
-    SwaptionSettlement,
+    Averaging, BermudanSwaption, CallableBond, CallableBondValue, CapFloor, Error, Market,
+    OptionKind, RateFuture, RateSwap, Result, Side, Swaption, SwaptionSettlement,
 };
 
 /// The clock of the model, which no curve changes.
@@ -71,22 +72,32 @@ const YEARS: DayCount = DayCount::Actual365Fixed;
 /// The rate at which it is at the money is found first, and each payment then has a formula like
 /// that of Black. An option on the rate of one period is the case with two payments.
 ///
+/// A [`BermudanSwaption`] and a [`CallableBond`] have no closed form. They are valued from the last
+/// date backwards: what is best is found for each value of the normal variable, and its average on
+/// the date before is an integral by Gauss-Legendre quadrature, split where the best choice changes.
+/// Its error is about 1e-14 of the notional, so Greeks are smooth. Time rises with the number of
+/// dates, and faster if they are close together: nine dates take a few milliseconds, a hundred
+/// less than 0.1 seconds, and every business day of eight years a few seconds.
+///
 /// # References
 ///
 /// Hull and White (1990), "Pricing interest-rate-derivative securities". Jamshidian (1989), "An
 /// exact bond option formula". Henrard (2003), "Explicit bond option and swaption formula in
-/// Heath-Jarrow-Morton one factor model".
+/// Heath-Jarrow-Morton one factor model". Andricopoulos, Widdicks, Duck and Newton (2003),
+/// "Universal option valuation using quadrature methods".
 ///
 /// # QuantLib counterpart
 ///
 /// `HullWhite` with `JamshidianSwaptionEngine` and `AnalyticCapFloorEngine`, which need one curve
 /// and payments without delay, and `Gsr` with `Gaussian1dSwaptionEngine` for volatilities that change over
-/// time.
+/// time. For several dates also `FdHullWhiteSwaptionEngine` and `TreeCallableFixedRateBondEngine`.
 ///
 /// # Tolerance
 ///
 /// Options on bonds match QuantLib 1.44.1 within 1e-14. Swaptions match Jamshidian's formula within
 /// 1e-12 of the notional, and `JamshidianSwaptionEngine` within 1e-8, because its solver stops early.
+/// Bermudan swaptions match `Gaussian1dSwaptionEngine` within 4e-6, and callable bonds the tree
+/// within 0.0035 per 100, which are the errors of those.
 ///
 /// # Example
 ///
@@ -311,11 +322,20 @@ impl HullWhite {
         Ok(growth * exp_m1(self.variance(&weights)) / years)
     }
 
-    /// Values an option under the model.
-    pub fn price<I: HullWhiteOption>(&self, option: &I, market: &Market) -> Result<HullWhiteValue> {
+    /// Values an option under the model, or a bond that can end early.
+    pub fn price<I: HullWhiteOption>(&self, option: &I, market: &Market) -> Result<I::Value> {
+        option.value_under(self, market)
+    }
+
+    fn value<I: HullWhiteOption>(&self, option: &I, market: &Market) -> Result<HullWhiteValue> {
         let Some(plan) = option.prepare(market)? else {
             return Ok(HullWhiteValue::default());
         };
+        if let PreparedKind::Early(early) = &plan.kind {
+            let clock = plan.clock(self, self.reversion);
+            let (_, policy) = self.policy(early, &clock, option, market)?;
+            return self.early_value(early, &clock, &policy, option, market);
+        }
         let views = option.constants::<f64>(market)?;
         let mut total = HullWhiteValue::default();
         for claim in plan.claims(self, self.reversion, &views)? {
@@ -344,6 +364,13 @@ impl HullWhite {
         let Some(plan) = option.prepare(market)? else {
             return Ok(vec![0.0; market.quote_count(curve)?]);
         };
+        if let PreparedKind::Early(early) = &plan.kind {
+            let clocks = (
+                plan.clock(self, self.reversion),
+                plan.clock(self, self.reversion.into()),
+            );
+            return self.early_slopes(early, clocks, option, market, curve);
+        }
         gradient(market, curve, option.names(), |views| {
             self.total::<Dual<WIDTH>>(&plan, self.reversion.into(), views)
         })
@@ -359,6 +386,13 @@ impl HullWhite {
         let Some(plan) = option.prepare(market)? else {
             return Ok(vec![0.0; self.volatilities.len()]);
         };
+        if let PreparedKind::Early(early) = &plan.kind {
+            let clocks = (
+                plan.clock(self, self.reversion),
+                plan.clock(self, self.reversion.into()),
+            );
+            return self.early_vegas(early, clocks, option, market);
+        }
         let (_, slopes) = self.slopes(&plan, &option.constants(market)?)?;
         Ok(slopes[1..].to_vec())
     }
@@ -405,7 +439,7 @@ impl HullWhite {
     }
 
     /// The sum of squared volatilities with their weights.
-    fn variance<T: Real>(&self, weights: &[T]) -> T {
+    pub(crate) fn variance<T: Real>(&self, weights: &[T]) -> T {
         let mut total = T::from(0.0);
         for (&volatility, &weight) in self.volatilities.iter().zip(weights) {
             total += weight * (volatility * volatility);
@@ -415,23 +449,33 @@ impl HullWhite {
 }
 
 /// Integrals over time for one speed of reversion.
-struct ModelClock<T> {
+pub(crate) struct ModelClock<T> {
     as_of: Date,
     /// What the market date is in the times that plans were made with.
-    offset: f64,
-    reversion: T,
+    pub(crate) offset: f64,
+    pub(crate) reversion: T,
     /// Times at which volatility changes.
     changes: Vec<f64>,
 }
 
 impl<T: Real> ModelClock<T> {
+    /// The same clock for a reversion with derivatives.
+    pub(crate) fn with_reversion<U>(&self, reversion: U) -> ModelClock<U> {
+        ModelClock {
+            as_of: self.as_of,
+            offset: self.offset,
+            reversion,
+            changes: self.changes.clone(),
+        }
+    }
+
     fn date(&self, date: Date) -> f64 {
         YEARS.year_fraction(self.as_of, date)
     }
 
     /// `(1 - exp(-a t)) / a`: how far a move of the short rate moves the logarithm of a discount
     /// factor over this time.
-    fn reach(&self, time: f64) -> T {
+    pub(crate) fn reach(&self, time: f64) -> T {
         fading(self.reversion * time) * time
     }
 
@@ -479,7 +523,12 @@ impl<T: Real> ModelClock<T> {
 
     /// Weights of squared volatilities in the variance of the short rate.
     fn decays(&self, time: f64) -> Vec<T> {
-        self.each(0.0, time, |u, v| self.decay(2.0, time - v, time - u))
+        self.added(0.0, time)
+    }
+
+    /// The part of them that is added between two times.
+    pub(crate) fn added(&self, start: f64, end: f64) -> Vec<T> {
+        self.each(start, end, |u, v| self.decay(2.0, end - v, end - u))
     }
 
     /// Weights in the variance of the logarithm of growth from `start` to `end`, up to `fixing`, which
@@ -510,13 +559,39 @@ impl<T: Real> ModelClock<T> {
     }
 }
 
-/// An option that a [`HullWhite`] model can value: a [`Swaption`] or a [`CapFloor`].
-pub trait HullWhiteOption: sealed::Prepare {}
+/// What a [`HullWhite`] model can value: a [`Swaption`], a [`CapFloor`], a [`BermudanSwaption`] or
+/// a [`CallableBond`].
+pub trait HullWhiteOption: sealed::Prepare {
+    /// The value and its Greeks.
+    type Value;
 
-impl HullWhiteOption for Swaption {}
-impl HullWhiteOption for CapFloor {}
+    /// See [`HullWhite::price`].
+    #[doc(hidden)]
+    fn value_under(&self, model: &HullWhite, market: &Market) -> Result<Self::Value>;
+}
 
-mod sealed {
+macro_rules! plain_values {
+    ($($option:ty)*) => {$(
+        impl HullWhiteOption for $option {
+            type Value = HullWhiteValue;
+
+            fn value_under(&self, model: &HullWhite, market: &Market) -> Result<HullWhiteValue> {
+                model.value(self, market)
+            }
+        }
+    )*};
+}
+plain_values!(Swaption CapFloor BermudanSwaption);
+
+impl HullWhiteOption for CallableBond {
+    type Value = CallableBondValue;
+
+    fn value_under(&self, model: &HullWhite, market: &Market) -> Result<CallableBondValue> {
+        model.callable(self, market, true)
+    }
+}
+
+pub(crate) mod sealed {
     use super::{Market, Prepared, Result, View};
     use oxi_ito_math::Real;
 
@@ -553,20 +628,25 @@ pub(crate) struct Prepared {
 }
 
 enum PreparedKind {
-    Swaption {
-        legs: PreparedLegs,
-        fixed_rate: f64,
-        spread: f64,
-        /// 1 if the floating leg is received.
-        sign: f64,
-        notional: f64,
-        /// Years to expiry.
-        expiry: f64,
-    },
+    Swaption(PreparedSwap),
+    /// Can be exercised on several dates.
+    Early(Early),
     Caps {
         plans: Twins<Plan>,
         notional: f64,
     },
+}
+
+/// What an option on a swap pays.
+pub(crate) struct PreparedSwap {
+    legs: PreparedLegs,
+    fixed_rate: f64,
+    spread: f64,
+    /// 1 if the floating leg is received.
+    sign: f64,
+    pub(crate) notional: f64,
+    /// Years to expiry.
+    pub(crate) expiry: f64,
 }
 
 /// The same dates in the times of the curves, and in those of the model if they differ.
@@ -632,7 +712,7 @@ impl sealed::Prepare for Swaption {
         Ok(Some(Prepared {
             as_of,
             offset: model_clock(clocks.1).time(as_of),
-            kind: PreparedKind::Swaption {
+            kind: PreparedKind::Swaption(PreparedSwap {
                 legs,
                 fixed_rate: swap.fixed_rate(),
                 spread: swap.spread(),
@@ -642,7 +722,7 @@ impl sealed::Prepare for Swaption {
                 },
                 notional: swap.notional(),
                 expiry: YEARS.year_fraction(as_of, self.expiry()),
-            },
+            }),
         }))
     }
 }
@@ -679,7 +759,7 @@ fn clocks([forecast, discount]: [&str; 2], market: &Market) -> Result<(Clock, Cl
 }
 
 /// Counts days of 1/365 years from the same date as a curve.
-fn model_clock(curve: Clock) -> Clock {
+pub(crate) fn model_clock(curve: Clock) -> Clock {
     Clock {
         reference: curve.reference,
         day_count: YEARS,
@@ -744,6 +824,33 @@ impl<T: Real> Earned<T> {
 }
 
 impl Prepared {
+    /// For an option with several dates, on a curve that measures time like this.
+    pub(crate) fn early(as_of: Date, curve: Clock, early: Early) -> Self {
+        Self {
+            as_of,
+            offset: model_clock(curve).time(as_of),
+            kind: PreparedKind::Early(early),
+        }
+    }
+
+    pub(crate) fn into_swap(self) -> Option<PreparedSwap> {
+        match self.kind {
+            PreparedKind::Swaption(swap) => Some(swap),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_early(&self, model: &HullWhite) -> Option<(&Early, ModelClock<f64>)> {
+        match &self.kind {
+            PreparedKind::Early(early) => Some((early, self.clock(model, model.reversion))),
+            _ => None,
+        }
+    }
+
+    fn clock<T: Real>(&self, model: &HullWhite, reversion: T) -> ModelClock<T> {
+        model.clock(self.as_of, self.offset, reversion)
+    }
+
     fn claims<T: Real>(
         &self,
         model: &HullWhite,
@@ -761,22 +868,16 @@ impl Prepared {
         reversion: T,
         views: &[View<T>; 2],
     ) -> Result<Vec<(Claim<T>, Vec<T>)>> {
-        let clock = model.clock(self.as_of, self.offset, reversion);
+        let clock = self.clock(model, reversion);
         match &self.kind {
-            PreparedKind::Swaption {
-                legs,
-                fixed_rate,
-                spread,
-                sign,
-                notional,
-                expiry,
-            } => {
-                let weights = clock.decays(*expiry);
-                let rates = (*fixed_rate, *spread);
+            // These are valued in another way.
+            PreparedKind::Early(_) => Ok(Vec::new()),
+            PreparedKind::Swaption(swap) => {
+                let weights = clock.decays(swap.expiry);
                 let claim = Claim {
-                    flows: swap_flows(legs, rates, *sign, &clock, *expiry, views)?,
+                    flows: swap.flows(&clock, views)?,
                     variance: model.variance(&weights),
-                    count: *notional,
+                    count: swap.notional,
                 };
                 Ok(vec![(claim, weights)])
             }
@@ -805,84 +906,91 @@ impl Prepared {
     }
 }
 
-/// Payments of a swap, in which `sign` times the floating leg is received.
-fn swap_flows<T: Real>(
-    legs: &PreparedLegs,
-    (fixed_rate, spread): (f64, f64),
-    sign: f64,
-    clock: &ModelClock<T>,
-    expiry: f64,
-    [forecast, discount]: &[View<T>; 2],
-) -> Result<Vec<Flow<T>>> {
-    let reach = |time: f64| clock.reach((time - clock.offset - expiry).max(0.0));
-    let mut flows = Vec::new();
-    match legs {
-        PreparedLegs::Overnight(plans) => {
-            let interests = plans.own.interests().zip(plans.model().interests());
-            for (coupon, (own, twin)) in plans.own.coupons(forecast, discount).zip(interests) {
-                let coupon = coupon?;
-                let (pay, loading) = (twin.0 - clock.offset, reach(twin.0));
-                let fixed = coupon.discount * (coupon.accrual * sign * (spread - fixed_rate));
-                flows.push(Flow::new(fixed, loading, pay));
-                let mut moved = T::from(0.0);
-                let mut length = 0.0;
-                for span in own.1.spans(twin.1, forecast) {
-                    let span = span?;
-                    moved += (reach(span.to) - reach(span.from)) * span.weight;
-                    length += (span.to - span.from) * span.weight.value();
-                }
-                let earned = Earned {
-                    averaging: own.1.averaging(),
-                    weight: coupon.discount * (coupon.scale * sign),
-                    interest: coupon.interest,
-                    less: 0.0,
-                    loading,
-                    reach: moved,
-                    pay,
-                    length,
-                };
-                earned.push(&mut flows);
-            }
-        }
-        PreparedLegs::Term(plans) => {
-            let (plan, twin) = (&plans.own, plans.model());
-            for (own, times) in plan.fixed.iter().zip(&twin.fixed) {
-                let amount = discount.discount(own.pay)? * (own.accrual * -sign * fixed_rate);
-                flows.push(Flow::new(
-                    amount,
-                    reach(times.pay),
-                    times.pay - clock.offset,
-                ));
-            }
-            for ((own, rate), (times, twin)) in plan.floating.iter().zip(&twin.floating) {
-                let (pay, loading) = (times.pay - clock.offset, reach(times.pay));
-                let weight = discount.discount(own.pay)? * (own.accrual * sign);
-                match (rate, twin) {
-                    (
-                        FloatingRate::Forecast { years, .. },
-                        FloatingRate::Forecast { from, to, .. },
-                    ) => {
-                        let earned = Earned {
-                            averaging: Averaging::Compounded,
-                            weight: weight / *years,
-                            interest: rate.value(forecast)? * *years,
-                            less: -spread * years,
-                            loading,
-                            reach: reach(*to) - reach(*from),
-                            pay,
-                            length: to - from,
-                        };
-                        earned.push(&mut flows);
+impl PreparedSwap {
+    /// Payments of the swap, with loadings as seen on expiry.
+    pub(crate) fn flows<T: Real>(
+        &self,
+        clock: &ModelClock<T>,
+        [forecast, discount]: &[View<T>; 2],
+    ) -> Result<Vec<Flow<T>>> {
+        let &Self {
+            ref legs,
+            fixed_rate,
+            spread,
+            sign,
+            expiry,
+            ..
+        } = self;
+        let reach = |time: f64| clock.reach((time - clock.offset - expiry).max(0.0));
+        let mut flows = Vec::new();
+        match legs {
+            PreparedLegs::Overnight(plans) => {
+                let interests = plans.own.interests().zip(plans.model().interests());
+                for (coupon, (own, twin)) in plans.own.coupons(forecast, discount).zip(interests) {
+                    let coupon = coupon?;
+                    let (pay, loading) = (twin.0 - clock.offset, reach(twin.0));
+                    let fixed = coupon.discount * (coupon.accrual * sign * (spread - fixed_rate));
+                    flows.push(Flow::new(fixed, loading, pay));
+                    let mut moved = T::from(0.0);
+                    let mut length = 0.0;
+                    for span in own.1.spans(twin.1, forecast) {
+                        let span = span?;
+                        moved += (reach(span.to) - reach(span.from)) * span.weight;
+                        length += (span.to - span.from) * span.weight.value();
                     }
-                    _ => {
-                        let known = rate.value(forecast)? + spread;
-                        flows.push(Flow::new(weight * known, loading, pay));
-                    }
+                    let earned = Earned {
+                        averaging: own.1.averaging(),
+                        weight: coupon.discount * (coupon.scale * sign),
+                        interest: coupon.interest,
+                        less: 0.0,
+                        loading,
+                        reach: moved,
+                        pay,
+                        length,
+                    };
+                    earned.push(&mut flows);
                 }
             }
+            PreparedLegs::Term(plans) => {
+                let (plan, twin) = (&plans.own, plans.model());
+                for (own, times) in plan.fixed.iter().zip(&twin.fixed) {
+                    let amount = discount.discount(own.pay)? * (own.accrual * -sign * fixed_rate);
+                    flows.push(Flow::new(
+                        amount,
+                        reach(times.pay),
+                        times.pay - clock.offset,
+                    ));
+                }
+                for ((own, rate), (times, twin)) in plan.floating.iter().zip(&twin.floating) {
+                    let (pay, loading) = (times.pay - clock.offset, reach(times.pay));
+                    let weight = discount.discount(own.pay)? * (own.accrual * sign);
+                    match (rate, twin) {
+                        (
+                            FloatingRate::Forecast { years, .. },
+                            FloatingRate::Forecast { from, to, .. },
+                        ) => {
+                            let earned = Earned {
+                                averaging: Averaging::Compounded,
+                                weight: weight / *years,
+                                interest: rate.value(forecast)? * *years,
+                                less: -spread * years,
+                                loading,
+                                reach: reach(*to) - reach(*from),
+                                pay,
+                                length: to - from,
+                            };
+                            earned.push(&mut flows);
+                        }
+                        _ => {
+                            let known = rate.value(forecast)? + spread;
+                            flows.push(Flow::new(weight * known, loading, pay));
+                        }
+                    }
+                }
+            }
         }
+        Ok(flows)
     }
-    Ok(flows)
 }
 
 /// How the rate of one period can move until it is known.
@@ -974,9 +1082,9 @@ fn caplet_flows<T: Real>(
 }
 
 impl<I: HullWhiteOption> PricingEngine<I> for HullWhite {
-    type Output = HullWhiteValue;
+    type Output = I::Value;
 
-    fn price(&self, option: &I, market: &Market) -> Result<HullWhiteValue> {
+    fn price(&self, option: &I, market: &Market) -> Result<I::Value> {
         HullWhite::price(self, option, market)
     }
 }

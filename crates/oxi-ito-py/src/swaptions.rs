@@ -124,9 +124,18 @@ fn read_settlement(name: &str) -> PyResult<SwaptionSettlement> {
 
 /// A swap of either kind.
 #[derive(FromPyObject)]
-enum AnySwap<'py> {
+pub(crate) enum AnySwap<'py> {
     Overnight(Bound<'py, OvernightSwap>),
     Term(Bound<'py, TermSwap>),
+}
+
+impl AnySwap<'_> {
+    pub(crate) fn read(&self) -> RateSwap {
+        match self {
+            Self::Overnight(swap) => swap.get().0.clone().into(),
+            Self::Term(swap) => swap.get().0.clone().into(),
+        }
+    }
 }
 
 /// An option to enter a swap on one date.
@@ -150,11 +159,7 @@ impl Swaption {
     #[new]
     #[pyo3(signature = (swap, *, expiry, settlement="delivery"))]
     fn new(swap: AnySwap<'_>, expiry: &Bound<'_, PyDate>, settlement: &str) -> PyResult<Self> {
-        let swap: RateSwap = match swap {
-            AnySwap::Overnight(swap) => swap.get().0.clone().into(),
-            AnySwap::Term(swap) => swap.get().0.clone().into(),
-        };
-        let option = oxi_ito::Swaption::new(swap, read_date(expiry)?).map_err(raise)?;
+        let option = oxi_ito::Swaption::new(swap.read(), read_date(expiry)?).map_err(raise)?;
         Ok(Self(option.with_settlement(read_settlement(settlement)?)))
     }
 
