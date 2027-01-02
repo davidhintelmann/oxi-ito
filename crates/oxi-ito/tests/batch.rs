@@ -16,6 +16,10 @@ use oxi_ito::{
     TermIndex::Euribor6M,
     TermSwap, price_many, scenarios,
 };
+use oxi_ito::{
+    CapFloor, CapQuotes, RateLimits, Swaption, SwaptionExpiry, SwaptionStrike, SwaptionVolatility,
+    Tenor, rate_ladder,
+};
 
 const ESTR: [(&str, f64); 3] = [("1Y", 0.0201), ("5Y", 0.0229), ("10Y", 0.0256)];
 const EURIBOR: [(&str, f64); 3] = [("DEP-6M", 0.0213), ("5Y", 0.0245), ("10Y", 0.0271)];
@@ -435,4 +439,202 @@ fn simulated_scenarios_share_random_numbers() {
     };
     let (value, difference) = (spread(&|v| v[0].npv), spread(&|v| v[2].npv - v[0].npv));
     assert!(difference < 0.2 * value, "{difference} {value}");
+}
+
+/// Rates with caps quoted whole, and swaptions by distance from the forward rate.
+fn rates_market() -> Market {
+    let smile = |low, mid, high| {
+        vec![
+            (SwaptionStrike::FromForward(-0.01), low),
+            (SwaptionStrike::FromForward(0.0), mid),
+            (SwaptionStrike::FromForward(0.01), high),
+        ]
+    };
+    let swaptions = SwaptionVolatility::by_strike(&[
+        (
+            SwaptionExpiry::After(tenor("1Y")),
+            vec![(tenor("5Y"), smile(0.0085, 0.0080, 0.0083))],
+        ),
+        (
+            SwaptionExpiry::After(tenor("5Y")),
+            vec![(tenor("5Y"), smile(0.0081, 0.0077, 0.0079))],
+        ),
+    ]);
+    let caps = CapQuotes::at_the_money(Euribor6M, &[(tenor("2Y"), 0.0075), (tenor("5Y"), 0.0081)]);
+    market()
+        .with_swaption_volatility(Euribor6M, swaptions.unwrap())
+        .and_then(|m| m.with_cap_quotes(caps.unwrap().with_discount_curve("ESTR")))
+        .unwrap()
+}
+
+fn tenor(text: &str) -> Tenor {
+    text.parse().unwrap()
+}
+
+fn cap() -> CapFloor {
+    let limits = RateLimits::Cap(0.026);
+    let cap = CapFloor::new(Euribor6M, today(), tenor("4Y"), limits).unwrap();
+    cap.with_discount_curve("ESTR")
+}
+
+fn swaption() -> Swaption {
+    let payer = Swaption::from_tenors(Euribor6M, today(), tenor("2Y"), tenor("5Y")).unwrap();
+    payer
+        .with_fixed_rate(0.027)
+        .unwrap()
+        .with_discount_curve("ESTR")
+}
+
+#[test]
+fn volatilities_of_rates_move() {
+    let base = rates_market();
+    let values = |quotes: Vec<(String, f64)>| quotes.into_iter().map(|q| q.1);
+    let caps: Vec<f64> = values(base.caplet_volatility_quotes(Euribor6M).unwrap()).collect();
+    let surface = base.swaption_volatility_surface(Euribor6M).unwrap();
+    let swaptions: Vec<f64> = values(surface.quotes()).collect();
+    let rows = |old: &[f64]| -> Vec<f64> {
+        let factors = [1.0, 1.05, 0.9];
+        let row = |k: f64| old.iter().map(move |q| q * k).collect::<Vec<_>>();
+        factors.into_iter().flat_map(row).collect()
+    };
+    let (cap_rows, swaption_rows) = (rows(&caps), rows(&swaptions));
+    let (rates, rises) = ([0.0, 0.01, -0.005], [0.0, 0.001, -0.0005]);
+    let moves = Scenarios::new()
+        .with_caplet_volatility_shifts(Euribor6M, &rises)
+        .with_swaption_volatility_shifts(Euribor6M, &rises)
+        .with_caplet_volatility_quotes(Euribor6M, &cap_rows)
+        .with_swaption_volatility_quotes(Euribor6M, &swaption_rows)
+        .with_curve_shifts("ESTR", &rates)
+        .with_curve_shifts("EURIBOR-6M", &rates);
+    let book: [&dyn Instrument; 2] = [&cap(), &swaption()];
+    for instrument in book {
+        let found = moves.npvs(instrument, &base).unwrap();
+        assert_eq!(found[0], instrument.npv(&base).unwrap());
+        for (i, value) in found.iter().enumerate() {
+            let row = |all: &[f64]| -> Vec<f64> {
+                let width = all.len() / 3;
+                let row = &all[i * width..(i + 1) * width];
+                row.iter().map(|q| q + rises[i]).collect()
+            };
+            let curve = |old: &[(&'static str, f64)]| -> Vec<f64> {
+                old.iter().map(|q| q.1 + rates[i]).collect()
+            };
+            let moved = base
+                .with_quotes("ESTR", curve(&ESTR))
+                .and_then(|m| m.with_quotes("EURIBOR-6M", curve(&EURIBOR)))
+                .and_then(|m| m.with_caplet_volatility_quotes(Euribor6M, &row(&cap_rows)))
+                .and_then(|m| m.with_swaption_volatility_quotes(Euribor6M, &row(&swaption_rows)))
+                .unwrap();
+            assert_eq!(*value, instrument.npv(&moved).unwrap());
+        }
+    }
+}
+
+#[test]
+fn rate_ladders_equal_single_prices() {
+    let base = rates_market();
+    let curves = ["ESTR", "EURIBOR-6M"];
+    let (rates, rises) = ([-0.01, 0.0, 0.02], [0.0, 0.001]);
+    let ladder = |curves: &[&str], rates: &[f64], rises: &[f64]| {
+        rate_ladder(&base, curves, Euribor6M, rates, rises, |m| {
+            Ok((cap().price(m)?.npv, swaption().price(m)?.npv))
+        })
+    };
+    let found = ladder(&curves, &rates, &rises).unwrap();
+    assert_eq!(found.len(), 6);
+    for (i, value) in found.iter().enumerate() {
+        let (rate, rise) = (rates[i / 2], rises[i % 2]);
+        let moved = base
+            .with_curve_shift("EURIBOR-6M", rate)
+            .and_then(|m| m.with_curve_shift("ESTR", rate))
+            .and_then(|m| m.with_caplet_volatility_shift(Euribor6M, rise))
+            .and_then(|m| m.with_swaption_volatility_shift(Euribor6M, rise))
+            .unwrap();
+        let expected = (cap().npv(&moved).unwrap(), swaption().npv(&moved).unwrap());
+        assert_eq!(*value, expected);
+    }
+    assert!(found[1].0 > found[0].0 && found[4].0 > found[2].0);
+
+    // Small moves of everything are the sums of the exact sensitivities.
+    let h = 1e-6;
+    let small = ladder(&curves, &[-h, h], &[0.0]).unwrap();
+    let change = (small[1].1 - small[0].1) / (2.0 * h);
+    let slopes = curves.map(|c| swaption().quote_sensitivities(&base, c).unwrap());
+    let total: f64 = slopes.iter().flatten().sum();
+    assert!(
+        (change - total).abs() < 1e-6 * total.abs(),
+        "{change} {total}"
+    );
+    let small = ladder(&curves, &[0.0], &[-h, h]).unwrap();
+    let change = (small[1].0 - small[0].0) / (2.0 * h);
+    let total: f64 = (cap().volatility_sensitivities(&base).unwrap().iter()).sum();
+    assert!(
+        (change - total).abs() < 1e-6 * total.abs(),
+        "{change} {total}"
+    );
+
+    let error = |curves: &[&str]| ladder(curves, &[0.0], &[0.0]).unwrap_err().to_string();
+    assert!(error(&[]).contains("curves that move"));
+    assert!(error(&["ESTR", "ESTR"]).contains("twice"));
+    assert!(error(&["GBP"]).contains("GBP"));
+    // Rates alone need no volatility.
+    let npv = |m: &Market| term_swap().npv(m);
+    let only = |rises: &[f64]| rate_ladder(&market(), &curves, Euribor6M, &rates, rises, npv);
+    assert_eq!(only(&[0.0]).unwrap().len(), 3);
+    assert!(matches!(only(&[0.001]), Err(Error::MissingVolatility(_))));
+}
+
+#[test]
+fn futures_fall_when_rates_rise() {
+    let quotes = [
+        ("FUT-2026-06", 96.4),
+        ("FUT-2026-09", 96.45),
+        ("2Y", 0.0352),
+    ];
+    let base = Market::new(today()).with_ois_curve(Sofr, &quotes).unwrap();
+    let moved = base.with_curve_shift("SOFR", 0.001).unwrap();
+    let found: Vec<f64> = moved.quotes("SOFR").unwrap().iter().map(|q| q.1).collect();
+    for (found, expected) in found.iter().zip([96.3, 96.35, 0.0362]) {
+        assert!((found - expected).abs() < 1e-12);
+    }
+    // All forward rates rise by about as much. After the futures it is less, because swaps are
+    // quoted with annual compounding: 10 basis points are then 9.5 of a daily rate.
+    for date in ["2026-07-15", "2026-10-15", "2027-06-15"] {
+        let rate = |m: &Market| m.rate(Sofr, d(date)).unwrap();
+        let rise = rate(&moved) - rate(&base);
+        assert!((rise - 0.001).abs() < 6e-5, "{date} {rise}");
+    }
+    assert!(base.with_curve_shift("SOFR", f64::NAN).is_err());
+}
+
+#[test]
+fn rate_moves_that_do_not_fit_give_errors() {
+    let (base, option) = (rates_market(), swaption());
+    let (one, two) = ([0.001], [0.001, 0.002]);
+    let new = Scenarios::new;
+    let cases = [
+        (
+            new().with_swaption_volatility_quotes(Euribor6M, &two),
+            "do not divide",
+        ),
+        (new().with_caplet_volatility_quotes(Sofr, &two), "SOFR"),
+        (new().with_swaption_volatility_shifts(Sofr, &two), "SOFR"),
+        (new().with_curve_shifts("GBP", &one), "GBP"),
+        (
+            new()
+                .with_swaption_volatility_shifts(Euribor6M, &one)
+                .with_swaption_volatility_shifts(Euribor6M, &one),
+            "the shift of swaption volatilities of EURIBOR-6M is given twice",
+        ),
+        (
+            new()
+                .with_curve_shifts("ESTR", &two)
+                .with_caplet_volatility_shifts(Euribor6M, &one),
+            "the shift of cap volatilities of EURIBOR-6M has 1 scenarios, but the first has 2",
+        ),
+    ];
+    for (moves, message) in cases {
+        let error = moves.npvs(&option, &base).unwrap_err();
+        assert!(error.to_string().contains(message), "{error}");
+    }
 }

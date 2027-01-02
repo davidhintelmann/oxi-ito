@@ -99,6 +99,9 @@ oxi-ito uses its own names. Two ideas differ most:
 | `ql.UnitedStates(...).holidayList(a, b)` | `calendar.holidays(a, b)` |
 | a loop over instruments calling `NPV()` | `price_many([swap, bond, deposit], market)` |
 | a loop over `quote.setValue(...)` and `NPV()` | `scenarios(swap, market, "ESTR", rows)`, or `{"ESTR": rows, "EURIBOR-6M": rows}` for several curves |
+| the same move for every quote of a curve | `scenarios(swap, market, curve_shifts={"ESTR": [-0.01, 0.01]})`, or `market.with_curve_shift("ESTR", 0.01)` |
+| a loop over rates and volatilities of swaptions or caps | `rate_ladder(swaption, market, rate_shifts, volatility_shifts)`, or `scenarios(..., swaption_volatility_shifts={"SOFR": [...]})` |
+| the same with a Hull-White model that is calibrated each time | `rate_ladder(bermudan, market, rate_shifts, volatility_shifts, model=lambda m: fit_hull_white(options, m))` |
 | bumping each quote for its sensitivity | `swap.quote_sensitivities(market, "ESTR")` |
 | `ql.BlackScholesMertonProcess(spot, dividends, rates, vol)` | `market.with_underlying("ACME", 100.0, discount_curve="SOFR", dividend_yield=0.01, volatility=0.25)` |
 | `ql.GarmanKohlagenProcess(spot, foreign, domestic, vol)` | the same, with the foreign curve as `dividend_curve="ESTR"` |
@@ -190,7 +193,6 @@ swap.price(market.with_quote("ESTR", "10Y", 0.0340)).npv
 - Local volatility from a function of your own together with cash dividends.
 - Caps and floors inside bonds or swaps, or on each daily rate, and spreads inside the compounding of overnight
   rates.
-- `scenarios` that move volatilities of rates.
 - Amortizing and inflation bonds, and calls on floating-rate bonds.
 - Fees paid on exercise of a Bermudan swaption.
 - Bermudan swaptions settled in cash by the par yield.

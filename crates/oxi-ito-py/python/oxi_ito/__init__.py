@@ -97,6 +97,7 @@ from ._native import (
     fit_sabr,
     ladder,
     price_many,
+    rate_ladder,
     scenarios,
     year_fraction,
 )
@@ -178,6 +179,7 @@ __all__ = [
     "fit_sabr",
     "ladder",
     "price_many",
+    "rate_ladder",
     "scenarios",
     "year_fraction",
 ]

@@ -494,6 +494,48 @@ december = oi.RateFuture("ESTR", "2028-12")
 print(model.futures_convexity(december, swaps) * 10_000, "basis points")
 ```
 
+## Stress options on interest rates
+
+`scenarios` also moves whole curves and volatilities of rates. Entry `i` of every list makes up
+scenario `i`:
+
+```python
+stressed = oi.scenarios(
+    payer, swaps,
+    curve_shifts={"ESTR": [0.0, 0.01, 0.01], "EURIBOR-6M": [0.0, 0.01, 0.01]},
+    swaption_volatility_shifts={"EURIBOR-6M": [0.0, 0.0, 0.002]},
+)
+print(stressed - stressed[0])
+```
+
+For caps and floors, use `caplet_volatility_shifts`. `swaption_volatility_quotes` and
+`caplet_volatility_quotes` replace quotes one by one instead.
+
+`rate_ladder` does this for every pair of a move of rates and a move of volatility. All curves of the
+market move unless you name some with `curves`:
+
+```python
+rate_shifts = np.array([-0.01, -0.005, 0.0, 0.005, 0.01])
+print(oi.rate_ladder(payer, swaps, rate_shifts, [-0.001, 0.0, 0.001]).round())
+print(oi.rate_ladder(cap, quoted, rate_shifts, measure="delta").round())
+```
+
+Volatilities at each strike and quotes for whole caps stay as they are when rates move. Swaption
+volatilities given by distance from the forward rate move with it.
+
+Bermudan swaptions and callable bonds need a `model`. Give a function that fits one, and it is fitted
+again in every scenario, so that moves of volatility count:
+
+```python
+def fit(market):
+    return oi.fit_hull_white(
+        bermudan.europeans, market, reversion=0.03, volatility="by_expiry"
+    )
+
+print(oi.rate_ladder(bermudan, swaps, rate_shifts, [0.0, 0.001], model=fit).round())
+print(oi.rate_ladder(callable_bond, swaps, rate_shifts, model=model).round(2))  # one model
+```
+
 ## Price options
 
 An option names its underlying. The market holds the spot price, how the underlying
@@ -1139,6 +1181,14 @@ down, up = oi.scenarios(euribor_swap, euros, small)
 assert abs((up - down) / 2e-6 - total) < 1e-5 * abs(total)
 ```
 
+Or let `curve_shifts` move every quote of a curve, which also turns the price of a future the right
+way:
+
+```python
+parallel = {name: shifts[:, 0] for name in ("ESTR", "EURIBOR-6M")}
+assert np.allclose(oi.scenarios(euribor_swap, euros, curve_shifts=parallel), together)
+```
+
 ## Stress a book of options
 
 `scenarios` also moves spot prices, volatilities and correlations. Entry `i` of every
@@ -1204,7 +1254,7 @@ delta moves with the price instead, as currency dealers quote it.
 
 Pricing releases the GIL, so your own threads also run in parallel. Set the
 environment variable `RAYON_NUM_THREADS` to limit the threads that `price_many`,
-`scenarios` and `ladder` use.
+`scenarios`, `ladder` and `rate_ladder` use.
 
 ## Work with dates
 

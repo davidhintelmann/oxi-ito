@@ -345,6 +345,22 @@ impl Market {
         Ok(self.with_source(curve.to_owned(), Source::Quoted(new)))
     }
 
+    /// Moves every quote of a curve by the same amount of rate. Futures are quoted as prices, which
+    /// fall by 100 times as much if rates rise.
+    pub fn with_curve_shift(&self, curve: &str, shift: f64) -> Result<Self> {
+        let old = self.quoted(curve)?;
+        finite("curve shift", shift)?;
+        if shift == 0.0 {
+            return Ok(self.clone()); // what is solved stays so
+        }
+        let quotes = old.inputs().iter().zip(&old.quotes);
+        let quotes = quotes.map(|(input, quote)| match input {
+            CurveInput::Future { .. } => quote - 100.0 * shift,
+            _ => quote + shift,
+        });
+        self.with_quotes(curve, quotes.collect())
+    }
+
     /// Adds published rates of an index, replacing any for the same dates.
     pub fn with_fixings(&self, index: impl Into<RateIndex>, rates: &[(Date, f64)]) -> Result<Self> {
         let index = index.into();
@@ -722,6 +738,29 @@ impl Market {
         let index = index.into();
         let old = self.swaption_volatility_surface(index)?.clone();
         self.with_swaption_volatility(index, old.with_shift(shift)?)
+    }
+
+    /// Adds the same amount to every volatility of an index, both those of its caps and those of its
+    /// swaps, as far as the market has them.
+    pub(crate) fn with_rate_volatility_shift(&self, index: RateIndex, shift: f64) -> Result<Self> {
+        let (caps, swaps) = (
+            self.0.caplets.contains_key(&index),
+            self.0.swaptions.contains_key(&index),
+        );
+        let mut market = self.clone();
+        if shift == 0.0 {
+            return Ok(market);
+        }
+        if !caps && !swaps {
+            return Err(Error::MissingVolatility(index.name().to_owned()));
+        }
+        if caps {
+            market = market.with_caplet_volatility_shift(index, shift)?;
+        }
+        if swaps {
+            market = market.with_swaption_volatility_shift(index, shift)?;
+        }
+        Ok(market)
     }
 
     /// Sets the correlation between two underlyings, such as shares, indices or

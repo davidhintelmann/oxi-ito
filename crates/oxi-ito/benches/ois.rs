@@ -16,7 +16,7 @@ use oxi_ito::{
     RainbowOption, RateLimits, Sabr, SabrCalibration, SabrMethod, Scenarios, Schedule,
     SpreadEngine, SpreadOption, Swaption, SwaptionStrike, SwaptionVolatility, Tenor,
     TermIndex::Euribor6M, TermSwap, Underlying, VarianceSwap, Volatility, VolatilityKind,
-    black_price, black_volatility, ladder, price_many, scenarios,
+    black_price, black_volatility, ladder, price_many, rate_ladder, scenarios,
 };
 
 const QUOTES: [(&str, f64); 13] = [
@@ -485,6 +485,43 @@ fn benches(c: &mut Criterion) {
     c.bench_function("fit 9 volatilities of Hull-White to 9 swaptions", |b| {
         b.iter(|| calibration.fit(black_box(&swaps)).unwrap())
     });
+    let (rate_moves, rises) = ([-0.02, -0.01, 0.0, 0.01, 0.02], [-0.001, 0.0, 0.001]);
+    let curves = ["ESTR", "EURIBOR-6M"];
+    c.bench_function("rate ladder of 5 x 3 for a swaption", |b| {
+        b.iter(|| {
+            let value = |m: &Market| swaption.price(m);
+            rate_ladder(
+                black_box(&swaps),
+                &curves,
+                index,
+                &rate_moves,
+                &rises,
+                value,
+            )
+            .unwrap()
+        })
+    });
+    let refit = HullWhiteCalibration::new(bermudan.europeans().to_vec())
+        .with_reversion(0.03)
+        .unwrap()
+        .with_volatility_by_expiry();
+    c.bench_function(
+        "rate ladder of 5 x 3 for a Bermudan swaption, fitted each time",
+        |b| {
+            b.iter(|| {
+                let value = |m: &Market| refit.fit(m)?.model().price(&bermudan, m);
+                rate_ladder(
+                    black_box(&swaps),
+                    &curves,
+                    index,
+                    &rate_moves,
+                    &rises,
+                    value,
+                )
+                .unwrap()
+            })
+        },
+    );
     let model = Sabr::new(0.035, 0.5, 0.4, -0.2)
         .and_then(|m| m.with_shift(0.02))
         .unwrap();

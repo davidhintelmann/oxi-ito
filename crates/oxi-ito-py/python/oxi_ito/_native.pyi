@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from datetime import date
 from typing import Any, Final, SupportsFloat, SupportsIndex, final, overload
 
-__all__ = ["__version__", "AmericanOption", "Arbitrage", "AsianOption", "BarrierOption", "BasketOption", "BasketValue", "BermudanOption", "BermudanSwaption", "Bond", "BondRisk", "BondValue", "Calendar", "CallableBond", "CallableBondValue", "CapFloor", "CapFloorValue", "CapletValue", "Deposit", "DepositValue", "DigitalOption", "EuropeanOption", "FiniteDifferences", "FittedOption", "FittedQuote", "FittedStrike", "FloatingRateBond", "Fra", "FraValue", "FutureValue", "FxPair", "Heston", "HestonFit", "HullWhite", "HullWhiteFit", "HullWhiteValue", "Index", "Jumps", "LookbackOption", "Market", "MonteCarlo", "OptionValue", "OvernightSwap", "PathOption", "PayoffOption", "QuantoRisk", "RainbowOption", "RateFuture", "Sabr", "SabrFit", "SabrMarketFit", "Schedule", "SimulatedGreeks", "SimulatedValue", "SpreadOption", "SwapValue", "Swaption", "SwaptionValue", "TermSwap", "TermSwapValue", "TouchOption", "VarianceSwap", "bachelier_price", "bachelier_volatility", "black_price", "black_volatility", "fit_hull_white", "fit_sabr", "ladder", "price_many", "scenarios", "year_fraction"]
+__all__ = ["__version__", "AmericanOption", "Arbitrage", "AsianOption", "BarrierOption", "BasketOption", "BasketValue", "BermudanOption", "BermudanSwaption", "Bond", "BondRisk", "BondValue", "Calendar", "CallableBond", "CallableBondValue", "CapFloor", "CapFloorValue", "CapletValue", "Deposit", "DepositValue", "DigitalOption", "EuropeanOption", "FiniteDifferences", "FittedOption", "FittedQuote", "FittedStrike", "FloatingRateBond", "Fra", "FraValue", "FutureValue", "FxPair", "Heston", "HestonFit", "HullWhite", "HullWhiteFit", "HullWhiteValue", "Index", "Jumps", "LookbackOption", "Market", "MonteCarlo", "OptionValue", "OvernightSwap", "PathOption", "PayoffOption", "QuantoRisk", "RainbowOption", "RateFuture", "Sabr", "SabrFit", "SabrMarketFit", "Schedule", "SimulatedGreeks", "SimulatedValue", "SpreadOption", "SwapValue", "Swaption", "SwaptionValue", "TermSwap", "TermSwapValue", "TouchOption", "VarianceSwap", "bachelier_price", "bachelier_volatility", "black_price", "black_volatility", "fit_hull_white", "fit_sabr", "ladder", "price_many", "rate_ladder", "scenarios", "year_fraction"]
 
 __version__: Final[str]
 
@@ -2286,6 +2286,12 @@ class Market:
         Correlations that no real prices could have together are an error. Setting them
         at once avoids such errors on the way.
         """
+    def with_curve_shift(self, /, curve: str, shift: SupportsFloat | SupportsIndex) -> Market:
+        """
+        Move every quote of a curve by the same amount of rate.
+
+        Futures are quoted as prices, which fall by 100 times as much if rates rise.
+        """
     def with_fixings(self, /, index: str, rates: dict[date, float]) -> Market:
         """
         Add published rates of an index, by date.
@@ -3834,7 +3840,7 @@ def fit_sabr(volatilities: Mapping[float, float], *, forward: SupportsFloat | Su
     ```
     """
 
-def ladder(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | CapFloor | Swaption | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption | AsianOption | LookbackOption | VarianceSwap | RainbowOption | SpreadOption | BasketOption | PathOption, market: Market, underlying: str, spots: npt.ArrayLike, volatility_shifts: npt.ArrayLike | None = None, *, measure: str = "npv", simulation: MonteCarlo | None = None) -> npt.NDArray[np.float64]:
+def ladder(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | CapFloor | Swaption | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption | AsianOption | LookbackOption | VarianceSwap | RainbowOption | SpreadOption | BasketOption | PathOption | BermudanSwaption | CallableBond, market: Market, underlying: str, spots: npt.ArrayLike, volatility_shifts: npt.ArrayLike | None = None, *, measure: str = "npv", simulation: MonteCarlo | None = None) -> npt.NDArray[np.float64]:
     """
     Value an instrument over a range of spot prices and volatilities of one underlying,
     on all available threads.
@@ -3863,7 +3869,31 @@ def price_many(instruments: Sequence[OvernightSwap | TermSwap | Bond | FloatingR
     Returns their NPVs in order.
     """
 
-def scenarios(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | CapFloor | Swaption | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption | AsianOption | LookbackOption | VarianceSwap | RainbowOption | SpreadOption | BasketOption | PathOption, market: Market, curve: str | Mapping[str, npt.ArrayLike] | None = None, quotes: npt.ArrayLike | None = None, *, spots: Mapping[str, npt.ArrayLike] | None = None, volatility_shifts: Mapping[str, npt.ArrayLike] | None = None, volatility_quotes: Mapping[str, npt.ArrayLike] | None = None, correlations: Mapping[tuple[str, str], npt.ArrayLike] | None = None, simulation: MonteCarlo | None = None) -> npt.NDArray[np.float64]:
+def rate_ladder(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | CapFloor | Swaption | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption | AsianOption | LookbackOption | VarianceSwap | RainbowOption | SpreadOption | BasketOption | PathOption | BermudanSwaption | CallableBond, market: Market, rate_shifts: npt.ArrayLike, volatility_shifts: npt.ArrayLike | None = None, *, curves: Sequence[str] | None = None, index: str | None = None, measure: str = "npv", model: HullWhite | Callable[[Market], HullWhite | HullWhiteFit] | None = None) -> npt.NDArray[np.float64]:
+    """
+    Value an instrument over a range of moves of rates and of their volatilities, on all available
+    threads.
+
+    Returns an array with one row for each entry of `rate_shifts`, which move every quote of the
+    curves, and one column for each entry of `volatility_shifts`, the amounts added to every
+    volatility. Without shifts of volatility, it has one value for each move of rates.
+
+    `curves` names the curves that move together. All curves of the market do if it is omitted.
+    Volatilities are those of the instrument's index, or of `index` for a callable bond.
+
+    `measure` is "npv", or for swaptions, caps, floors and anything under a model "delta", "gamma"
+    or "vega", as in the value that `price` returns.
+
+    `model` works as in `scenarios`, which also says what happens to volatilities if rates move. A
+    Bermudan swaption needs it:
+
+    ```python
+    fit = lambda m: oi.fit_hull_white(bermudan.europeans, m, reversion=0.03, volatility="by_expiry")
+    oi.rate_ladder(bermudan, market, [-0.01, 0.0, 0.01], [0.0, 0.001], model=fit)
+    ```
+    """
+
+def scenarios(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | Deposit | Fra | RateFuture | CapFloor | Swaption | EuropeanOption | AmericanOption | DigitalOption | BarrierOption | TouchOption | BermudanOption | PayoffOption | AsianOption | LookbackOption | VarianceSwap | RainbowOption | SpreadOption | BasketOption | PathOption | BermudanSwaption | CallableBond, market: Market, curve: str | Mapping[str, npt.ArrayLike] | None = None, quotes: npt.ArrayLike | None = None, *, spots: Mapping[str, npt.ArrayLike] | None = None, volatility_shifts: Mapping[str, npt.ArrayLike] | None = None, volatility_quotes: Mapping[str, npt.ArrayLike] | None = None, correlations: Mapping[tuple[str, str], npt.ArrayLike] | None = None, curve_shifts: Mapping[str, npt.ArrayLike] | None = None, caplet_volatility_shifts: Mapping[str, npt.ArrayLike] | None = None, caplet_volatility_quotes: Mapping[str, npt.ArrayLike] | None = None, swaption_volatility_shifts: Mapping[str, npt.ArrayLike] | None = None, swaption_volatility_quotes: Mapping[str, npt.ArrayLike] | None = None, model: HullWhite | Callable[[Market], HullWhite | HullWhiteFit] | None = None, simulation: MonteCarlo | None = None) -> npt.NDArray[np.float64]:
     """
     Value one instrument under many scenarios, on all available threads.
 
@@ -3882,9 +3912,25 @@ def scenarios(instrument: OvernightSwap | TermSwap | Bond | FloatingRateBond | D
       `market.volatility_quotes(underlying)`. Shifts are added after these.
     - `correlations`: correlations by pair of names, one per scenario.
 
-    Scenario `i` takes entry `i` of everything that moves, so all need the same number.
+    And for rates:
+
+    - `curve_shifts`: moves of all quotes of a curve, one per scenario. Futures, which are quoted
+      as prices, fall if rates rise.
+    - `caplet_volatility_shifts` and `swaption_volatility_shifts`: amounts added to every volatility
+      of an index, one per scenario.
+    - `caplet_volatility_quotes` and `swaption_volatility_quotes`: rows of quotes by index, in the
+      order of `market.caplet_volatility_quotes(index)` and
+      `market.swaption_volatility_quotes(index)`.
+
+    Shifts are added after quotes. Scenario `i` takes entry `i` of everything that moves, so all need the same number.
     Moving a spot price leaves the volatility at each strike as it is, or at each delta
-    for smiles by delta.
+    for smiles by delta. Moving a curve likewise leaves volatilities at each strike, and quotes for
+    whole caps, as they are.
+
+    Give `model` to value swaptions, caps, floors, `BermudanSwaption` and `CallableBond` under a
+    `HullWhite` model. It is a model that stays the same in every scenario, or a function that gets
+    the market and returns a model or the result of `fit_hull_white`. Volatilities can only move
+    with a function, because the model takes the place of the market's.
 
     Give `simulation=MonteCarlo(...)` to value options by simulation. Every scenario takes the
     same random numbers, so differences between scenarios are more exact than the values.
